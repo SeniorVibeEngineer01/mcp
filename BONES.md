@@ -127,6 +127,26 @@ Speichere mit `save_pose` zuerst die Grundhaltung und dann die ausgestreckte Han
 
 Die Bibliothek speichert die Steuerwerte als Kopien. Änderungen an einer benannten Pose beeinflussen bereits angelegte Clips nicht. Explizite Kurven in `keys` haben beim Einsetzen Vorrang. Pro Projekt sind bis zu 96 Knochen und 128 benannte Posen möglich.
 
+## Von der Hauptpose zur fertigen Bewegung
+
+1. Zeichne die Grundfigur und stelle ihre markanten Haltungen in einem Quellclip ein. Mit `save_pose` kannst du in einem Aufruf mehrere davon sichern, etwa `{"project":"robo","animation":"walk","poses":[{"frame":0,"pose":"kontakt"},{"frame":3,"pose":"mitte"},{"frame":6,"pose":"wechsel"},{"frame":9,"pose":"zurueck"}]}`.
+2. Erzeuge in `pose_plan` einen neuen Clip mit `stage: "block"`, `frames: 12`, `ms: 80` und derselben Liste unter `main`. Die Zielbilder lassen sich frei verteilen. Prüfe vier bis sechs Hauptposen nebeneinander als Silhouetten.
+3. Sichere charakteristische Zwischenposen und ergänze sie im Zielclip mit `stage: "breakdown"` und `breakdowns: [{"frame":2,"pose":"senken"}]`. Blau markiert die Zwischenposen. Derselbe Bildindex ersetzt eine Zwischenpose. `stage: "preview"` zeigt den gespeicherten Stand.
+4. `stage: "tween"` berechnet die übrige Bewegung mit `linear` oder `smooth` und zeigt eine Farbvorschau. Verfeinere die Kurven mit `animate` und zeichne einzelne Bilder in `layerCels` nach. Prüfe das Ergebnis erneut mit `review`.
+
+### Hände, Füße und Körper kontrollieren
+
+- **Bahn und Tempo.** In `animate` steuert `keys.curves` jedes Segment ab seinem Startschlüssel bis zum nächsten Schlüssel, auch über Bild 0 hinweg. Beispiel für einen vorhandenen IK-Kanal mit Schlüssel bei Bild 0 ist `{"ik":{"nearArm":[{"frame":0,"via":[[10,8],[22,4]],"ease":[0.3,0,0.6,1]}]}}`. Die zwei Bézier-Kontrollpunkte in `via` sind absolute IK-Ziele oder lokale Versätze bei `bones`. `ease` akzeptiert auch bei `fk` eine Zeitkurve `[x1,y1,x2,y2]` mit Werten von 0 bis 1 oder `linear`, `smooth`, `step`. Ohne `frame` gilt das Tempo für den Kanal. `[]` entfernt seine Sonderkurven.
+- **Streckung.** `softness: 3` am Glied in `rig` federt die letzten drei Pixel vor voller Streckung ab. Das kann das freie Ziel geringfügig verfehlen. Fixierte Standfüße und Griffe bleiben exakt.
+- **Abrollen.** Setze `footRoll: true` in `gait` bei `walk` oder `run`. Eine breite, flache Sohle in `tip` macht Ferse, Sohle, Ballen und Zehen gut unterscheidbar. Für eigene Bewegungen nimmt `keys.roll` je Bein einen Winkel pro Bild von −75 bis 75 Grad, positiv im Uhrzeigersinn. `locks.x` bezieht sich auf den flachen Fuß.
+- **Bahnen prüfen.** `motion_trails` zeichnet mit `limbs: ["nearArm"]` und `points: ["joint","end"]` Ellenbogen und Handgelenk. `space` wählt `scene`, `torso` oder `parent`. Mit `torso` lässt sich der Bezugsknochen angeben. In Szenen mit mehreren Figuren ist `actor` der Index ab 0. Bis zu acht Bahnen inklusive `bones` sind möglich.
+
+### Konturen und Licht
+
+- **Drehungen.** Aktiviere `rotation: "stable"` pro Ebene, optional mit Quellpixeln wie `protect: [[27,21]]`. Die Rundung berücksichtigt die ganze Schleife und schließt kleine Lücken in Strichen. `nearest` bleibt der Standard.
+- **Gelenkzeichnung.** In `rig` ergänzt `correctives: [{"flex":[80,125],"at":"joint","grid":".B./-BD/.A."}]` eine Zeichnung bei 80 bis 125 Grad Beugung. `swing` grenzt die lokale Auslenkung ein. `at` wählt `root`, `joint` oder `end`. `offset` versetzt die Zeichnung, `follow` dreht sie mit `upper` oder `lower`. Im Raster trennt `/` die Zeilen, `.` erhält und `-` löscht Pixel.
+- **Subpixel-Bewegung.** `animate` mit `subpixel: [{"layer":"body","pixels":[[20,19],[21,19]],"ramp":"ABCD","keys":[[0,0],[4,3],[8,0]]}]` verändert nur die Farbe der gewählten deckenden Quellpixel. Die Werte sind Indizes der Farbfolge. Versetzte Licht- und Schattenwechsel suggerieren Bewegung unter einem Pixel. `mode: "step"` erlaubt `-1` für die Originalzeichnung. `[]` löscht die Liste.
+
 ## Zeit, Übergänge und Szenen
 
 - **Dauer planen.** `plan_timing` mit `{"width":160,"height":90,"durationMs":32400,"fps":12}` ergibt 180 Bilder zu je 180 ms. `animate`, `compose_scene` und `gait` nehmen `durationMs` direkt an. Die Dauer wird auf 10 ms gerundet. Bei Bedarf verteilt der Server unterschiedlich lange Bilder auf die gewünschte Gesamtdauer. Für Gangvorlagen plane mit `gait: true`. Ein Vorschub von `advanceX: 1.5` ergibt abwechselnd zwei und einen Pixel.

@@ -153,3 +153,27 @@ Am 21. Dezember 2026 bestand `gpt-6.2-sol` mit Reasoning `medium` alle elf feste
 - **Technischer Auftrag.** Mit ausdrücklich vorgegebenen Werkzeugen animierte Sol den Laternenlotsen vom Winken zur Verbeugung und zurück. Beide Füße blieben in allen 32 Bildern am Steg. Am Schleifenübergang stimmte die Pose pixelgenau. Sol erstellte alle Grafiken, Korrekturen und in einer eigenen Sitzung die lokale Vergleichsseite `runs/sol-flow/vergleich.html` mit zehn Animationen.
 
 Die Kontrolle umfasste 43 neue Exporte mit 689 Bildern und die Offline-Player. Auch alle 1.106 Bilder der 58 älteren Exporte und ihre Bildzeiten stimmen mit der aktualisierten Engine überein. `review` dokumentiert die geprüfte Fassung. Ob die Bewegung natürlich aussieht, bleibt eine visuelle Beurteilung.
+
+## Posen, Gelenke und Pixelstabilität
+
+Am 21. Dezember 2026 schloss `gpt-6.2-sol` mit Reasoning `medium` alle elf festen Aufgaben mit der bisherigen `AGENTS.md` im ersten Durchlauf ab. `technik-standard`, `technik-limbs` und `technik-bones` verwendeten dieselben Aufgaben wie die drei `flow`-Reihen. Sol behob Fehler in den Werkzeugaufrufen selbst. Die Zeiten sind Summen der Sitzungen, die Eingabe enthält Cache-Tokens.
+
+| Lauf | Sekunden | MCP-Aufrufe | Davon Fehler | Eingabe | Ausgabe |
+|---|---:|---:|---:|---:|---:|
+| Elf Aufgaben zuvor | 1.072,1 | 206 | 4 | 3.316.384 | 41.454 |
+| Elf Aufgaben mit neuen Techniken | 1.288,1 | 243 | 14 | 3.794.686 | 48.052 |
+| Ninja, erster Auftrag | 145,5 | 30 | 2 | 478.415 | 4.854 |
+| Ninja mit Sammelfunktion, gleicher Auftrag | 121,9 | 22 | 2 | 502.777 | 4.439 |
+| Postbotin, zwei Clips | 142,3 | 50 | 2 | 406.551 | 5.676 |
+| Kurierin, freier Auftrag | 196,8 | 15 | 2 | 516.505 | 7.001 |
+
+Die vier Zusatzläufe starteten jeweils außerhalb des Repositories mit leerem Projektspeicher ohne `AGENTS.md`. Sol gestaltete, zeichnete und korrigierte die Animationen eigenständig. Die ersten drei Aufträge verlangten bestimmte Techniken.
+
+- **Kraulen.** Sechs Haupt- und sechs Zwischenposen, Silhouetten, räumliche Handbahnen, eigene Zeitkurven, Bewegungsbahnen und eine manuelle Ellenbogenkorrektur in Bild 5. Die winkelabhängigen Zeichnungen änderten 9 von 32 bzw. 23 von 24 Bildern. Soft IK wirkte sich in zwei bzw. null Bildern sichtbar aus. Die hintere Hand wird zeitweise verdeckt. Die Zahl der `save_pose`-Aufrufe fiel von zwölf auf einen. Bei unterschiedlichen Cliplängen lässt sich daraus keine allgemeine Zeitersparnis ableiten.
+- **Postbotin.** Beide Füße rollten ohne gemessenes Rutschen ab. Lichtwechsel wirkten in beiden Clips auf je 16 Bilder. An Kopf und Brust bleiben beim Atmen einzelne Pixelstufen sichtbar.
+- **Freie Kurierin.** Beim Wechsel Gehen, Sprint, Gehen über 96 Bilder wählte Sol Skelett, Gangvorlage und eigene Schlüsselbilder. Der Schal streckt sich beim Sprint. Sol verwendete hier keine der neun neuen Techniken.
+- **Waldszene.** Beide Figuren schlossen in der alten und der neuen Fassung pixelgenau an die erwartete Folgepose an. Die vier Pfoten blieben über 60 Bilder am Boden. Beim Ritter fehlten in beiden Szenen aktive Beinketten für die Messung. Die neue Szene zeigt einen helleren Wald und eine tiefer gehaltene Klinge.
+
+Bei der alten Kuriertasche fehlte das Glanzlicht in den Bildern 32, 33 und 88. Mit `rotation: "stable"` blieb es in allen 106 Bildern erhalten. Im isolierten Test mit zwei zehn Pixel langen Knochen und einem Zielabstand von 19 auf 20 Pixel sank der seitliche Kniesprung mit `softness: 3` von drei auf einen Pixel.
+
+Die Abschlussprüfung nach der Korrektur der Poseninterpolation umfasste 76 automatisierte Tests, 24 neue Exporte mit 407 Bildern und den Vergleich von 1.106 Bildern samt Bildzeiten aus 58 früheren Exporten. Sol erstellte in einer eigenen Sitzung aus den Messwerten und Exporten den lokalen Bericht `runs/technik-pruefung/bericht.html`. Alle fünf GIFs und sieben Links wurden offline bei 360 und 1.280 Pixeln Breite geprüft.
