@@ -189,7 +189,21 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.deepEqual(step.limbs.bein.detached, []);
   assert.deepEqual(step.airborne, [2, 3]);
   const ref = { project: "bote", animation: "schritt" };
-  assert.equal((await call("compress", ref)).data.counts.original, 4);
+  const compressed = (await call("compress", ref)).data;
+  assert.equal(compressed.counts.original, 4);
+  assert.equal(compressed.comparison.identical, true);
+  assert.equal((await call("compare", ref)).data.identical, true);
+  await call("animate", { ...ref, durations: [100, 110, 100, 100], cels: { "2": ["dot A 0 0"] } });
+  const delta = (await call("compare", { ...ref, revisionsBack: 2 })).data;
+  assert.equal(delta.firstDifference, 1);
+  assert.equal(delta.changedPixels, 1);
+  assert.deepEqual(delta.changes, [
+    { frame: 1, pixels: 0, timing: [100, 110] },
+    { frame: 2, pixels: 1 },
+  ]);
+  await call("undo", { project: "bote" });
+  assert.equal((await call("compare", ref)).data.identical, true);
+  await call("compare", { ...ref, revisionsBack: 20 }, true);
   await call("save_pose", { ...ref, frame: 1, pose: "stand" });
   await call("animate", {
     project: "bote",

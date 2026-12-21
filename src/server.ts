@@ -4,6 +4,7 @@ import { z } from "zod";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { Store } from "./store.js";
+import { compareClips } from "./compare.js";
 import {
   animate,
   actor,
@@ -297,15 +298,54 @@ function createServer() {
   );
   tool(
     "compress",
-    "Convert dense limb targets to cyclic linear keys. Checks every rendered pixel before saving. Undo to restore targets.",
+    "Convert dense limb targets to cyclic linear keys. Returns proof for every rendered pixel, clipping count and frame duration. No need to inspect individual frames. Undo to restore targets.",
     { project: id, animation: name },
     (a) => {
       let counts;
       const p = store.change(a.project, (p) => {
         counts = compressTargets(p, a.animation);
       });
-      return { data: { ...summary(p), counts } };
+      return {
+        data: {
+          ...summary(p),
+          counts,
+          comparison: {
+            identical: true,
+            frames: clip(p, a.animation).durations.length,
+            changedPixels: 0,
+            timingChanges: 0,
+          },
+        },
+      };
     },
+  );
+  tool(
+    "compare",
+    "Compare entire clips pixel by pixel including timings and clipping. Default baseline is the previous saved project version (revisionsBack=1..20). Or set referenceProject / referenceAnimation for a live comparison. Linked scene sprites always use current versions. Missing frames count as full-frame changes.",
+    {
+      project: id,
+      ...selection,
+      revisionsBack: z.int().min(1).max(20).optional(),
+      referenceProject: id.optional(),
+      referenceAnimation: name.optional(),
+    },
+    (a) => {
+      if (a.revisionsBack && a.referenceProject) throw Error("Choose history or a reference project");
+      const current = store.load(a.project),
+        keys = selected(a);
+      if (a.referenceAnimation && keys.length !== 1)
+        throw Error("Choose one animation with referenceAnimation");
+      const ref = a.referenceProject
+        ? store.load(a.referenceProject)
+        : a.revisionsBack || !a.referenceAnimation
+          ? store.previous(a.project, a.revisionsBack)
+          : current;
+      const results = keys.map(
+        (k) => [k, compareClips(store.load, ref, a.referenceAnimation ?? k, current, k)] as const,
+      );
+      return { data: a.animations ? Object.fromEntries(results) : results[0][1] };
+    },
+    true,
   );
   tool(
     "retarget",

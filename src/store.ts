@@ -56,6 +56,14 @@ export class Store {
       .map((f) => join(dir, f));
     return { dir, files };
   }
+  previous(key: string, steps = 1) {
+    if (!Number.isInteger(steps) || steps < 1 || steps > 20) throw Error("Choose 1 to 20 revisions back");
+    const f = this.history(key).files.at(-steps);
+    if (!f) throw Error("No earlier revision at offset " + steps);
+    const previous = read(f);
+    if (previous.id !== key) throw Error("Invalid revision");
+    return previous;
+  }
   private persist(p: Project, create: boolean, undo = false) {
     const target = this.file(p.id);
     const content = JSON.stringify(p, null, 2) + "\n";

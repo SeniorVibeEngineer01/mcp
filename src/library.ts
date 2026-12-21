@@ -3,6 +3,7 @@ import { rad, sample } from "./bones.js";
 import { joints, type JointPose } from "./limbs.js";
 import { motion } from "./motion.js";
 import { Renderer } from "./render.js";
+import { compareClips } from "./compare.js";
 
 const endpoint = (l: JointPose) => [...l.end, Math.round(l.angle)];
 
@@ -133,9 +134,7 @@ export function compressTargets(p: Project, animation: string) {
   if (animation === "base" || !a.targets) throw Error("Select an animation with targets");
   if (a.keys?.interpolation && a.keys.interpolation !== "linear")
     throw Error("Linear interpolation required");
-  const renderer = new Renderer(() => p);
   if (a.actors?.length) throw Error("Select a sprite, not a scene");
-  const before = renderer.all(p, animation);
   const draft = structuredClone(p);
   const ik: NonNullable<Keys["ik"]> = {};
   let original = 0,
@@ -149,12 +148,11 @@ export function compressTargets(p: Project, animation: string) {
     reduced += ik[k].length;
   }
   animate(draft, animation, { keys: { ik } });
-  const r = new Renderer(() => draft);
-  for (const [i, f] of before.entries()) {
-    const out = r.frame(draft, animation, i);
-    if (f.clipped !== out.clipped || !f.data.every((c, j) => c === out.data[j]))
-      throw Error("Would change pixels in frame " + i + ". Check bindings, rest and tracks.");
-  }
+  const result = compareClips(() => p, p, animation, draft, animation);
+  if (!result.identical)
+    throw Error(
+      "Would change pixels in frame " + result.firstDifference + ". Check bindings, rest and tracks.",
+    );
   p.animations[animation] = draft.animations[animation];
   return { original, reduced };
 }
