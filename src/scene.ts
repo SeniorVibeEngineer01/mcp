@@ -87,7 +87,7 @@ export function playback(renderer: Renderer, scene: Animation, actor: Actor, spr
         const xs = stance.map((i) => feet[i]!.x).sort((a, b) => a - b);
         const preferred = xs[Math.floor(xs.length / 2)];
         const target = (x: number, i: number): [number, number] => [
-          mirror(x - samples[i].x, sprite, actor),
+          mirror(x - samples[i].x, sprite, actor) + (feet[i]!.pose.foot?.shift ?? 0),
           ground.y - samples[i].y - feet[i]!.pad,
         ];
         // A foot can stay planted only where every pose in the stance can reach.
@@ -95,7 +95,7 @@ export function playback(renderer: Renderer, scene: Animation, actor: Actor, spr
         const possible = (x: number) =>
           stance.every((i) => {
             const pose = feet[i]!.pose;
-            const pin = solve(pose.root, target(x, i), def, pose.parentAngle);
+            const pin = solve(pose.root, target(x, i), def, pose.parentAngle, true);
             return pin.miss <= 1e-6 && !pin.limited;
           });
         let fixed = preferred;
@@ -144,7 +144,9 @@ function positions(renderer: Renderer, play: Playback, actor: Actor, limb: strin
           pose,
           contact,
           sole,
-          x: pose.end[0],
+          // Measure the flat footprint. Rolling moves the ankle through an arc,
+          // even when the supporting part of the boot never slips.
+          x: pose.end[0] - (pose.foot?.shift ?? 0),
           pad: sole - pose.end[1],
           miss:
             !!target &&

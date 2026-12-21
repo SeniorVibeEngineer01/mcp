@@ -1,11 +1,20 @@
-import { animate, clip, type Project, type Keys, type SavedPose, type Limb } from "./model.js";
+import {
+  animate,
+  clip,
+  type Animation,
+  type Project,
+  type Keys,
+  type SavedPose,
+  type Limb,
+} from "./model.js";
 import { rad, sample, transform, type Transform } from "./bones.js";
 import { joints, track, type JointPose } from "./limbs.js";
+import { rolledFoot } from "./feet.js";
 import { motion } from "./motion.js";
 import { Renderer } from "./render.js";
 import { compareClips } from "./compare.js";
 
-const endpoint = (l: JointPose) => [...l.end, Math.round(l.angle)];
+const endpoint = (l: JointPose) => [...(l.requested ?? l.end), Math.round(l.angle)];
 
 export function capture(p: Project, key: string, frame: number, name: string, replace = false) {
   if (p.poses?.[name] && !replace) throw Error("Pose already exists. Set replace to update it.");
@@ -19,14 +28,33 @@ export function capture(p: Project, key: string, frame: number, name: string, re
     pose.bones[k] = state.bones.get(k)?.local.map(Math.round) ?? [0, 0, 0];
   for (const [k, l] of state.limbs)
     if (l) {
+      if (l.foot) (pose.roll ??= {})[k] = l.foot.angle;
       const fk = a.keys?.fk?.[k];
       if (fk && l.fk) {
-        pose.fk[k] = sample(a.durations, frame, fk, a.keys?.interpolation, true).map(Math.round);
+        pose.fk[k] = sample(a.durations, frame, fk, a.keys?.interpolation, true, a.keys?.curves?.fk?.[k]).map(
+          Math.round,
+        );
         (pose.ends ??= {})[k] = endpoint(l);
       } else pose.ik[k] = endpoint(l);
     }
   if (!Object.keys(pose.bones).length && !state.limbs.size) throw Error("No skeleton pose to capture");
   (p.poses ??= {})[name] = pose;
+}
+
+// A roll track is dense. Resample only the marked poses when leaving a stepped plan.
+function rollPath(durations: number[], angles: Map<number, number>, mode: Keys["interpolation"]) {
+  const path = [...angles].sort(([a], [b]) => a - b).map(([i, v]) => [i, v, 0]);
+  return durations.map((_, i) => sample(durations, i, path, mode)[0]);
+}
+export function tweenRoll(a: Animation, mode: Keys["interpolation"]) {
+  if (!a.posePlan || !a.keys?.roll) return;
+  const marks = [...a.posePlan.main, ...a.posePlan.breakdowns];
+  return Object.fromEntries(
+    Object.entries(a.keys.roll).map(([k, path]) => [
+      k,
+      rollPath(a.durations, new Map(marks.map(({ frame }) => [frame, path[frame]])), mode),
+    ]),
+  );
 }
 
 // Insert saved poses by value. Future library edits must never change existing clips.
@@ -36,6 +64,7 @@ export function insertPoses(
   stamps: { frame: number; pose: string }[],
   patch?: Keys,
   replace = false,
+  durations?: number[],
 ) {
   const prev = replace ? undefined : p.animations[animation]?.keys;
   const curves: Keys = {};
@@ -73,7 +102,27 @@ export function insertPoses(
         path.sort((a, b) => a[0] - b[0]);
       }
   }
+  const source = replace ? undefined : p.animations[animation];
+  const times = durations ?? source?.durations;
+  const feet = new Set([
+    ...Object.keys(prev?.roll ?? {}),
+    ...poses.flatMap(({ snapshot }) => Object.keys(snapshot.roll ?? {})),
+  ]);
   const result = { ...curves, ...patch };
+  for (const k of feet) {
+    if (patch?.roll?.[k]) continue;
+    if (!times) throw Error("Supply durations for saved rolling feet");
+    const plan = source?.posePlan;
+    const marks = plan
+      ? [...plan.main, ...plan.breakdowns].map((v) => v.frame)
+      : (prev?.roll?.[k]?.map((_, i) => i) ?? []);
+    const angles = new Map(marks.map((i) => [i, prev?.roll?.[k]?.[i] ?? 0]));
+    for (const { frame, snapshot } of poses) angles.set(frame, snapshot.roll?.[k] ?? 0);
+    result.roll = {
+      ...result.roll,
+      [k]: rollPath(times, angles, patch?.interpolation ?? prev?.interpolation),
+    };
+  }
   for (const group of ["bones", "ik", "fk"] as const)
     if (curves[group] && patch?.[group]) result[group] = { ...curves[group], ...patch[group] };
   return result;
@@ -226,6 +275,13 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
     const to = opt.boneMap?.[from] ?? from;
     if (!dst.bones?.[to] || named.has(to)) throw Error("Missing or repeated destination bone " + to);
     named.add(to);
+    const segments = a.keys.curves?.bones?.[from];
+    if (segments) {
+      const shape = structuredClone(segments);
+      for (const s of shape)
+        if (s.via) s.via = s.via.map(([x, y]) => [Math.round(x * scale), Math.round(y * scale)]);
+      ((keys.curves ??= {}).bones ??= {})[to] = shape;
+    }
     keys.bones![to] = curve.map(([i, x, y, angle = 0]) => [
       i,
       Math.round(x * scale),
@@ -238,7 +294,9 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
     (a.ground
       ? {
           y: Math.min(dst.height - 1, Math.round(a.ground.y * scale)),
-          advanceX: Math.round((a.ground.advanceX ?? 0) * scale),
+          advanceX: a.keys.roll
+            ? (a.ground.advanceX ?? 0) * scale
+            : Math.round((a.ground.advanceX ?? 0) * scale),
         }
       : undefined);
   const states = a.durations.map((_, i) => joints(src, opt.sourceAnimation, i));
@@ -265,8 +323,9 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
         d = anchors[i].get(to);
       if (!s || !d) throw Error("Cannot transfer invisible limb " + from + " in frame " + i);
       const turn = ((d.parentAngle ?? 0) - (s.parentAngle ?? 0)) * rad;
-      const x = (s.end[0] - s.root[0]) * factor,
-        y = (s.end[1] - s.root[1]) * factor;
+      const endpoint = s.requested ?? s.end;
+      const x = (endpoint[0] - s.root[0]) * factor,
+        y = (endpoint[1] - s.root[1]) * factor;
       return [
         Math.round(d.root[0] + x * Math.cos(turn) - y * Math.sin(turn)),
         Math.round(d.root[1] + x * Math.sin(turn) + y * Math.cos(turn)),
@@ -276,11 +335,15 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
     if (a.keys.fk?.[from]) {
       delete keys.ik![to];
       keys.fk![to] = structuredClone(a.keys.fk[from]);
+      const segments = a.keys.curves?.fk?.[from];
+      if (segments) ((keys.curves ??= {}).fk ??= {})[to] = structuredClone(segments);
     } else
       keys.ik![to] =
         keys.interpolation && keys.interpolation !== "linear"
           ? path.map((v, i) => [i, ...v])
           : compact(path, a.durations);
+    const roll = a.keys.roll?.[from];
+    if (roll) (keys.roll ??= {})[to] = [...roll];
     if (def.kind !== "leg" || !ground) continue;
     const contacts = stats.limbs[from].contacts,
       n = path.length;
@@ -289,7 +352,8 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
     keys.locks![to] = starts.map((start) => {
       let end = start;
       while ((end + 1) % n !== start && contacts.includes((end + 1) % n)) end = (end + 1) % n;
-      return { start, end, x: path[start][0] };
+      const shift = roll ? rolledFoot(def, roll[start]).shift : 0;
+      return { start, end, x: path[start][0] - shift };
     });
   }
   animate(dst, opt.animation, { durations: [...a.durations], keys, ground }, true);

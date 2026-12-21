@@ -4,6 +4,7 @@ import { line, rgba, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
 import { rounded } from "./bones.js";
 import { travel } from "./timing.js";
+import { footPixels } from "./feet.js";
 
 export function skeleton(img: Raster, p: Project, key: string, i: number, anchors?: Anchors) {
   const a = clip(p, key),
@@ -24,6 +25,12 @@ export function skeleton(img: Raster, p: Project, key: string, i: number, anchor
       const c = rgba(def.kind === "leg" ? "69cbff" : "ffba49");
       line(img, c, ...pose.root, ...pose.joint);
       line(img, c, ...pose.joint, ...pose.end);
+      if (pose.foot) {
+        const x = pose.end[0] + pose.foot.pivotX,
+          y = pose.end[1] + pose.foot.down;
+        line(img, c, ...pose.end, x, y);
+        img.set(x, y, rgba(pose.locked ? "ffff46" : "43ffb0"));
+      }
       img.set(...pose.root, white);
       img.set(...pose.joint, rgba("ff73d8"));
       img.set(...pose.end, pose.miss || pose.limited ? red : rgba(pose.locked ? "ffff46" : "43ffb0"));
@@ -74,6 +81,12 @@ export function footContact(
 ) {
   const [x, y] = pose.end;
   const sole = Math.floor(lastPixel(layer) / layer.w);
+  if (pose.foot)
+    return {
+      sole,
+      contact:
+        sole === groundY && y + pose.foot.down === groundY && !!layer.get(x + pose.foot.pivotX, groundY),
+    };
   let contact = false;
   if (sole === groundY && sole >= y && sole <= y + reachDown)
     for (let dx = -reachSide; dx <= reachSide; dx++) if (layer.get(x + dx, sole)) contact = true;
@@ -152,9 +165,9 @@ export function motion(renderer: Renderer, p: Project, key: string) {
     const def = p.rig![k];
     const prop = p.layers.find((l) => l.name === def.held);
     const id = p.layers.findIndex((l) => l.name === k) + 1;
-    const tip = tipPixels(def.tip ?? "X");
-    const reachDown = Math.max(Math.floor(def.width / 2), ...tip.map((c) => c.y));
-    const reachSide = Math.max(Math.floor(def.width / 2), ...tip.map((c) => Math.abs(c.x)));
+    const flat = tipPixels(def.tip ?? "X");
+    const reachDown = Math.max(Math.floor(def.width / 2), ...flat.map((c) => c.y));
+    const reachSide = Math.max(Math.floor(def.width / 2), ...flat.map((c) => Math.abs(c.x)));
     const unreachable: number[] = [],
       limited: number[] = [],
       lockMiss: number[] = [],
@@ -178,6 +191,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
       if (pose.limited) limited.push(i);
       let drawn = 0,
         visible = 0;
+      const tip = pose.foot ? footPixels(def, pose.foot) : flat;
       for (const c of tip) {
         const tx = x + c.x,
           ty = y + c.y;
@@ -212,11 +226,12 @@ export function motion(renderer: Renderer, p: Project, key: string) {
       }
     }
     const advance = a.ground?.advanceX;
+    const footprint = (pose: JointPose) => pose.end[0] - (pose.foot?.shift ?? 0);
     if (advance !== undefined)
       for (const i of contacts) {
         const prev = (i + poses.length - 1) % poses.length;
         const step = travel(advance, prev, prev + 1, poses.length);
-        if (contacts.includes(prev) && poses[i].get(k)!.end[0] + step !== poses[prev].get(k)!.end[0])
+        if (contacts.includes(prev) && footprint(poses[i].get(k)!) + step !== footprint(poses[prev].get(k)!))
           slip.push(i);
       }
     const path = poses.map((map) => map.get(k));
@@ -225,16 +240,20 @@ export function motion(renderer: Renderer, p: Project, key: string) {
       if (suggestions.length >= 8) break;
       const current = path[i];
       if (!current || current.fk || current.locked) continue;
-      const target = targets?.[i % targets.length] ?? [...current.end, Math.round(current.angle)];
-      if (!current || contacts.includes(i) || (floor < p.height && target[1] + reachDown >= floor)) continue;
+      const target = targets?.[i % targets.length] ?? [
+        ...(current.requested ?? current.end),
+        Math.round(current.angle),
+      ];
+      const down = current.foot?.down ?? reachDown;
+      if (contacts.includes(i) || (floor < p.height && target[1] + down >= floor)) continue;
       const prev = path[(i + path.length - 1) % path.length],
         next = path[(i + 1) % path.length];
       if (!current.miss && !folded.includes(i) && prev && turn(prev, current) <= Math.PI / 2) continue;
       const neighbors = [prev, next].filter((v): v is JointPose => !!v && v !== current);
-      const best = nearby(p, def, current, neighbors, floor, reachSide, reachDown);
+      const best = nearby(p, def, current, neighbors, floor, current.foot?.side ?? reachSide, down);
       if (!best) continue;
       path[i] = best;
-      suggestions.push({ limb: k, frame: i, target: [...best.end, ...target.slice(2)] });
+      suggestions.push({ limb: k, frame: i, target: [...(best.requested ?? best.end), ...target.slice(2)] });
     }
     return [
       k,

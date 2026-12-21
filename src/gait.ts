@@ -3,6 +3,7 @@ import { animate, duration, name, speed, type Project, type Keys } from "./model
 import { budget, times, travel } from "./timing.js";
 import { joints, soleOffset } from "./limbs.js";
 import { compact } from "./library.js";
+import { rollCycle, rolledFoot } from "./feet.js";
 
 export const gaitOptions = {
   action: z.enum(["idle", "walk", "run", "jump", "trot"]),
@@ -24,6 +25,12 @@ export const gaitOptions = {
   armSwing: z.int().min(0).max(100).optional(),
   lift: z.int().min(1).max(128).optional().describe("Step clearance or jump height in pixels"),
   bob: z.int().min(0).max(32).optional(),
+  footRoll: z
+    .boolean()
+    .optional()
+    .describe(
+      "For walk/run only. Key heel strike, flat support, ball and toe-off using the foot artwork. Prefer a tip with a broad flat sole.",
+    ),
   replace: z.boolean().optional(),
 };
 const schema = z.strictObject(gaitOptions);
@@ -40,6 +47,7 @@ export function gait(p: Project, key: string, input: Options) {
   const n = planned?.length ?? opt.frames ?? (action === "trot" || action === "idle" ? 8 : 12),
     half = n / 2;
   if (n % 2) throw Error("Use an even frame count");
+  if (opt.footRoll && !running && action !== "walk") throw Error("footRoll requires walk or run");
   if (p.animations[key] && !opt.replace) throw Error("Choose a new animation or set replace");
   const torso = opt.torso ?? root;
   if (!p.bones?.[root] || p.bones[root].parent) throw Error("Choose a top-level root bone");
@@ -94,11 +102,14 @@ export function gait(p: Project, key: string, input: Options) {
     return [0, y, deg];
   });
   const paths: Record<string, number[][]> = {},
+    roll: NonNullable<Keys["roll"]> = {},
     locks: NonNullable<Keys["locks"]> = {};
   for (const [idx, k] of legs.entries()) {
     const def = p.rig![k],
       ankle = groundY - soleOffset(def);
     const start = idx === 0 || idx === 3 ? 0 : half;
+    if (opt.footRoll)
+      roll[k] = durations.map((_, i) => rollCycle((i - start + n) % n, n, stance, running, direction));
     const spread = travel(advance, start, start + stance - 1, n) / 2;
     const rest = p.animations.base.targets?.[k]?.[0];
     const x = moving ? def.root[0] : (rest?.[0] ?? def.root[0] + (idx % 2 ? 2 : -2));
@@ -126,12 +137,15 @@ export function gait(p: Project, key: string, input: Options) {
         ];
       }
       const phase = (i - start + n) % n;
-      if (phase < stance) return [front - travel(advance, start, start + phase, n), ankle];
+      const foot = opt.footRoll ? rolledFoot(def, roll[k][i]) : undefined;
+      const shift = foot?.shift ?? 0,
+        y = foot ? groundY - foot.down : ankle;
+      if (phase < stance) return [front + shift - travel(advance, start, start + phase, n), y];
       const t = (phase - stance + 1) / (n - stance + 1);
       const arc = Math.sin(t * Math.PI);
       const stretch = direction * len * (running ? 0.32 : 0.12) * Math.sin(t * tau);
       const height = lift * arc * (running ? 1 + 0.38 * Math.cos(t * Math.PI) : 1);
-      return [Math.round(back + (front - back) * t - stretch), ankle - Math.max(1, Math.round(height))];
+      return [Math.round(back + (front - back) * t - stretch) + shift, y - Math.max(1, Math.round(height))];
     });
   }
   const fk: NonNullable<Keys["fk"]> = {};
@@ -150,7 +164,7 @@ export function gait(p: Project, key: string, input: Options) {
   }
   // Resolve the moving hip before fixing the pelvis height. This keeps both feet
   // planted even when the torso leans and the model has asymmetric leg lengths.
-  const keys: Keys = { bones: {}, fk, ik: {}, locks };
+  const keys: Keys = { bones: {}, fk, ik: {}, locks, ...(opt.footRoll ? { roll } : {}) };
   for (const k of legs) keys.ik![k] = compact(paths[k], durations);
   function setBody() {
     keys.bones![root] = compact(

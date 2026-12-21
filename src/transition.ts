@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { joinSubpixel } from "./subpixel.js";
+import { rolledFoot } from "./feet.js";
 import { animate, clip, index, name, type Animation, type Project, type Keys } from "./model.js";
 import { joints, soleOffset, track } from "./limbs.js";
 import { sample, shortest } from "./bones.js";
@@ -95,6 +97,8 @@ export function transition(p: Project, key: string, options: Options) {
   append(b, loop ? a[0] : undefined);
   const durations = timeline.map((m) => m.ms);
   const out: Animation = { durations, tracks: {}, cels: {} };
+  const shade = joinSubpixel(timeline);
+  if (shade) out.subpixel = shade;
   const keyed = !!(from.keys || to.keys);
   const keys: Keys = {};
   if (keyed) out.keys = keys;
@@ -136,13 +140,24 @@ export function transition(p: Project, key: string, options: Options) {
   const legs = [...limbs].filter((k) => p.rig![k].kind === "leg");
   for (const k of limbs) {
     const def = p.rig![k];
+    if (from.keys?.roll?.[k] || to.keys?.roll?.[k]) {
+      const angle = (v: Pose) => v.a.keys?.roll?.[k]?.[v.i] ?? 0;
+      (keys.roll ??= {})[k] = timeline.map(({ left, right, t }) => mix(angle(left), angle(right), t));
+    }
     const fk = [...a, ...b].every((v) => v.state.limbs.get(k)?.fk && v.a.keys?.fk?.[k]);
     const control = (v: Pose) => {
       const joint = v.state.limbs.get(k);
       if (!joint) throw Error("Both clips need a visible matching limb: " + k);
       return fk
-        ? sample(v.a.durations, v.i, v.a.keys!.fk![k], v.a.keys!.interpolation, true)
-        : [...joint.end, joint.angle];
+        ? sample(
+            v.a.durations,
+            v.i,
+            v.a.keys!.fk![k],
+            v.a.keys!.interpolation,
+            true,
+            v.a.keys?.curves?.fk?.[k],
+          )
+        : [...(joint.requested ?? joint.end), joint.angle];
     };
     const path = timeline.map(({ left, right, t }) => {
       const x = control(left),
@@ -175,6 +190,16 @@ export function transition(p: Project, key: string, options: Options) {
       }
       return interpolate(x, y, t, fk);
     });
+    const roll = keys.roll?.[k];
+    if (roll && out.ground && !fk) {
+      // Reorienting a shoe can lower the toe even when the ankle moves up.
+      // Only constrain in-betweens, leaving every original drawing intact.
+      for (const [i, m] of timeline.entries())
+        if (m.t) {
+          const floor = out.ground.y - rolledFoot(def, roll[i]).down;
+          path[i][1] = Math.min(floor, path[i][1]);
+        }
+    }
     if (!keyed) (out.targets ??= {})[k] = path;
     else (keys[fk ? "fk" : "ik"] ??= {})[k] = path.map((v, i) => [i, ...v]);
   }

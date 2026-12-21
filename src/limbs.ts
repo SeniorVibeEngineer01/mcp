@@ -1,9 +1,11 @@
 import { clip, included, type Animation, type Limb, type Project } from "./model.js";
 import { Raster, rgba, type Palette } from "./pixels.js";
 import { travel } from "./timing.js";
+import { footPixels, rolledFoot, soleOffset, tipPixels, type FootPose } from "./feet.js";
+export { soleOffset, tipPixels } from "./feet.js";
 
 import { clamp, rad, rounded, sample, skeletonPose, transform, type Point, type Transform } from "./bones.js";
-type Chain = Pick<Limb, "upper" | "lower" | "bend" | "swing" | "flex">;
+type Chain = Pick<Limb, "upper" | "lower" | "bend" | "swing" | "flex" | "softness">;
 export type JointPose = {
   root: Point;
   joint: Point;
@@ -14,6 +16,8 @@ export type JointPose = {
   locked?: Point;
   fk?: boolean;
   parentAngle?: number;
+  requested?: Point;
+  foot?: FootPose;
 };
 export function track(a: Animation, name: string, frame: number) {
   const values = a.tracks[name];
@@ -39,25 +43,37 @@ export function forward(root: Point, [swing, flex, angle = 0]: number[], def: Ch
 }
 
 // Solve in continuous space first, including bend limits. Only then snap to pixel centers.
-export function solve(root: Point, target: number[], def: Chain, parent = 0): JointPose {
+export function solve(root: Point, target: number[], def: Chain, parent = 0, exact = false): JointPose {
   const [x, y] = root,
     [tx, ty, angle = 0] = target;
   const { upper: u, lower: v } = def;
   const distance = Math.hypot(tx - x, ty - y);
   const ax = distance ? (tx - x) / distance : 0,
     ay = distance ? (ty - y) / distance : 1;
-  const reach = Math.min(u + v, Math.max(Math.abs(u - v), distance));
+  const maximum = u + v,
+    minimum = Math.abs(u - v);
+  const hard = Math.min(maximum, Math.max(minimum, distance));
+  const soft = exact ? 0 : Math.min(def.softness ?? 0, maximum - minimum);
+  // Quadratic ease with unit slope at max-soft and zero slope at max+soft.
+  // Only actual reach violations count as misses, not intentional easing.
+  const reach =
+    soft && distance > maximum - soft
+      ? maximum - Math.max(0, maximum + soft - distance) ** 2 / (4 * soft)
+      : hard;
+  // Keep the control even beyond the ease zone. Saving an already fully
+  // extended pose as a target at the reach limit would apply softness twice.
+  const original = soft && distance > maximum - soft ? { requested: [tx, ty] as Point } : {};
   const along = reach ? (u * u - v * v + reach * reach) / (2 * reach) : 0;
   const offset = Math.sqrt(Math.max(0, u * u - along * along)) * (def.bend === "right" ? 1 : -1);
   const jx = ax * along + ay * offset,
     jy = ay * along - ax * offset,
-    miss = Math.abs(reach - distance);
+    miss = Math.abs(hard - distance);
   if (def.swing || def.flex) {
     const raw = Math.atan2(-jx, jy) / rad - parent;
     const swing = ((((raw + 180) % 360) + 360) % 360) - 180;
     const flex = Math.acos(Math.max(-1, Math.min(1, (reach * reach - u * u - v * v) / (2 * u * v)))) / rad;
     const result = forward(root, [swing, flex, angle], def, parent);
-    if (result.limited) return { ...result, fk: false, miss };
+    if (result.limited) return { ...result, fk: false, miss, ...original };
   }
   return {
     root,
@@ -65,19 +81,22 @@ export function solve(root: Point, target: number[], def: Chain, parent = 0): Jo
     end: rounded([x + ax * reach, y + ay * reach]),
     angle,
     miss,
+    ...original,
   };
-}
-
-export function soleOffset(def: Limb) {
-  return Math.max(Math.floor(def.width / 2), ...tipPixels(def.tip ?? "X").map((c) => c.y));
 }
 
 export function lockedTarget(a: Animation, k: string, frame: number, def: Limb): Point | undefined {
   const n = a.durations.length;
   for (const { start, end, x } of a.keys?.locks?.[k] ?? []) {
     const delta = (frame - start + n) % n;
-    if (delta <= (end - start + n) % n)
-      return [x - travel(a.ground!.advanceX ?? 0, start, start + delta, n), a.ground!.y - soleOffset(def)];
+    if (delta <= (end - start + n) % n) {
+      const pitch = a.keys?.roll?.[k]?.[frame];
+      const foot = pitch === undefined ? undefined : rolledFoot(def, pitch);
+      return [
+        x + (foot?.shift ?? 0) - travel(a.ground!.advanceX ?? 0, start, start + delta, n),
+        a.ground!.y - (foot?.down ?? soleOffset(def)),
+      ];
+    }
   }
 }
 
@@ -122,36 +141,47 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
         ? state.bones.get(def.socket)
         : state.layers.get(parent.name)) ?? { pivot, origin: [pivot[0] + dx, pivot[1] + dy], angle: degrees };
       const root = rounded(transform(t, def.root));
+      const pitch = a.keys?.roll?.[key]?.[frame];
+      const foot = pitch === undefined ? undefined : rolledFoot(def, pitch);
       const lock = anchors?.get(key) ?? lockedTarget(a, key, frame, def);
       const fk = a.keys?.fk?.[key],
         ik = a.keys?.ik?.[key],
         targets = a.targets?.[key];
       if (fk && !lock)
-        joint = forward(root, sample(a.durations, frame, fk, a.keys?.interpolation, true), def, t.angle);
+        joint = forward(
+          root,
+          sample(a.durations, frame, fk, a.keys?.interpolation, true, a.keys?.curves?.fk?.[key]),
+          def,
+          t.angle,
+        );
       else {
         const rest = p.animations.base.targets?.[key]?.[0];
         const target = ik
-          ? sample(a.durations, frame, ik, a.keys?.interpolation)
+          ? sample(a.durations, frame, ik, a.keys?.interpolation, false, a.keys?.curves?.ik?.[key])
           : (targets?.[frame % targets.length] ??
             (rest ? rounded(transform(t, [rest[0], rest[1]])) : undefined));
         if (!lock && !target) throw Error("Missing rest or targets for " + key);
-        joint = solve(root, lock ?? target!, def, t.angle);
+        const goal = lock ?? target!;
+        // A pinned ankle and a hand holding a prop must reach the requested point.
+        // Unlocked but intentionally grounded IK samples get the same protection.
+        const exact =
+          !!lock ||
+          (def.softness &&
+            ((def.kind === "leg" && a.ground && goal[1] + (foot?.down ?? soleOffset(def)) >= a.ground.y) ||
+              (def.held &&
+                p.layers.some(
+                  (l) => l.name === def.held && l.visible !== false && included(l, animation, a, frame),
+                ))));
+        joint = solve(root, goal, def, t.angle, !!exact);
         if (lock) joint.locked = lock;
       }
+      if (foot) joint.foot = foot;
       joint.parentAngle = t.angle;
     }
     limbs.set(key, joint);
     if (def.held) props.set(def.held, joint);
   }
   return { limbs, props, ...state };
-}
-export function tipPixels(tip: string) {
-  const rows = tip.split("/"),
-    x0 = Math.max(...rows.map((r) => r.length)) >> 1,
-    y0 = rows.length >> 1;
-  return rows.flatMap((row, j) =>
-    Array.from(row, (color, i) => ({ x: i - x0, y: j - y0, color })).filter((c) => c.color !== "."),
-  );
 }
 
 // Shade the union of the two segments, keeping one continuous contour at the joint.
@@ -185,8 +215,8 @@ export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPo
     const shade = d > radius - 0.8 && def.width > 2 ? 0 : light > 0.38 ? 3 : light < -0.15 ? 1 : 2;
     img.set(x, y, colors[shade]);
   }
-  if (def.tip)
-    for (const { x, y, color } of tipPixels(def.tip))
+  if (pose.foot || def.tip)
+    for (const { x, y, color } of pose.foot ? footPixels(def, pose.foot) : tipPixels(def.tip!))
       img.set(pose.end[0] + x, pose.end[1] + y, rgba(palette[color]));
   return img;
 }
