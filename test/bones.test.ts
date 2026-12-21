@@ -374,6 +374,14 @@ test("editable two- and four-leg presets keep planted feet in both directions", 
       else assert.deepEqual(report.airborne, []);
     }
   }
+  gait(p, "leap", { ...opts, legs, action: "jump", frames: 12 });
+  const leap = motion(new Renderer(() => p), p, "leap")!;
+  assert.deepEqual(leap.limbs.foot.contacts, [0, 1, 2, 9, 10, 11]);
+  assert.deepEqual(leap.limbs.back.contacts, [0, 1, 2, 3, 10, 11]);
+  for (const k of legs) {
+    assert.deepEqual(leap.limbs[k].unreachable, []);
+    assert.deepEqual(leap.limbs[k].lockMiss, []);
+  }
   assert.throws(() => gait(p, "error", { ...opts, action: "walk", frames: 7 }), /even/);
   assert.throws(() => gait(p, "error", { ...opts, action: "walk", advanceX: 8 }), /Stride/);
   assert.throws(() => gait(p, "error", { ...opts, action: "trot" }), /four legs/);

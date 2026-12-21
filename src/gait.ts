@@ -63,7 +63,9 @@ export function gait(p: Project, key: string, input: Options) {
   if (moving ? !advance : advance) throw Error("Use nonzero advanceX only for walk, run or trot");
   if (Math.abs(advance) * (stance - 1) >= 2 * len)
     throw Error("Stride exceeds leg reach. Reduce advanceX or frames.");
-  const direction = Math.sign(advance) || (p.rig![legs[0]].bend === "right" ? 1 : -1);
+  const four = legs.length === 4;
+  const facing = four ? Math.sign(p.rig![legs[0]].root[0] - p.rig![legs[2]].root[0]) : 0;
+  const direction = Math.sign(advance) || facing || (p.rig![legs[0]].bend === "right" ? 1 : -1);
   const lean = opt.lean ?? direction * (running ? 11 : action === "walk" ? 3 : 0);
   const bob = opt.bob ?? Math.max(1, Math.round(len * (running ? 0.12 : 0.06)));
   const lift = opt.lift ?? Math.max(2, Math.round(len * (jump ? 0.5 : running ? 0.45 : 0.26)));
@@ -98,18 +100,25 @@ export function gait(p: Project, key: string, input: Options) {
     const x = moving ? def.root[0] : (rest?.[0] ?? def.root[0] + (idx % 2 ? 2 : -2));
     const front = Math.round(x + spread),
       back = front - advance * (stance - 1);
+    // On four legs the front paws lift first, the rear paws push off last.
+    const stagger = four && n >= 8;
+    const release = rise - (stagger && idx < 2 ? 1 : 0);
+    const landing = land + (stagger && idx >= 2 ? 1 : 0);
     locks[k] = moving
       ? [{ start, end: start + stance - 1, x: front }]
       : jump
-        ? [{ start: land, end: rise, x }]
+        ? [{ start: landing, end: release, x }]
         : [{ start: 0, end: n - 1, x }];
     paths[k] = durations.map((_, i) => {
       if (!moving) {
-        const tuck = jump ? flight(i) : 0;
+        if (!jump || i <= release || i >= landing) return [x, ankle];
+        const tuck = (4 * (i - release) * (landing - i)) / (landing - release) ** 2;
         const side = idx % 2 ? 1 : -1;
+        // Keep the far hind paw tucked under the belly in a side view.
+        const extend = four ? [0.26, 0.26, -0.26, 0.07][idx] : side * 0.13;
         return [
-          x + Math.round(tuck * side * direction * len * 0.13),
-          ankle - Math.round(tuck * (lift + len * (0.22 + side * 0.07))),
+          x + Math.round(tuck * extend * direction * len),
+          ankle - Math.max(1, Math.round(flight(i) * lift + tuck * len * (0.22 + side * 0.07))),
         ];
       }
       const phase = (i - start + n) % n;
