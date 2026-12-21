@@ -1,5 +1,5 @@
 import { joints, solve, tipPixels, type JointPose, type Anchors } from "./limbs.js";
-import { clip, included, type Limb, type Project } from "./model.js";
+import { appearance, clip, included, type Limb, type Project } from "./model.js";
 import { line, rgba, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
 import { rounded } from "./bones.js";
@@ -152,9 +152,16 @@ export function motion(renderer: Renderer, p: Project, key: string) {
     const def = p.rig![k];
     const prop = p.layers.find((l) => l.name === def.held);
     const id = p.layers.findIndex((l) => l.name === k) + 1;
-    const tip = tipPixels(def.tip ?? "X");
-    const reachDown = Math.max(Math.floor(def.width / 2), ...tip.map((c) => c.y));
-    const reachSide = Math.max(Math.floor(def.width / 2), ...tip.map((c) => Math.abs(c.x)));
+    const tipShape = (i: number) => {
+      const style = appearance(def, a, k, i),
+        tip = tipPixels(style.tip ?? "X", style.tipPivot),
+        pad = style.lowerArt?.grid ? 0 : Math.floor((style.lowerArt?.width ?? def.width) / 2);
+      return {
+        tip,
+        reachDown: Math.max(pad, ...tip.map((c) => c.y)),
+        reachSide: Math.max(pad, ...tip.map((c) => Math.abs(c.x))),
+      };
+    };
     const unreachable: number[] = [],
       limited: number[] = [],
       lockMiss: number[] = [],
@@ -173,6 +180,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         hidden.push(i);
         continue;
       }
+      const { tip, reachDown, reachSide } = tipShape(i);
       const layer = renderer.frame(p, key, i, k);
       const [x, y] = pose.end;
       if (pose.limited) limited.push(i);
@@ -224,6 +232,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
     for (const i of new Set([...unreachable, ...folded, ...abrupt])) {
       if (suggestions.length >= 8) break;
       const current = path[i];
+      const { reachSide, reachDown } = tipShape(i);
       if (!current || current.fk || current.locked) continue;
       const target = targets?.[i % targets.length] ?? [...current.end, Math.round(current.angle)];
       if (!current || contacts.includes(i) || (floor < p.height && target[1] + reachDown >= floor)) continue;

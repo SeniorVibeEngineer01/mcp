@@ -48,6 +48,28 @@ export const keys = z.strictObject({
 });
 const channels = z.record(name, z.array(coord).min(2).max(3));
 const savedPose = z.strictObject({ bones: channels, ik: channels, fk: channels, ends: channels.optional() });
+const art = z
+  .string()
+  .min(1)
+  .max(1024)
+  .regex(/^[A-Za-z0-9.]+(\/[A-Za-z0-9.]+)*$/);
+const shades = z.string().regex(/^[A-Za-z0-9]{4}$/);
+const thickness = z.int().min(2).max(20);
+const segmentStyle = z.strictObject({
+  width: thickness.optional(),
+  colors: shades.optional(),
+  grid: art
+    .optional()
+    .describe("Draw down from the joint, rows stretch to segment length. Dots are transparent."),
+});
+const style = {
+  upperArt: segmentStyle.optional(),
+  lowerArt: segmentStyle.optional(),
+  tip: art.optional(),
+  tipPivot: point
+    .optional()
+    .describe("Pixel on the glove or shoe attached to the wrist or ankle. Defaults to center."),
+};
 export const limb = z.strictObject({
   parent: name,
   kind: z.enum(["arm", "leg"]),
@@ -55,14 +77,15 @@ export const limb = z.strictObject({
   upper: size,
   lower: size,
   bend: z.enum(["left", "right"]),
-  width: z.int().min(2).max(20),
-  colors: z.string().regex(/^[A-Za-z0-9]{4}$/),
-  tip: z
-    .string()
-    .min(1)
-    .max(1024)
-    .regex(/^[A-Za-z0-9.]+(\/[A-Za-z0-9.]+)*$/)
-    .optional(),
+  width: thickness,
+  colors: shades,
+  ...style,
+  variants: z
+    .record(name, z.strictObject(style))
+    .optional()
+    .describe(
+      "Named hand, shoe and segment drawings. Select via animate looks. Reserve default for the original.",
+    ),
   held: name.optional(),
   socket: name.optional(),
   swing: point.optional(),
@@ -72,7 +95,14 @@ export const rig = z.record(name, limb);
 export const targets = z.record(name, z.array(z.array(coord).min(2).max(3)).min(1).max(180));
 export const speed = z.number().min(-2048).max(2048);
 export const ground = z.strictObject({ y: z.int().min(0).max(511), advanceX: speed.optional() });
-export const cels = z.record(z.string().regex(/^(0|[1-9]\d?)$|^1[0-7]\d$/), commands);
+const frameKey = z.string().regex(/^(0|[1-9]\d?)$|^1[0-7]\d$/);
+export const cels = z.record(frameKey, commands);
+export const orders = z
+  .record(frameKey, z.array(name).max(64))
+  .describe("Frame to bottom-to-top order of the listed layers. Holds until next key, [] restores original.");
+export const looks = z
+  .record(name, z.record(frameKey, name))
+  .describe("Limb to frame to variant name, held until next key. Use default to reset.");
 export const layerCels = z.record(name, cels);
 export const actor = z.strictObject({
   project: id,
@@ -104,6 +134,8 @@ export const actor = z.strictObject({
 });
 const animation = z.strictObject({
   durations: z.array(duration).min(1).max(180),
+  orders: orders.optional(),
+  looks: looks.optional(),
   layerSources: z.array(name).min(1).max(180).optional(),
   tracks,
   cels,
@@ -158,6 +190,25 @@ export function included(layer: Layer, key: string, a?: Animation, i = 0) {
   );
 }
 
+export function heldValue<T>(path: Record<string, T> | undefined, i: number): T | undefined {
+  if (path) for (let j = i; j >= 0; j--) if (Object.hasOwn(path, j)) return path[j];
+}
+export function appearance(def: Limb, a: Animation, k: string, i: number): Limb {
+  const which = heldValue(a.looks?.[k], i);
+  if (!which || which === "default") return def;
+  const variant = def.variants?.[which];
+  if (!variant) throw Error("Unknown variant " + k + "/" + which);
+  return { ...def, ...variant, ...(variant.tip ? { tipPivot: variant.tipPivot } : {}) };
+}
+export function layerOrder(p: Project, a: Animation, i: number) {
+  const order = heldValue(a.orders, i);
+  const ids = p.layers.map((_, j) => j);
+  if (!order?.length) return ids;
+  const wanted = order.map((n) => p.layers.findIndex((l) => l.name === n));
+  let j = 0;
+  return ids.map((id) => (wanted.includes(id) ? wanted[j++] : id));
+}
+
 export function setLayers(p: Project, layers: Layer[], replace = false) {
   for (const patch of layers) {
     const current = p.layers.find((l) => l.name === patch.name);
@@ -190,7 +241,11 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
   for (const [layer, frames] of Object.entries(patch.layerCels ?? {})) {
     patches[layer] = { ...patches[layer], ...frames };
   }
+  const looks = { ...prev?.looks };
+  for (const [k, v] of Object.entries(patch.looks ?? {})) looks[k] = { ...looks[k], ...v };
   p.animations[key] = {
+    ...(prev?.orders || patch.orders ? { orders: { ...prev?.orders, ...patch.orders } } : {}),
+    ...(Object.keys(looks).length ? { looks } : {}),
     durations,
     tracks: { ...prev?.tracks, ...patch.tracks },
     cels: { ...prev?.cels, ...patch.cels },
@@ -313,12 +368,38 @@ export function validate(p: Project, load: (id: string) => Project) {
         throw Error("Held layer needs its own grip pivot and only one owner: " + def.held);
       driven.add(def.held);
     }
-    if (def.tip) {
-      const rows = def.tip.split("/");
-      if (rows.length > 31 || rows.some((row) => row.length > 31)) throw Error("Max tip size 31x31");
+    if (def.variants?.default || Object.keys(def.variants ?? {}).length > 32)
+      throw Error("Up to 32 variants, default is reserved");
+    for (const style of [def, ...Object.values(def.variants ?? {})]) {
+      const tip = style.tip ?? def.tip;
+      const pivot = style.tipPivot;
+      if (
+        pivot &&
+        (!tip ||
+          pivot[0] < 0 ||
+          pivot[1] < 0 ||
+          pivot[0] >= Math.max(...tip.split("/").map((r) => r.length)) ||
+          pivot[1] >= tip.split("/").length)
+      )
+        throw Error("Tip pivot outside drawing: " + key);
+      for (const grid of [style.tip, style.upperArt?.grid, style.lowerArt?.grid])
+        if (grid) {
+          const rows = grid.split("/");
+          if (rows.length > 31 || rows.some((row) => row.length > 31))
+            throw Error("Max tip size 31x31, also for segment art");
+          if (!/[a-zA-Z0-9]/.test(grid)) throw Error("Empty limb art");
+        }
+      for (const colors of [
+        def.colors,
+        style.tip,
+        style.upperArt?.colors,
+        style.lowerArt?.colors,
+        style.upperArt?.grid,
+        style.lowerArt?.grid,
+      ])
+        for (const c of colors ?? "")
+          if (c !== "." && c !== "/" && !p.palette[c]) throw Error("Unknown limb color " + c);
     }
-    for (const c of def.colors + (def.tip ?? ""))
-      if (c !== "." && c !== "/" && !p.palette[c]) throw Error("Unknown limb color " + c);
   }
   for (const def of Object.values(p.rig ?? {}))
     if (driven.has(def.parent)) throw Error("Parent must be an independent layer: " + def.parent);
@@ -329,6 +410,15 @@ export function validate(p: Project, load: (id: string) => Project) {
     if (a.layerSources && a.layerSources.length !== n)
       throw Error("Keep the transition length or regenerate it");
     if (a.ground && a.ground.y >= p.height) throw Error("Ground must be inside the canvas");
+    for (const [frame, order] of Object.entries(a.orders ?? {}))
+      if (+frame >= n || new Set(order).size !== order.length || order.some((k) => !names.has(k)))
+        throw Error("Invalid order at frame " + frame);
+    for (const [k, path] of Object.entries(a.looks ?? {})) {
+      if (!p.rig?.[k]) throw Error("Unknown limb for looks: " + k);
+      for (const [i, v] of Object.entries(path))
+        if (+i >= n || (v !== "default" && !p.rig[k].variants?.[v]))
+          throw Error("Invalid look " + k + "/" + v + " at frame " + i);
+    }
     validateKeys(p, a, bound);
     const active = new Set([
       ...Object.keys(a.targets ?? {}),

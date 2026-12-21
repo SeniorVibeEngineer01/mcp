@@ -1,4 +1,4 @@
-import { clip, included, type Animation, type Limb, type Project } from "./model.js";
+import { appearance, clip, included, type Animation, type Limb, type Project } from "./model.js";
 import { Raster, rgba, type Palette } from "./pixels.js";
 import { travel } from "./timing.js";
 
@@ -69,7 +69,10 @@ export function solve(root: Point, target: number[], def: Chain, parent = 0): Jo
 }
 
 export function soleOffset(def: Limb) {
-  return Math.max(Math.floor(def.width / 2), ...tipPixels(def.tip ?? "X").map((c) => c.y));
+  return Math.max(
+    def.lowerArt?.grid ? 0 : Math.floor((def.lowerArt?.width ?? def.width) / 2),
+    ...tipPixels(def.tip ?? "X", def.tipPivot).map((c) => c.y),
+  );
 }
 
 export function lockedTarget(a: Animation, k: string, frame: number, def: Limb): Point | undefined {
@@ -122,7 +125,7 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
         ? state.bones.get(def.socket)
         : state.layers.get(parent.name)) ?? { pivot, origin: [pivot[0] + dx, pivot[1] + dy], angle: degrees };
       const root = rounded(transform(t, def.root));
-      const lock = anchors?.get(key) ?? lockedTarget(a, key, frame, def);
+      const lock = anchors?.get(key) ?? lockedTarget(a, key, frame, appearance(def, a, key, frame));
       const fk = a.keys?.fk?.[key],
         ik = a.keys?.ik?.[key],
         targets = a.targets?.[key];
@@ -145,10 +148,10 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
   }
   return { limbs, props, ...state };
 }
-export function tipPixels(tip: string) {
+export function tipPixels(tip: string, pivot?: Point) {
   const rows = tip.split("/"),
-    x0 = Math.max(...rows.map((r) => r.length)) >> 1,
-    y0 = rows.length >> 1;
+    x0 = pivot?.[0] ?? Math.max(...rows.map((r) => r.length)) >> 1,
+    y0 = pivot?.[1] ?? rows.length >> 1;
   return rows.flatMap((row, j) =>
     Array.from(row, (color, i) => ({ x: i - x0, y: j - y0, color })).filter((c) => c.color !== "."),
   );
@@ -156,37 +159,49 @@ export function tipPixels(tip: string) {
 
 // Shade the union of the two segments, keeping one continuous contour at the joint.
 export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPose) {
-  const colors = Array.from(def.colors, (c) => rgba(palette[c]));
-  const radius = def.width / 2,
-    shift = def.width % 2 ? 0 : 0.5;
-  const samples = new Map<number, { x: number; y: number; d: number; light: number }>();
-  function segment([ax, ay]: Point, [bx, by]: Point) {
+  const samples = new Map<number, { x: number; y: number; d: number; color: number }>();
+  function segment([ax, ay]: Point, [bx, by]: Point, art?: Limb["upperArt"]) {
     const vx = bx - ax,
       vy = by - ay;
     const den = vx * vx + vy * vy || 1;
+    const width = art?.width ?? def.width;
+    const colors = Array.from(art?.colors ?? def.colors, (c) => rgba(palette[c]));
+    const grid = art?.grid?.split("/");
+    const cols = grid ? Math.max(...grid.map((row) => row.length)) : 0;
+    const radius = grid ? Math.ceil(cols / 2) + 1 : width / 2,
+      shift = grid || width % 2 ? 0 : 0.5;
     const right = Math.max(ax, bx) + radius,
       bottom = Math.max(ay, by) + radius;
     for (let y = Math.ceil(Math.min(ay, by) - radius); y <= bottom; y++)
       for (let x = Math.ceil(Math.min(ax, bx) - radius); x <= right; x++) {
         const dx = x - ax - shift,
           dy = y - ay - shift;
-        const t = Math.max(0, Math.min(1, (dx * vx + dy * vy) / den));
+        const along = (dx * vx + dy * vy) / den;
+        const key = y * 16384 + x;
+        if (grid) {
+          // Inverse mapping along the bone, lateral offsets stay in unscaled pixels.
+          const len = Math.sqrt(den);
+          if (along * len < -0.5 || (along - 1) * len >= 0.5 || (!vx && !vy && (dx || dy))) continue;
+          const row = grid[Math.max(0, Math.min(grid.length - 1, Math.round(along * (grid.length - 1))))];
+          const c = row[(cols >> 1) + Math.round((dx * vy - dy * vx) / len)];
+          if (c && c !== ".") samples.set(key, { x, y, d: -1, color: rgba(palette[c]) });
+          continue;
+        }
+        const t = Math.max(0, Math.min(1, along));
         const rx = dx - vx * t,
           ry = dy - vy * t;
         const d = Math.hypot(rx, ry);
         if (d > radius) continue;
-        const key = y * 16384 + x;
-        if (d < (samples.get(key)?.d ?? Infinity)) samples.set(key, { x, y, d, light: -(rx + ry) / radius });
+        const light = -(rx + ry) / radius;
+        const shade = d > radius - 0.8 && width > 2 ? 0 : light > 0.38 ? 3 : light < -0.15 ? 1 : 2;
+        if (d < (samples.get(key)?.d ?? Infinity)) samples.set(key, { x, y, d, color: colors[shade] });
       }
   }
-  segment(pose.root, pose.joint);
-  segment(pose.joint, pose.end);
-  for (const { x, y, d, light } of samples.values()) {
-    const shade = d > radius - 0.8 && def.width > 2 ? 0 : light > 0.38 ? 3 : light < -0.15 ? 1 : 2;
-    img.set(x, y, colors[shade]);
-  }
+  segment(pose.root, pose.joint, def.upperArt);
+  segment(pose.joint, pose.end, def.lowerArt);
+  for (const { x, y, color } of samples.values()) img.set(x, y, color);
   if (def.tip)
-    for (const { x, y, color } of tipPixels(def.tip))
+    for (const { x, y, color } of tipPixels(def.tip, def.tipPivot))
       img.set(pose.end[0] + x, pose.end[1] + y, rgba(palette[color]));
   return img;
 }

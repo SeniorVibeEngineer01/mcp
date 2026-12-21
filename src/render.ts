@@ -1,4 +1,13 @@
-import { clip, included, type Project, type Actor, type Animation, type Layer } from "./model.js";
+import {
+  appearance,
+  layerOrder,
+  clip,
+  included,
+  type Project,
+  type Actor,
+  type Animation,
+  type Layer,
+} from "./model.js";
 import { hex, paint, Raster, type Rect } from "./pixels.js";
 import { drawLimb, joints, track, type Anchors } from "./limbs.js";
 import { playback } from "./scene.js";
@@ -74,7 +83,8 @@ export class Renderer {
     if (solo && !p.layers.some((l) => l.name === solo)) throw Error("Unknown layer " + solo);
     const img = new Raster(p.width, p.height, owners);
     const rig = joints(p, key, i, anchors);
-    for (const [id, l] of p.layers.entries()) {
+    for (const id of layerOrder(p, a, i)) {
+      const l = p.layers[id];
       if (!included(l, key, a, i) || (solo ? l.name !== solo : l.visible === false)) continue;
       const limb = rig.limbs.get(l.name),
         held = rig.props.get(l.name);
@@ -83,7 +93,12 @@ export class Renderer {
       if (pose === false) continue;
       let layer = this.layers.get(l);
       if (limb) {
-        layer = drawLimb(new Raster(p.width, p.height), p.palette, p.rig![l.name], limb);
+        layer = drawLimb(
+          new Raster(p.width, p.height),
+          p.palette,
+          appearance(p.rig![l.name], a, l.name, i),
+          limb,
+        );
       } else if (!layer) {
         layer = paint(new Raster(p.width, p.height), p.palette, l.ops);
         if (this.cachedPixels + layer.data.length <= 12_000_000) {

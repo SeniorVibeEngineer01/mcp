@@ -1,5 +1,15 @@
 import { z } from "zod";
-import { animate, clip, index, name, type Animation, type Project, type Keys } from "./model.js";
+import {
+  appearance,
+  heldValue,
+  animate,
+  clip,
+  index,
+  name,
+  type Animation,
+  type Project,
+  type Keys,
+} from "./model.js";
 import { joints, soleOffset, track } from "./limbs.js";
 import { sample, shortest } from "./bones.js";
 import { times, timing } from "./timing.js";
@@ -104,6 +114,18 @@ export function transition(p: Project, key: string, options: Options) {
       const v = nearest(m);
       return v.a.layerSources?.[v.i] ?? v.key;
     });
+  for (const [i, m] of timeline.entries()) {
+    const v = nearest(m);
+    if (from.orders || to.orders) {
+      const order = heldValue(v.a.orders, v.i) ?? [];
+      if (JSON.stringify(order) !== JSON.stringify(heldValue(out.orders, i - 1) ?? []))
+        (out.orders ??= {})[i] = [...order];
+    }
+    for (const k of new Set([...Object.keys(from.looks ?? {}), ...Object.keys(to.looks ?? {})])) {
+      const look = heldValue(v.a.looks?.[k], v.i) ?? "default";
+      if (look !== (heldValue(out.looks?.[k], i - 1) ?? "default")) ((out.looks ??= {})[k] ??= {})[i] = look;
+    }
+  }
   const trackNames = new Set([...Object.keys(from.tracks), ...Object.keys(to.tracks)]);
   for (const k of trackNames) {
     out.tracks[k] = timeline.map(({ left, right, t }) => {
@@ -159,7 +181,7 @@ export function transition(p: Project, key: string, options: Options) {
         def.kind === "leg" &&
         x[0] !== y[0] &&
         x[1] === y[1] &&
-        x[1] + soleOffset(def) === out.ground.y
+        x[1] + soleOffset(appearance(def, left.a, k, left.i)) === out.ground.y
       ) {
         const stride =
           legs.length > 1 && bridge.length > 1 ? Math.max(0, Math.min(1, 2 * t - (legs.indexOf(k) % 2))) : t;

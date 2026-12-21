@@ -16,6 +16,10 @@ import {
   index,
   layer,
   layerCels,
+  orders,
+  looks,
+  layerOrder,
+  heldValue,
   name,
   newProject,
   palette,
@@ -175,7 +179,7 @@ function createServer() {
 
   tool(
     "rig",
-    "Define a bone tree and/or limbs. limbs keyed by existing whole-limb layers. parent is torso layer, root=[x,y] shoulder/hip on base art. upper/lower lengths in px. bend right puts knee right for a downward limb, left for elbow. width in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. tip is a centered / separated pixel grid for glove/boot. held names a prop layer with grip pivot. Use onlyIn on the prop for clip-specific visibility. rest maps limbs to absolute [x,y] wrist/ankle base positions. Use animate with keys for hierarchy or targets for simple clips.",
+    "Define a bone tree and/or limbs. limbs keyed by existing whole-limb layers. parent is torso layer, root=[x,y] shoulder/hip on base art. upper/lower lengths in px. bend right puts knee right for a downward limb, left for elbow. width in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. tip is a centered / separated pixel grid for glove/boot. Use upperArt/lowerArt and named variants with animate looks for changing sleeves, hands or boots. held names a prop layer with grip pivot. Use onlyIn on the prop for clip-specific visibility. rest maps limbs to absolute [x,y] wrist/ankle base positions. Use animate with keys for hierarchy or targets for simple clips.",
     {
       project: id,
       limbs: rig
@@ -229,7 +233,7 @@ function createServer() {
   );
   tool(
     "animate",
-    "Create/update one clip (base reserved). Use transition to join existing clips with in-betweens. Use durationMs (+ optional fps), frames+ms or durations. Plan long clips with plan_timing. tracks maps layers to repeating arrays of relative [dx,dy,optional clockwise degrees] about pivot or false to hide. Use rig then keys for bones and limbs. Simple clips may use targets. No tracks on driven layers. targets maps each limb to repeating ABSOLUTE [x,y,optional held angle] wrist/ankle points, replaces its base pixels with a bent two-bone limb. ground={y:sole row,advanceX:forward pixels/frame} checks stance slip. layerCels={cape:{'2':['line R 1 4 5 7']}} patches layer before pose or after drawing a limb. cels maps zero-based frames to final overlays. Only supplied tracks, targets and cels change. replace resets clip. " +
+    "Create/update one clip (base reserved). Use transition to join existing clips with in-betweens. Use durationMs (+ optional fps), frames+ms or durations. Plan long clips with plan_timing. orders and looks key drawing order and limb variants per frame. tracks maps layers to repeating arrays of relative [dx,dy,optional clockwise degrees] about pivot or false to hide. Use rig then keys for bones and limbs. Simple clips may use targets. No tracks on driven layers. targets maps each limb to repeating ABSOLUTE [x,y,optional held angle] wrist/ankle points, replaces its base pixels with a bent two-bone limb. ground={y:sole row,advanceX:forward pixels/frame} checks stance slip. layerCels={cape:{'2':['line R 1 4 5 7']}} patches layer before pose or after drawing a limb. cels maps zero-based frames to final overlays. Only supplied tracks, targets and cels change. replace resets clip. " +
       penHelp +
       " " +
       editHelp,
@@ -253,6 +257,8 @@ function createServer() {
       ground: ground.optional(),
       cels: cels.optional(),
       layerCels: layerCels.optional(),
+      orders: orders.optional(),
+      looks: looks.optional(),
       replace: z.boolean().optional(),
     },
     (a) =>
@@ -267,6 +273,8 @@ function createServer() {
               keys: a.poses ? insertPoses(p, a.animation, a.poses, a.keys, a.replace) : a.keys,
               cels: a.cels,
               layerCels: a.layerCels,
+              orders: a.orders,
+              looks: a.looks,
               targets: a.targets,
               ground: a.ground,
             },
@@ -430,6 +438,13 @@ function createServer() {
               : {
                   frame,
                   ms: timeline.durations[frame],
+                  order: layerOrder(p, timeline, frame).map((i) => p.layers[i].name),
+                  looks: Object.fromEntries(
+                    Object.entries(timeline.looks ?? {}).map(([k, v]) => [
+                      k,
+                      heldValue(v, frame) ?? "default",
+                    ]),
+                  ),
                   joints:
                     (timeline.targets || timeline.keys) &&
                     Object.fromEntries(joints(p, a.animation ?? "base", frame).limbs),

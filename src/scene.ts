@@ -1,4 +1,4 @@
-import { clip, type Actor, type Animation, type Project } from "./model.js";
+import { appearance, clip, type Actor, type Animation, type Project } from "./model.js";
 import { activeLimbs, joints, soleOffset, solve, tipPixels, type Anchors, type JointPose } from "./limbs.js";
 import { footContact } from "./motion.js";
 import type { Renderer } from "./render.js";
@@ -119,8 +119,6 @@ type Playback = ReturnType<typeof playback>;
 function positions(renderer: Renderer, play: Playback, actor: Actor, limb: string) {
   const { sprite, ground } = play,
     def = sprite.rig![limb];
-  const down = soleOffset(def),
-    side = Math.max(Math.floor(def.width / 2), ...tipPixels(def.tip ?? "X").map((v) => Math.abs(v.x)));
   const cache = new Map<
     number,
     { contact: boolean; sole: number; x: number; pad: number; miss: boolean; pose: JointPose } | null
@@ -131,6 +129,12 @@ function positions(renderer: Renderer, play: Playback, actor: Actor, limb: strin
       const pose = joints(sprite, actor.animation, s.frame, s.anchors).limbs.get(limb);
       value = null;
       if (pose) {
+        const style = appearance(def, clip(sprite, actor.animation), limb, s.frame),
+          down = soleOffset(style),
+          side = Math.max(
+            Math.floor((style.lowerArt?.width ?? style.width) / 2),
+            ...tipPixels(style.tip ?? "X", style.tipPivot).map((v) => Math.abs(v.x)),
+          );
         const layer = renderer.frame(sprite, actor.animation, s.frame, limb, false, undefined, s.anchors);
         const { contact, sole } = footContact(
           layer,
