@@ -1,0 +1,121 @@
+import { clip, type Project, type Actor, type Layer } from "./model.js";
+import { hex, paint, Raster, type Rect } from "./pixels.js";
+
+function atTime(ms:number, timings:number[]) {
+  ms %= timings.reduce((a,b)=>a+b,0);
+  for (const [i,t] of timings.entries()) {
+    if (ms < t) return i;
+    ms -= t;
+  }
+  return 0;
+}
+
+function position(actor:Actor, i:number) {
+  let prev = 0, x = actor.x, y = actor.y;
+  for (const [t,u,v] of actor.path ?? []) {
+    if (i < t) {
+      const f = (i-prev)/(t-prev);
+      return [Math.round(x+f*(u-x)), Math.round(y+f*(v-y))];
+    }
+    prev = t; x = u; y = v;
+  }
+  return [x,y];
+}
+
+// Caches only live for one request so external sprite edits appear on the next preview.
+export class Renderer {
+  private layers = new Map<Layer,Raster>();
+  private sprites = new Map<string,Project>();
+  private frames = new Map<string,Raster>();
+  private cachedPixels = 0;
+  constructor(private load:(key:string)=>Project) {}
+
+  frame(p:Project, key="base", i=0, solo?:string, nested=false) {
+    const a = clip(p,key);
+    if (!Number.isInteger(i) || i < 0 || i >= a.durations.length) throw Error("Frame out of bounds " + i);
+    if (nested && a.actors?.length) throw Error("Nested scenes are not supported");
+    if (solo && !p.layers.some(l=>l.name === solo)) throw Error("Unknown layer " + solo);
+    const img = new Raster(p.width,p.height);
+    for (const l of p.layers) {
+      if (solo ? l.name !== solo : l.visible === false) continue;
+      const track = a.tracks[l.name];
+      const pose = track?.[i % track.length] ?? [0,0];
+      if (pose === false) continue;
+      let layer = this.layers.get(l);
+      if (!layer) {
+        layer = paint(new Raster(p.width,p.height),p.palette,l.ops);
+        if (this.cachedPixels + layer.data.length <= 12_000_000) {
+          this.layers.set(l,layer);
+          this.cachedPixels += layer.data.length;
+        }
+      }
+      const [x,y,angle] = pose;
+      if (angle) layer = layer.rotated(angle,l.pivot ?? [p.width>>1,p.height>>1]);
+      img.blit(layer,x,y);
+    }
+    if (solo) return img;
+    const time = a.durations.slice(0,i).reduce((x,y)=>x+y,0);
+    for (const actor of a.actors ?? []) {
+      const sprite = this.sprites.get(actor.project) ?? this.load(actor.project);
+      this.sprites.set(actor.project,sprite);
+      const n = atTime(time+(actor.offsetMs ?? 0),clip(sprite,actor.animation).durations);
+      const k = [sprite.id,actor.animation,n].join("/");
+      let frame = this.frames.get(k);
+      if (!frame) {
+        frame = this.frame(sprite,actor.animation,n,undefined,true);
+        if (this.cachedPixels + frame.data.length <= 12_000_000) {
+          this.frames.set(k,frame);
+          this.cachedPixels += frame.data.length;
+        }
+      }
+      const [x,y] = position(actor,i);
+      img.blit(frame,x,y,actor.flip);
+    }
+    return paint(img,p.palette,a.cels[i] ?? []);
+  }
+
+  all(p:Project,key:string) {
+    return clip(p,key).durations.map((_,i)=>this.frame(p,key,i));
+  }
+}
+
+export function pixels(img:Raster, area:Rect) {
+  const [x,y,w,h] = area;
+  if (w*h > 4096) throw Error("Select at most 4096 pixels");
+  const rows:string[] = [];
+  const legend = new Map<number,string>([[0,"."]]);
+  const symbols = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  for (let j=0;j<h;j++) {
+    let line = "";
+    for (let i=0;i<w;i++) {
+      const c = img.get(x+i,y+j);
+      if (!legend.has(c)) legend.set(c,symbols[legend.size] ?? "[" + hex(c) + "]");
+      line += legend.get(c);
+    }
+    rows.push(line);
+  }
+  return {legend:Object.fromEntries([...legend].slice(1).map(([v,k])=>[k,hex(v)])), rows};
+}
+
+export function analyze(frames:Raster[]) {
+  const colors = new Set<number>();
+  const empty:number[] = [], clipped:number[] = [], duplicates:number[] = [], jumps:number[] = [];
+  const changes = frames.map((f,i)=>{
+    const prev = frames[(i+frames.length-1)%frames.length];
+    let changed = 0, union = 0, filled = 0;
+    for (let j=0;j<f.data.length;j++) {
+      const c = f.data[j];
+      if (c) { colors.add(c); filled++; }
+      if (c || prev.data[j]) union++;
+      if (c !== prev.data[j]) changed++;
+    }
+    if (!filled) empty.push(i);
+    if (f.clipped) clipped.push(i);
+    if (!changed && frames.length > 1) duplicates.push(i);
+    if (union && changed/union > 0.75) jumps.push(i);
+    return changed;
+  });
+  const rareColors = [...colors].filter(c=>frames.length>2 && frames.filter(f=>f.data.includes(c)).length===1);
+  return {frames:frames.length,colors:colors.size,empty,clipped,duplicates,jumps,
+    oneFrameColors:rareColors.map(hex), changedPixels:changes};
+}
