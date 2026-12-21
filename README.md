@@ -122,6 +122,8 @@ Diese Tests laufen ohne Modellaufrufe. Der optionale Browsertest verwendet eine 
 
 ### Echter Codex-Test
 
+Der [Testbericht mit Messwerten und Sichtprüfung](TESTBERICHT.md) dokumentiert die zwei ersten Durchläufe.
+
 ```powershell
 codex login status
 npm run test:codex -- vorher
