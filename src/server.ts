@@ -4,7 +4,7 @@ import { z } from "zod";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { Store } from "./store.js";
-import { animate, actor, cels, clip, coord, count, duration, id, index, layer, name, newProject,
+import { animate, actor, cels, clip, coord, count, duration, id, index, layer, layerCels, name, newProject,
   palette, setLayers, size, tracks, type Project } from "./model.js";
 import { editHelp, penHelp } from "./pixels.js";
 import { analyze, pixels, Renderer } from "./render.js";
@@ -28,8 +28,13 @@ function summary(p:Project) {
   return {project:p.id,size:[p.width,p.height],layers:p.layers.map(l=>l.name),
     clips:Object.fromEntries(Object.entries(p.animations).map(([k,a])=>[k,a.durations.length]))};
 }
-type Response = {data:unknown; image?:Buffer};
+type Response = {data:unknown; images?:Buffer[]};
 const changed = (p:Project) => ({data:summary(p)});
+const selection={animation:name.optional(),animations:z.array(name).min(1).max(4).optional()};
+function selected(a:{animation?:string;animations?:string[]}) {
+  if(a.animation && a.animations) throw Error("Set animation or animations");
+  return a.animations ?? [a.animation ?? "base"];
+}
 
 function createServer() {
   const server = new McpServer({name:"pixelart",version:"0.1.0"});
@@ -44,18 +49,18 @@ function createServer() {
       catch(e) { error = true; response = {data:{error:(e as Error).message.slice(0,1200)}}; }
       const elapsedMs = Math.round((performance.now()-started)*100)/100;
       if (trace) {
-        const {project,animation} = args as Record<string,unknown>;
-        const audit = {tool:key,project,animation,elapsedMs,error,image:Boolean(response.image),
+        const {project,animation,animations,onion} = args as Record<string,unknown>;
+        const audit = {tool:key,project,animation,animations,onion,elapsedMs,error,image:Boolean(response.images?.length),
           result:error || key==="export" ? response.data : undefined};
         appendFileSync(join(store.root,"calls.jsonl"),JSON.stringify(audit)+"\n");
       }
       const content:CallToolResult["content"] = [{type:"text",text:JSON.stringify(response.data)}];
-      if (response.image) content.push({type:"image",mimeType:"image/png",data:response.image.toString("base64")});
+      for (const image of response.images ?? []) content.push({type:"image",mimeType:"image/png",data:image.toString("base64")});
       return {content,isError:error};
     });
   }
 
-  tool("create_project","Create a persistent sprite or scene. Lowercase project ID, palette maps single letters/digits to RRGGBB. Optional layers bottom to top. "+penHelp,
+  tool("create_project","Create a persistent sprite or scene, including the automatic base pose. Never animate base. Lowercase project ID, palette maps single letters/digits to RRGGBB. Supply all layers bottom to top in one call. "+penHelp,
     {project:id,width:size,height:size,palette,layers:layers.optional()},({project,...props})=>
       changed(store.create(newProject({id:project,...props}))));
 
@@ -83,36 +88,45 @@ function createServer() {
         }
       })));
 
-  tool("animate","Create or update a named clip. Specify frames+ms or durations on creation. tracks maps each layer name to a repeating array of [dx,dy] or [dx,dy,clockwiseDegrees] poses relative to base, or false to hide. Rotate about layer pivot. cels maps zero-based frame numbers to extra commands drawn last. Supplied tracks/cels overwrite only their entries. replace resets the clip. "+penHelp,
-    {project:id,animation:name,...timing,tracks:tracks.optional(),cels:cels.optional(),replace:z.boolean().optional()},a=>
-      changed(store.change(a.project,p=>animate(p,a.animation,{durations:times(a),tracks:a.tracks,cels:a.cels},a.replace))));
+  tool("animate","Create/update one clip (base is automatic and reserved). Set frames+ms or durations on creation. Reuse base artwork: tracks maps layer names to repeating arrays of relative [dx,dy] or [dx,dy,clockwiseDegrees] about the pivot, or false to hide. For details patch only affected pixels: layerCels={cape:{'2':['line R 1 4 5 7']}} draws on one layer BEFORE its pose, preserving occlusion. cels maps frame numbers to final overlays. Frames start at 0. Only supplied tracks and cels change. replace resets the clip. "+penHelp+" "+editHelp,
+    {project:id,animation:name,...timing,tracks:tracks.optional(),cels:cels.optional(),layerCels:layerCels.optional(),replace:z.boolean().optional()},a=>
+      changed(store.change(a.project,p=>animate(p,a.animation,{durations:times(a),tracks:a.tracks,cels:a.cels,layerCels:a.layerCels},a.replace))));
 
   tool("compose_scene","Place existing animated sprite projects above this project's background layers. Actors loop at native timing. x,y = top left at frame 0, optional path = increasing [frame,x,y] absolute linear keyframes. flip mirrors horizontally. Use animate to animate background layers.",
     {project:id,animation:name,...timing,actors:z.array(actor).min(1).max(16)},a=>
       changed(store.change(a.project,p=>animate(p,a.animation,{durations:times(a),actors:a.actors}))));
 
-  tool("inspect","List projects or inspect size, palette, layer pivots and clips. Supply layer for source commands, animation for tracks, region and optional frame for pixel rows.",
-    {project:id.optional(),animation:name.optional(),layer:name.optional(),frame:index.optional(),region:area.optional()},a=>{
+  tool("inspect","List projects or inspect size, palette, pivots and clips. Use allLayers=true for ALL source commands in one call. Supply layer for a single source, animation for tracks, region and optional frame for pixel rows.",
+    {project:id.optional(),allLayers:z.boolean().optional(),animation:name.optional(),layer:name.optional(),frame:index.optional(),region:area.optional()},a=>{
       if (!a.project) return {data:{projects:store.list()}};
       const p=store.load(a.project);
       const selected=p.layers.find(l=>l.name===a.layer);
       if (a.layer && !selected) throw Error("Unknown layer " + a.layer);
       const raw=a.region && pixels(new Renderer(store.load).frame(p,a.animation,a.frame,a.layer),a.region);
       return {data:{...summary(p),palette:p.palette,pivots:p.layers.map(l=>l.pivot ?? null),
-        source:selected,timeline:a.animation && clip(p,a.animation),pixels:raw}};
+        source:a.allLayers ? p.layers : selected,timeline:a.animation && clip(p,a.animation),pixels:raw}};
     },true);
 
-  tool("preview","Return an enlarged PNG contact sheet in frame order. Defaults to base or up to 16 evenly spaced frames. onion shows previous in pink, next in teal. Use layer or region to zoom in.",
-    {project:id,animation:name.optional(),frames:z.array(index).min(1).max(16).optional(),
+  tool("preview","Return enlarged PNG contact sheets. Use animations for up to four clips in ONE call, or animation for one. Defaults to base or up to 16 evenly spaced frames. onion shows previous in pink, next in teal. Use layer or region to zoom in.",
+    {project:id,...selection,frames:z.array(index).min(1).max(16).optional(),
       scale:z.int().min(1).max(16).optional(),onion:z.boolean().optional(),layer:name.optional(),region:area.optional()},a=>{
-      const p=store.load(a.project), key=a.animation ?? "base", n=clip(p,key).durations.length;
-      const indices=a.frames ?? Array.from({length:Math.min(n,16)},(_,i)=>n<=16?i:Math.round((n-1)*i/15));
-      const {image,...layout}=preview(new Renderer(store.load),p,key,indices,a);
-      return {image,data:{animation:key,frames:indices,...layout}};
+      const p=store.load(a.project), renderer=new Renderer(store.load), images:Buffer[]=[];
+      const data=selected(a).map(key=>{
+        const n=clip(p,key).durations.length;
+        const indices=a.frames ?? Array.from({length:Math.min(n,16)},(_,i)=>n<=16?i:Math.round((n-1)*i/15));
+        const {image,...layout}=preview(renderer,p,key,indices,a);
+        images.push(image);
+        return {animation:key,frames:indices,...layout};
+      });
+      return {images,data:a.animations ? data : data[0]};
     },true);
 
-  tool("analyze","Report empty, clipped, identical consecutive and abrupt (>75% changed) frames including loop seam, and single-frame colors. Warnings can be intentional.",
-    {project:id,animation:name.optional()},a=>({data:analyze(new Renderer(store.load).all(store.load(a.project),a.animation ?? "base"))}),true);
+  tool("analyze","Report empty, clipped, consecutive duplicates and abrupt changes including the loop seam, accounting for sprite motion. Use animations to analyze up to four clips at once. Single-frame colors and warnings can be intentional.",
+    {project:id,...selection},a=>{
+      const p=store.load(a.project),renderer=new Renderer(store.load);
+      const results=selected(a).map(key=>[key,analyze(renderer.all(p,key))] as const);
+      return {data:a.animations ? Object.fromEntries(results) : results[0][1]};
+    },true);
 
   tool("undo","Undo the last successful project edit, including across restarts.",{project:id},a=>changed(store.undo(a.project)));
 

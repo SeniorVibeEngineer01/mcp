@@ -18,13 +18,14 @@ export const duration = z.int().min(20).max(5000).multipleOf(10);
 const pose = z.union([point, z.tuple([coord,coord,coord]),z.literal(false)]);
 export const tracks = z.record(name,z.array(pose).min(1).max(180));
 export const cels = z.record(z.string().regex(/^(0|[1-9]\d?)$|^1[0-7]\d$/),commands);
+export const layerCels = z.record(name,cels);
 export const actor = z.strictObject({
   project:id, animation:name, x:coord,y:coord, flip:z.boolean().optional(),
   offsetMs:z.int().min(0).max(1_000_000).optional(),
   path:z.array(z.tuple([index,coord,coord])).max(180).optional()
 });
 const animation = z.strictObject({
-  durations:z.array(duration).min(1).max(180), tracks, cels,
+  durations:z.array(duration).min(1).max(180), tracks, cels, layerCels:layerCels.optional(),
   actors:z.array(actor).max(16).optional()
 });
 export const projectSchema = z.strictObject({
@@ -65,8 +66,13 @@ export function animate(p:Project, key:string, patch:Partial<Animation>, replace
   const durations = patch.durations ?? prev?.durations;
   if (!durations) throw Error("Set frame count or durations for a new animation");
   const actors = patch.actors ?? prev?.actors;
+  const patches = {...prev?.layerCels};
+  for (const [layer,frames] of Object.entries(patch.layerCels ?? {})) {
+    patches[layer] = {...patches[layer],...frames};
+  }
   p.animations[key] = {durations, tracks:{...prev?.tracks,...patch.tracks},
-    cels:{...prev?.cels,...patch.cels}, ...(actors ? {actors} : {})};
+    cels:{...prev?.cels,...patch.cels}, ...(actors ? {actors} : {}),
+    ...(Object.keys(patches).length ? {layerCels:patches} : {})};
 }
 
 export function validate(p:Project, load:(id:string)=>Project) {
@@ -78,10 +84,13 @@ export function validate(p:Project, load:(id:string)=>Project) {
   for (const a of Object.values(p.animations)) {
     const n = a.durations.length;
     if (p.width*p.height*n > 18_000_000) throw Error("Clip exceeds 18 million pixels");
-    for (const k of Object.keys(a.tracks)) if (!names.has(k)) throw Error("Unknown layer " + k);
-    for (const [k,v] of Object.entries(a.cels)) {
-      if (+k >= n) throw Error("Cel outside timeline: " + k);
-      paint(new Raster(p.width,p.height),p.palette,v);
+    for (const k of [...Object.keys(a.tracks),...Object.keys(a.layerCels ?? {})])
+      if (!names.has(k)) throw Error("Unknown layer " + k);
+    for (const patch of [a.cels,...Object.values(a.layerCels ?? {})]) {
+      for (const [k,v] of Object.entries(patch)) {
+        if (+k >= n) throw Error("Cel outside timeline: " + k);
+        paint(new Raster(p.width,p.height),p.palette,v);
+      }
     }
     for (const actor of a.actors ?? []) {
       if (actor.project === p.id || clip(load(actor.project),actor.animation).actors?.length)

@@ -29,6 +29,9 @@ test("stdio client negotiates the catalog and uses all ten tools",async t=>{
   await call("animate",{...sprite,animation:"swim",frames:3,tracks:{fin:[[0,0],[1,1],[2,1,15]]}});
   await call("compose_scene",{...scene,animation:"lake",frames:3,actors:[{...sprite,animation:"swim",x:1,y:2}]});
   assert.equal((await call("inspect",sprite)).data.clips.swim,3);
+  assert.equal((await call("inspect",{...sprite,allLayers:true})).data.source[0].name,"fin");
+  assert.equal((await call("preview",{...sprite,animations:["base","swim"]})).data.length,2);
+  assert.equal((await call("analyze",{...sprite,animations:["base","swim"]})).data.swim.frames,3);
   assert.equal((await call("preview",{...scene,animation:"lake"})).image.type,"image");
   assert.deepEqual((await call("analyze",{...scene,animation:"lake"})).data.empty,[]);
   const result=await call("export",{...scene,animations:["lake"]});

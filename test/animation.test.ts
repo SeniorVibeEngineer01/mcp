@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Store } from "../src/store.js";
 import { animate, newProject, setLayers } from "../src/model.js";
+import { Raster, rgba } from "../src/pixels.js";
 import { Renderer, analyze, pixels } from "../src/render.js";
 
 test("linked sprites, poses, variable durations, overlay edits and persistent undo", t=>{
@@ -35,4 +36,25 @@ test("linked sprites, poses, variable durations, overlay edits and persistent un
   assert.throws(()=>store.change("scene",p=>animate(p,"nested",{durations:[100],actors:[
     {project:"scene",animation:"loop",x:0,y:0}
   ]})),/separate/);
+});
+
+test("per-frame layer edits respect occlusion and do not mutate reused artwork",()=>{
+  const p=newProject({id:"arm",width:8,height:8,palette:{A:"cc3344",B:"122333"},layers:[
+    {name:"back",ops:["dot A 1 1"]},{name:"front",ops:["dot B 3 1"]}
+  ]});
+  animate(p,"lift",{durations:[100,100,100],tracks:{back:[[1,0]]},
+    layerCels:{back:{0:["line A 2 1 3 1"]}}});
+  animate(p,"lift",{layerCels:{back:{1:["dot - 1 1"]}}});
+  const [a,b,c]=new Renderer(()=>p).all(p,"lift");
+  assert.equal(a.get(3,1),rgba("122333"));
+  assert.equal(a.get(4,1),rgba("cc3344"));
+  assert.equal(b.get(2,1),0);
+  assert.equal(c.get(2,1),rgba("cc3344"));
+  assert.equal(c.get(4,1),0);
+});
+
+test("motion-aware analysis distinguishes a small translation from a teleport",()=>{
+  const dot=(x:number)=>{const f=new Raster(16,16); f.set(x,5,rgba("00ffff"));return f;};
+  assert.deepEqual(analyze([dot(1),dot(3)]).jumps,[]);
+  assert.deepEqual(analyze([dot(1),dot(12)]).jumps,[0,1]);
 });

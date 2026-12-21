@@ -27,7 +27,7 @@ const toml = "{command="+JSON.stringify(settings.command)+",args="+JSON.stringif
 const args=["exec","--model",model,"-c","model_reasoning_effort="+effort,"--ignore-user-config",
   "-c","mcp_servers.pixelart="+toml,"--sandbox","read-only","--no-subagents","--ephemeral","--json","-"];
 
-type Call={tool:string;project?:string;animation?:string;elapsedMs:number;error:boolean;image:boolean;
+type Call={tool:string;project?:string;animation?:string;animations?:string[];elapsedMs:number;error:boolean;image:boolean;
   result?:{path:string;animation:string}[]};
 function calls():Call[]{
   return existsSync(callsPath) ? readFileSync(callsPath,"utf8").trim().split(/\r?\n/).filter(Boolean).map(s=>JSON.parse(s)) : [];
@@ -40,6 +40,7 @@ async function execute(prompt:string) {
     proc.on("error",reject);
     proc.on("close",resolve);
   });
+  const toolErrors:{tool:string;message:string}[]=[];
   let diagnostics="",answer="",errors:string[]=[],tools=0,unexpected=false;
   let usage:Record<string,number>|undefined;
   proc.stderr.on("data",b=>{diagnostics=(diagnostics+b.toString()).slice(-3000);});
@@ -52,13 +53,18 @@ async function execute(prompt:string) {
     if(ev.type==="item.completed") {
       const item=ev.item;
       if(item.type==="agent_message") answer=item.text;
-      if(item.type==="mcp_tool_call" && item.server==="pixelart") tools++;
+      if(item.type==="mcp_tool_call" && item.server==="pixelart") {
+        tools++;
+        const message=item.error?.message ?? item.result?.content?.[0]?.text ?? "";
+        if(item.status==="failed" || item.result?.isError || message.startsWith("Input validation error"))
+          toolErrors.push({tool:item.tool,message:message.slice(0,320)});
+      }
       if(["file_change","web_search","command_execution"].includes(item.type)) unexpected=true;
     }
   }
   const code=await done;
   if(code!==0 || !usage || unexpected) throw Error("Codex exit "+code+" unexpected tool="+unexpected+" "+errors.join(" ")+" "+diagnostics);
-  return {usage,answer,cliToolEvents:tools};
+  return {usage,answer,cliToolEvents:tools,toolErrors};
 }
 
 function verify(i:number,log:Call[],out:string) {
@@ -81,7 +87,7 @@ function verify(i:number,log:Call[],out:string) {
       check.ok(info.durations.every(d=>d===100));
       check.deepEqual(new Set(info.actors?.map(a=>a.project)),new Set(["knight","creature"]));
     }
-    const checks=successful.filter(c=>(c.animation ?? "base")===key);
+    const checks=successful.filter(c=>c.animations ? c.animations.includes(key) : (c.animation ?? "base")===key);
     check.ok(checks.some(c=>c.tool==="preview" && c.image),"Missing preview "+key);
     check.ok(checks.some(c=>c.tool==="analyze"),"Missing analysis "+key);
     const path=exports.filter(c=>c.animation===key).at(-1)?.path;
@@ -144,8 +150,15 @@ for(const [i,task] of tasks.entries()){
   const elapsedMs=Math.round(performance.now()-start);
   const log=calls().slice(first);
   const sum=(types?:string[])=>Math.round(log.filter(c=>!types || types.includes(c.tool)).reduce((n,c)=>n+c.elapsedMs,0));
-  const firstPreview=log.findIndex(c=>c.image);
-  const corrections=log.slice(firstPreview+1).filter(c=>!c.error && ["animate","edit","draw","undo","compose_scene"].includes(c.tool)).length;
+  const reviewed=new Set<string>();
+  let corrections=0;
+  for(const c of log) {
+    if(c.error || c.project!==task.project) continue;
+    for(const key of c.animations ?? [c.animation ?? "base"]) {
+      if(c.image) reviewed.add(key);
+      if(["animate","edit","draw","undo","compose_scene"].includes(c.tool) && reviewed.delete(key)) corrections++;
+    }
+  }
   const stats={model,effort,elapsedMs,serverMs:sum(),renderMs:sum(["analyze","preview","export"]),
     calls:log.length,failures:log.filter(c=>c.error).length,corrections,...result};
   json(join(out,"metrics.json"),stats);

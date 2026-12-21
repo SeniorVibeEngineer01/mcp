@@ -49,6 +49,12 @@ export class Renderer {
           this.cachedPixels += layer.data.length;
         }
       }
+      const ops = a.layerCels?.[l.name]?.[i];
+      if (ops?.length) {
+        const patched = layer.copy();
+        patched.clipped = layer.clipped;
+        layer = paint(patched,p.palette,ops);
+      }
       const [x,y,angle] = pose;
       if (angle) layer = layer.rotated(angle,l.pivot ?? [p.width>>1,p.height>>1]);
       img.blit(layer,x,y);
@@ -100,6 +106,13 @@ export function pixels(img:Raster, area:Rect) {
 export function analyze(frames:Raster[]) {
   const colors = new Set<number>();
   const empty:number[] = [], clipped:number[] = [], duplicates:number[] = [], jumps:number[] = [];
+  const centers = frames.map(f=>{
+    let x=0,y=0,n=0;
+    for (let j=0;j<f.data.length;j++) if (f.data[j]) {
+      x+=j%f.w; y+=Math.floor(j/f.w); n++;
+    }
+    return n ? [x/n,y/n] : [0,0];
+  });
   const changes = frames.map((f,i)=>{
     const prev = frames[(i+frames.length-1)%frames.length];
     let changed = 0, union = 0, filled = 0;
@@ -112,7 +125,19 @@ export function analyze(frames:Raster[]) {
     if (!filled) empty.push(i);
     if (f.clipped) clipped.push(i);
     if (!changed && frames.length > 1) duplicates.push(i);
-    if (union && changed/union > 0.75) jumps.push(i);
+    // A translated sprite may change every screen pixel while retaining its pose.
+    // Align the centroids before treating a large difference as a discontinuity.
+    if (union && changed/union > 0.75) {
+      const before=centers[(i+frames.length-1)%frames.length];
+      const dx=Math.round(centers[i][0]-before[0]),dy=Math.round(centers[i][1]-before[1]);
+      let alignedChanges=0,alignedUnion=0;
+      for (let j=0;j<f.data.length;j++) {
+        const c=f.data[j], b=prev.get(j%f.w-dx,Math.floor(j/f.w)-dy);
+        if (c || b) alignedUnion++;
+        if (c!==b) alignedChanges++;
+      }
+      if (!filled || Math.abs(dx)>f.w*0.3 || Math.abs(dy)>f.h*0.3 || alignedChanges>0.75*alignedUnion) jumps.push(i);
+    }
     return changed;
   });
   const rareColors = [...colors].filter(c=>frames.length>2 && frames.filter(f=>f.data.includes(c)).length===1);
