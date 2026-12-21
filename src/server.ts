@@ -409,7 +409,7 @@ function createServer() {
   );
   tool(
     "transition",
-    "Join two sprite clips from the same project in a new editable animation. Blends tracks, bone angles, limbs and steps, not pixels. frames+ms or durationMs apply to each bridge (default 4 in-betweens). Includes a return bridge unless loop=false. Use bridgeOnly for just the endpoint poses and blend. Review before export.",
+    "Join two sprite clips from the same project in a new editable animation. Automatically align moving foot phases and interpolate speed if both clips have ground and advanceX or stepsX. Repeat whole clips with fromRepeats/toRepeats. frames+ms or durationMs apply to each bridge (default 4 in-betweens). Includes a return bridge unless loop=false. Use bridgeOnly for just the endpoint poses and blend. Review before export.",
     { project: id, animation: name, ...transitionOptions },
     ({ project, animation, ...options }) => {
       let spans;
@@ -578,7 +578,7 @@ function createServer() {
         images: Buffer[] = [];
       const checked = selected(a).map((key) => {
         const inspection = inspectClip(r, p, key);
-        const { frames, focus } = reviewFrames(inspection.data!);
+        const { frames, focus } = reviewFrames(inspection.data!, clip(p, key).cuts);
         const sheets = inspection.signatures.skeleton ? [false, true] : [false];
         for (const skeleton of sheets)
           images.push(preview(r, p, key, frames, { scale: a.scale, skeleton }).image);

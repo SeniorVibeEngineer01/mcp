@@ -13,6 +13,7 @@ import {
 import { joints, soleOffset, track } from "./limbs.js";
 import { sample, shortest } from "./bones.js";
 import { times, timing } from "./timing.js";
+import { fitSwing, matchPhase, travelCurve, bridgeLeg, type Moment } from "./stride.js";
 
 export const transitionOptions = {
   from: name,
@@ -20,6 +21,14 @@ export const transitionOptions = {
   fromFrame: index.optional().describe("Last frame used from the first clip (default last)"),
   toFrame: index.optional().describe("First frame used from the second clip (default 0)"),
   ...timing,
+  syncPhase: z
+    .boolean()
+    .optional()
+    .describe(
+      "For moving cycles rotate the second full clip to match feet, default true. Explicit toFrame overrides.",
+    ),
+  fromRepeats: z.int().min(1).max(16).optional(),
+  toRepeats: z.int().min(1).max(16).optional(),
   loop: z.boolean().optional().describe("Also bridge back to the start, default true for joined clips"),
   bridgeOnly: z.boolean().optional().describe("Only the two cut poses and their in-betweens"),
   easing: z.enum(["linear", "smooth"]).optional(),
@@ -33,7 +42,6 @@ function pose(p: Project, key: string, i: number) {
   return { key, a, i, state: joints(p, key, i) };
 }
 type Pose = ReturnType<typeof pose>;
-type Moment = { left: Pose; right: Pose; t: number; ms: number };
 
 const mix = (x: number, y: number, t: number, angle = false) =>
   Math.round(x + t * (angle ? shortest(y - x) : y - x));
@@ -82,8 +90,21 @@ export function transition(p: Project, key: string, options: Options) {
   const loop = opts.loop ?? !opts.bridgeOnly;
   const original = (name: string, first: number, last: number) =>
     Array.from({ length: last - first + 1 }, (_, i) => pose(p, name, i + first));
-  const a = original(opts.from, opts.bridgeOnly ? end : 0, end),
-    b = original(opts.to, start, opts.bridgeOnly ? start : to.durations.length - 1);
+  const source = original(opts.from, opts.bridgeOnly ? end : 0, end),
+    dest = original(opts.to, start, opts.bridgeOnly ? start : to.durations.length - 1);
+  const moving =
+    from.ground &&
+    to.ground &&
+    from.ground.y === to.ground.y &&
+    [from, to].some((v) => v.ground?.advanceX || v.ground?.stepsX?.some(Boolean));
+  const rotation =
+    moving && opts.syncPhase !== false && opts.toFrame === undefined && !opts.bridgeOnly
+      ? matchPhase(p, source, dest, bridge, loop)
+      : 0;
+  if (opts.bridgeOnly && (opts.fromRepeats || opts.toRepeats)) throw Error("Do not repeat a bridgeOnly cut");
+  const repeat = (list: Pose[], times = 1) => Array.from({ length: times }, () => list).flat();
+  const a = repeat(source, opts.fromRepeats),
+    b = repeat([...dest.slice(rotation), ...dest.slice(0, rotation)], opts.toRepeats);
   const length = a.length + b.length + bridge.length * (loop ? 2 : 1);
   if (length > 180 || length * p.width * p.height > 18_000_000)
     throw Error("Transition exceeds clip budget. Use shorter cuts, fewer in-betweens, or bridgeOnly.");
@@ -104,7 +125,12 @@ export function transition(p: Project, key: string, options: Options) {
   append(a, b[0]);
   append(b, loop ? a[0] : undefined);
   const durations = timeline.map((m) => m.ms);
-  const out: Animation = { durations, tracks: {}, cels: {} };
+  const out: Animation = {
+    durations,
+    tracks: {},
+    cels: {},
+    cuts: [a.length, a.length + bridge.length, ...(loop ? [length - bridge.length] : [])],
+  };
   const keyed = !!(from.keys || to.keys);
   const keys: Keys = {};
   if (keyed) out.keys = keys;
@@ -153,6 +179,7 @@ export function transition(p: Project, key: string, options: Options) {
   if (from.ground && to.ground && from.ground.y === to.ground.y) {
     out.ground = { y: from.ground.y };
     if (from.ground.advanceX === 0 && to.ground.advanceX === 0) out.ground.advanceX = 0;
+    else out.ground.stepsX = travelCurve(timeline);
   }
   const limbs = new Set([...a[0].state.limbs.keys(), ...b[0].state.limbs.keys()]);
   const legs = [...limbs].filter((k) => p.rig![k].kind === "leg");
@@ -166,12 +193,19 @@ export function transition(p: Project, key: string, options: Options) {
         ? sample(v.a.durations, v.i, v.a.keys!.fk![k], v.a.keys!.interpolation, true)
         : [...joint.end, joint.angle];
     };
-    const path = timeline.map(({ left, right, t }) => {
+    const path = timeline.map(({ left, right, t }, i) => {
       const x = control(left),
         y = control(right);
       if (t && !fk && def.kind === "arm") {
         const arc = wrist(left, right, k, t, def.upper + def.lower);
         if (arc) return arc;
+      }
+      if (t && !fk && def.kind === "leg" && moving && out.ground?.stepsX) {
+        const j = i < a.length + bridge.length ? i - a.length + 1 : i - (length - bridge.length) + 1;
+        return [
+          ...bridgeLeg(p, out, k, timeline[i], i, j, bridge.length),
+          mix(x[2] ?? 0, y[2] ?? 0, t, true),
+        ];
       }
       // A grounded foot changes stance by lifting and stepping. Stagger the legs.
       if (
@@ -200,9 +234,11 @@ export function transition(p: Project, key: string, options: Options) {
     if (!keyed) (out.targets ??= {})[k] = path;
     else (keys[fk ? "fk" : "ik"] ??= {})[k] = path.map((v, i) => [i, ...v]);
   }
+  const adjusted = moving && out.ground?.stepsX ? fitSwing(p, key, out, timeline, legs) : [];
   animate(p, key, out, true);
   return {
     frames: timeline.length,
+    ...(moving ? { phase: { secondStart: b[0].i, adjusted, speedKnown: !!out.ground?.stepsX } } : {}),
     firstBlend: a.length,
     secondClip: a.length + bridge.length,
     returnBlend: loop ? a.length + bridge.length + b.length : undefined,

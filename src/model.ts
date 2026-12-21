@@ -152,6 +152,7 @@ const animation = z.strictObject({
   durations: z.array(duration).min(1).max(180),
   orders: orders.optional(),
   looks: looks.optional(),
+  cuts: z.array(index).max(180).optional(),
   layerSources: z.array(name).min(1).max(180).optional(),
   tracks,
   cels,
@@ -241,6 +242,7 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
   const prev = replace ? undefined : p.animations[key];
   const durations = patch.durations ?? prev?.durations;
   if (!durations) throw Error("Set frame count or durations for a new animation");
+  const cuts = patch.cuts ?? prev?.cuts;
   const actors = patch.actors ?? prev?.actors;
   const layerSources = patch.layerSources ?? prev?.layerSources;
   const ground = patch.ground ?? prev?.ground;
@@ -266,6 +268,7 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
     tracks: { ...prev?.tracks, ...patch.tracks },
     cels: { ...prev?.cels, ...patch.cels },
     ...(actors ? { actors } : {}),
+    ...(cuts ? { cuts } : {}),
     ...(layerSources ? { layerSources } : {}),
     ...(ground ? { ground } : {}),
     ...(keyed ? { keys: keyed } : {}),
@@ -423,6 +426,7 @@ export function validate(p: Project, load: (id: string) => Project) {
   for (const l of p.layers) paint(new Raster(p.width, p.height), p.palette, l.ops);
   for (const a of Object.values(p.animations)) {
     const n = a.durations.length;
+    if (a.cuts?.some((i) => i >= n)) throw Error("Keep the transition length or regenerate it");
     if (a.layerSources && a.layerSources.length !== n)
       throw Error("Keep the transition length or regenerate it");
     if (a.ground?.stepsX && (a.ground.advanceX !== undefined || a.ground.stepsX.length !== n))
