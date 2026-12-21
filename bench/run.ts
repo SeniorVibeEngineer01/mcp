@@ -11,10 +11,14 @@ import { clip } from "../src/model.js";
 import { preview } from "../src/export.js";
 import { instructions as standardInstructions, tasks as standardTasks } from "./tasks.js";
 import { limbPrompt, limbTasks, verifyMotion } from "./limbs.js";
-import { writeGallery } from "./gallery.js";
+import { writeGallery, study, gallery } from "./gallery.js";
+import { boneTasks, boneInstructions, verifyBones } from "./bones.js";
 const limbSuite = process.argv.includes("--limbs");
-const tasks = limbSuite ? limbTasks : standardTasks;
-const [runName, sourceRun] = process.argv.slice(2).filter((s) => s !== "--limbs");
+const boneSuite = process.argv.includes("--bones");
+if (limbSuite && boneSuite) throw Error("Choose one test suite");
+const articulated = limbSuite || boneSuite;
+const tasks = boneSuite ? boneTasks : limbSuite ? limbTasks : standardTasks;
+const [runName, sourceRun] = process.argv.slice(2).filter((s) => s !== "--limbs" && s !== "--bones");
 
 const model = "gpt-6.2-sol",
   effort = "medium";
@@ -122,6 +126,12 @@ function verify(i: number, log: Call[], out: string) {
   check.equal(p.width, task.width);
   check.equal(p.height, task.height);
   const successful = log.filter((c) => !c.error && c.project === task.project);
+  if ("required" in task)
+    for (const tool of task.required)
+      check.ok(
+        successful.some((c) => c.tool === tool),
+        "Missing " + tool,
+      );
   check.ok(
     successful.some((c) => ["create_project", "edit", "draw", "animate", "compose_scene"].includes(c.tool)),
     "No MCP changes",
@@ -200,8 +210,12 @@ function verify(i: number, log: Call[], out: string) {
       for (let j = 0; j < f.data.length; j++)
         if (img.data.readUInt32LE(j * 4) !== f.data[j]) throw Error("Outdated export");
     }
-    const motion = limbSuite ? verifyMotion(renderer, p, key) : undefined;
-    if (limbSuite) {
+    const motion = boneSuite
+      ? verifyBones(renderer, p, key)
+      : limbSuite
+        ? verifyMotion(renderer, p, key)
+        : undefined;
+    if (articulated) {
       check.ok(
         checks.some((c) => c.image && c.skeleton),
         "No skeleton check on " + key,
@@ -223,8 +237,8 @@ function verify(i: number, log: Call[], out: string) {
       );
     }
     report[key] = { path, ...analysis, motion };
-    const indices = Array.from({ length: Math.min(n, limbSuite ? 16 : 8) }, (_, j) =>
-      n <= 8 || limbSuite ? j : Math.round(((n - 1) * j) / 7),
+    const indices = Array.from({ length: Math.min(n, articulated ? 16 : 8) }, (_, j) =>
+      n <= 8 || articulated ? j : Math.round(((n - 1) * j) / 7),
     );
     writeFileSync(
       join(out, key + ".png"),
@@ -236,13 +250,25 @@ function verify(i: number, log: Call[], out: string) {
 }
 
 console.log("Codex", model, effort, "→", dir);
-json(join(dir, "run.json"), { model, effort, limbSuite, resumedFrom: sourceRun, started: new Date() });
+json(join(dir, "run.json"), {
+  model,
+  effort,
+  limbSuite,
+  boneSuite,
+  resumedFrom: sourceRun,
+  started: new Date(),
+});
 // Reuse only fully verified snapshots. Never overwrite the earlier attempt or its exports.
 let resume = Boolean(sourceRun);
 for (const [i, task] of tasks.entries()) {
   const out = join(dir, String(i + 1));
   mkdirSync(out);
-  const prompt = "extra" in task ? limbPrompt(task) : standardInstructions + task.prompt;
+  const prompt =
+    "required" in task
+      ? boneInstructions + task.prompt
+      : "extra" in task
+        ? limbPrompt(task)
+        : standardInstructions + task.prompt;
   writeFileSync(join(out, "prompt.txt"), prompt);
   if (resume) {
     const previous = join(runDir(sourceRun), String(i + 1));
@@ -257,7 +283,7 @@ for (const [i, task] of tasks.entries()) {
         "metrics.json",
         "verified.json",
         ...Object.keys(task.clips).map((k) => k + ".png"),
-        ...(limbSuite ? Object.keys(task.clips).map((k) => k + "-joints.png") : []),
+        ...(articulated ? Object.keys(task.clips).map((k) => k + "-joints.png") : []),
       ])
         copyFileSync(join(previous, f), join(out, f));
       copyFileSync(join(out, "project.json"), join(store.root, task.project + ".json"));
@@ -302,3 +328,28 @@ for (const [i, task] of tasks.entries()) {
   console.log("Verified", Object.keys(report));
 }
 if (limbSuite) console.log(writeGallery(dir));
+if (boneSuite) {
+  const pilot = store.load("pilot"),
+    scout = store.load("scout");
+  check.deepEqual(pilot.animations.walk.durations, scout.animations.walk.durations);
+  writeFileSync(
+    join(dir, "bewegung.html"),
+    gallery([
+      study(
+        "Pilotin",
+        "Gehen",
+        "Automatisch erzeugter Schrittzyklus mit fixierten Standfüßen.",
+        pilot,
+        "walk",
+      ),
+      study("Pilotin", "Winken", "Folge der Hand und achte auf den nachschwingenden Schal.", pilot, "wave"),
+      study(
+        "Waldläufer",
+        "Übertragung",
+        "Gleiches Timing auf einer Figur mit kürzeren Beinen.",
+        scout,
+        "walk",
+      ),
+    ]),
+  );
+}
