@@ -1,6 +1,6 @@
 import { animate, clip, type Project, type Keys, type SavedPose, type Limb } from "./model.js";
-import { rad, sample } from "./bones.js";
-import { joints, type JointPose } from "./limbs.js";
+import { rad, sample, transform, type Transform } from "./bones.js";
+import { joints, track, type JointPose } from "./limbs.js";
 import { motion } from "./motion.js";
 import { Renderer } from "./render.js";
 import { compareClips } from "./compare.js";
@@ -129,6 +129,50 @@ export function compact(path: number[][], durations: number[]) {
   return best.sort((a, b) => a - b).map((i) => [i, ...path[i]]);
 }
 
+// Legacy tracks move in canvas space. Activating keys also activates bindings,
+// so express each bound layer relative to its moving parent before comparing.
+function bindTracks(draft: Project, key: string) {
+  const a = clip(draft, key),
+    bones = draft.bones;
+  if (a.keys || !bones) return;
+  const curves: NonNullable<Keys["bones"]> = {};
+  function world(name: string, i: number): Transform {
+    const b = bones![name],
+      pivot = b.pivot;
+    const layer = b.layers?.find((k) => a.tracks[k]);
+    if (!layer) return { origin: pivot, pivot, angle: 0 };
+    const pose = track(a, layer, i);
+    if (!pose) throw Error("Cannot bind hidden track " + layer);
+    const [dx, dy, angle = 0] = pose;
+    const center = pivotOf(layer);
+    return {
+      pivot,
+      angle,
+      origin: transform({ pivot: center, origin: [center[0] + dx, center[1] + dy], angle }, pivot),
+    };
+  }
+  function pivotOf(layer: string): [number, number] {
+    return draft.layers.find((l) => l.name === layer)?.pivot ?? [draft.width >> 1, draft.height >> 1];
+  }
+  for (const [name, b] of Object.entries(bones)) {
+    const path = a.durations.map((_, i) => {
+      const current = world(name, i),
+        parent = b.parent ? world(b.parent, i) : undefined;
+      const point = parent
+        ? transform({ pivot: parent.origin, origin: parent.pivot, angle: -parent.angle }, current.origin)
+        : current.origin;
+      return [
+        Math.round(point[0] - b.pivot[0]),
+        Math.round(point[1] - b.pivot[1]),
+        current.angle - (parent?.angle ?? 0),
+      ];
+    });
+    if (path.some((row) => row.some(Boolean))) curves[name] = compact(path, a.durations);
+  }
+  for (const b of Object.values(bones)) for (const layer of b.layers ?? []) delete a.tracks[layer];
+  return curves;
+}
+
 export function compressTargets(p: Project, animation: string) {
   const a = clip(p, animation);
   if (animation === "base" || !a.targets) throw Error("Select an animation with targets");
@@ -147,7 +191,10 @@ export function compressTargets(p: Project, animation: string) {
     );
     reduced += ik[k].length;
   }
-  animate(draft, animation, { keys: { ik } });
+  const bound = bindTracks(draft, animation);
+  animate(draft, animation, {
+    keys: { ik, ...(bound && Object.keys(bound).length ? { bones: bound } : {}) },
+  });
   const result = compareClips(() => p, p, animation, draft, animation);
   if (!result.identical)
     throw Error(

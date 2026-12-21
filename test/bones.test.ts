@@ -4,7 +4,7 @@ import { sample } from "../src/bones.js";
 import { joints, forward, solve } from "../src/limbs.js";
 import { motion } from "../src/motion.js";
 import { Renderer } from "../src/render.js";
-import { animate, newProject, validate, type Project } from "../src/model.js";
+import { animate, newProject, validate, projectSchema, type Project } from "../src/model.js";
 import { rgba } from "../src/pixels.js";
 import { capture, compact, compressTargets, insertPoses, transfer } from "../src/library.js";
 import { gait } from "../src/gait.js";
@@ -384,6 +384,38 @@ test("compression preserves cyclic timing, late first keys, angles and rendered 
   animate(p, "unsafe", { durations: [90], targets: { foot: [[20, 30]] } });
   assert.throws(() => compressTargets(p, "unsafe"), /change pixels/);
   assert.equal(p.animations.unsafe.keys, undefined);
+});
+
+test("compression converts bound canvas tracks to relative bone controls", () => {
+  const p = puppet();
+  delete p.bones!.braid.lag;
+  animate(p, "legacy", {
+    durations: [80, 100, 80],
+    targets: { foot: [[21, 32]], hand: [[23, 25]] },
+    tracks: {
+      trunk: [
+        [0, 0],
+        [1, 1],
+        [0, 0],
+      ],
+      head: [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+      ],
+      hair: [
+        [0, 0],
+        [2, 1],
+        [0, 1],
+      ],
+    },
+  });
+  const before = structuredClone(p);
+  compressTargets(p, "legacy");
+  validate(projectSchema.parse(p), () => p);
+  assert.deepEqual(p.animations.legacy.tracks, {});
+  assert.ok(p.animations.legacy.keys!.bones!.neck);
+  assert.deepEqual(new Renderer(() => p).all(p, "legacy"), new Renderer(() => before).all(before, "legacy"));
 });
 
 test("editable two- and four-leg presets keep planted feet in both directions", () => {

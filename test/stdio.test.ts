@@ -297,6 +297,20 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.equal(checked.data.tempo.frames, 32);
   assert.equal((await call("export", tempo)).data[0].frames, 32);
   await call("transition", { project: "bote", animation: "tempo", from: "gehen", to: "unknown" }, true);
+  const many = ["base", "schritt", "rest", "copy", "gehen", "shortstep"];
+  const compared = await call("compare", { project: "bote", animations: many, referenceProject: "bote" });
+  assert.ok(many.every((k) => compared.data[k].identical));
+  await call(
+    "compose_scene",
+    {
+      ...scene,
+      animation: "invalid",
+      actors: [{ ...sprite, animation: "swim", x: 0, y: 0, plantFeet: true }],
+      frames: 3,
+    },
+    true,
+  );
+  assert.equal((await call("inspect", scene)).data.clips.invalid, undefined);
   assert.deepEqual([...catalog], []);
   const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
   const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));

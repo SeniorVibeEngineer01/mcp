@@ -118,7 +118,7 @@ function createServer() {
 
   tool(
     "create_project",
-    "Create a sprite or scene with automatic base pose. Never animate base. For articulated sprites use one layer per whole limb and call rig, then gait or animate with keys. Lowercase project ID, palette maps single letters/digits to RRGGBB. Supply all layers bottom to top. " +
+    "Create a sprite or scene with automatic base pose. Never animate base. For people and creatures use one layer per limb, rig, then gait or animate with keys. Join clips using transition. Lowercase project ID, palette maps single letters/digits to RRGGBB. Supply all layers bottom to top. " +
       penHelp,
     { project: id, width: size, height: size, palette, layers: layers.optional() },
     ({ project, ...props }) => changed(store.create(newProject({ id: project, ...props }))),
@@ -229,7 +229,7 @@ function createServer() {
   );
   tool(
     "animate",
-    "Create/update clip (base reserved). Use durationMs (+ optional fps), frames+ms or durations. Plan long clips with plan_timing. tracks maps layers to repeating arrays of relative [dx,dy,optional clockwise degrees] about pivot or false to hide. Use rig then keys for bones and limbs. Simple clips may use targets. No tracks on driven layers. targets maps each limb to repeating ABSOLUTE [x,y,optional held angle] wrist/ankle points, replaces its base pixels with a bent two-bone limb. ground={y:sole row,advanceX:forward pixels/frame} checks stance slip. layerCels={cape:{'2':['line R 1 4 5 7']}} patches layer before pose or after drawing a limb. cels maps zero-based frames to final overlays. Only supplied tracks, targets and cels change. replace resets clip. " +
+    "Create/update one clip (base reserved). Use transition to join existing clips with in-betweens. Use durationMs (+ optional fps), frames+ms or durations. Plan long clips with plan_timing. tracks maps layers to repeating arrays of relative [dx,dy,optional clockwise degrees] about pivot or false to hide. Use rig then keys for bones and limbs. Simple clips may use targets. No tracks on driven layers. targets maps each limb to repeating ABSOLUTE [x,y,optional held angle] wrist/ankle points, replaces its base pixels with a bent two-bone limb. ground={y:sole row,advanceX:forward pixels/frame} checks stance slip. layerCels={cape:{'2':['line R 1 4 5 7']}} patches layer before pose or after drawing a limb. cels maps zero-based frames to final overlays. Only supplied tracks, targets and cels change. replace resets clip. " +
       penHelp +
       " " +
       editHelp,
@@ -323,10 +323,11 @@ function createServer() {
   );
   tool(
     "compare",
-    "Compare entire clips pixel by pixel including timings and clipping. Default baseline is the previous saved project version (revisionsBack=1..20). Or set referenceProject / referenceAnimation for a live comparison. Linked scene sprites always use current versions. Missing frames count as full-frame changes.",
+    "Compare up to 32 clips pixel by pixel including timings and clipping. Default baseline is the previous saved project version (revisionsBack=1..20). Or set referenceProject / referenceAnimation for a live comparison. Linked scene sprites always use current versions. Missing frames count as full-frame changes.",
     {
       project: id,
       ...selection,
+      animations: z.array(name).min(1).max(32).optional(),
       revisionsBack: z.int().min(1).max(20).optional(),
       referenceProject: id.optional(),
       referenceAnimation: name.optional(),
@@ -383,7 +384,12 @@ function createServer() {
     { project: id, animation: name, ...timing, actors: z.array(actor).min(1).max(16) },
     (a) =>
       changed(
-        store.change(a.project, (p) => animate(p, a.animation, { durations: times(a, p), actors: a.actors })),
+        store.change(a.project, (p) => {
+          animate(p, a.animation, { durations: times(a, p), actors: a.actors });
+          const r = new Renderer(store.load);
+          const scene = clip(p, a.animation);
+          for (const actor of a.actors) if (actor.plantFeet) r.playback(scene, actor);
+        }),
       ),
   );
 
@@ -491,7 +497,7 @@ function createServer() {
 
   tool(
     "analyze",
-    "Report empty, clipped, duplicates, jumps, single-frame colors. Check unreachable, detached, grip, contacts, below, slip, airborne, limited (limb angles), boneLimits and lockMiss. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; overlap may be intended). motion.suggestions are optional fixes for reach and sudden turns. Update the full keys.ik curve or targets array via animate and recheck. Up to four clips.",
+    "Check scene actors for foot slips, missed locks and changes on loop reset. Report empty, clipped, duplicates, jumps, single-frame colors. Check unreachable, detached, grip, contacts, below, slip, airborne, limited (limb angles), boneLimits and lockMiss. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; overlap may be intended). motion.suggestions are optional fixes for reach and sudden turns. Update the full keys.ik curve or targets array via animate and recheck. Up to four clips.",
     { project: id, ...selection },
     (a) => {
       const p = store.load(a.project),
