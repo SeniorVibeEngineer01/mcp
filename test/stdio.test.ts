@@ -17,7 +17,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   const entry = fileURLToPath(new URL("../src/server.js", import.meta.url));
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [entry, root] }));
   const tools = await client.listTools();
-  assert.equal(tools.tools.length, 11);
+  assert.equal(tools.tools.length, 14);
   for (const tool of tools.tools) assert.doesNotMatch(JSON.stringify(tool.inputSchema), /prefixItems/);
   const call = async (name: string, args: Record<string, unknown>, fail = false) => {
     const r = await client.callTool({ name, arguments: args });
@@ -124,4 +124,23 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.deepEqual(step.limbs.bein.slip, []);
   assert.deepEqual(step.limbs.bein.detached, []);
   assert.deepEqual(step.airborne, [2, 3]);
+  const ref = { project: "bote", animation: "schritt" };
+  assert.equal((await call("compress", ref)).data.counts.original, 4);
+  await call("save_pose", { ...ref, frame: 1, pose: "stand" });
+  await call("animate", {
+    project: "bote",
+    animation: "rest",
+    poses: [{ frame: 0, pose: "stand" }],
+    frames: 2,
+  });
+  await call("retarget", {
+    project: "bote",
+    sourceProject: "bote",
+    sourceAnimation: "rest",
+    animation: "copy",
+  });
+  assert.deepEqual(
+    (await call("inspect", { project: "bote", animation: "copy", frame: 0 })).data.timeline.joints.bein.end,
+    [13, 26],
+  );
 });

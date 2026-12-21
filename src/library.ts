@@ -1,0 +1,230 @@
+import { animate, clip, type Project, type Keys, type SavedPose, type Limb } from "./model.js";
+import { rad, sample } from "./bones.js";
+import { joints } from "./limbs.js";
+import { motion } from "./motion.js";
+import { Renderer } from "./render.js";
+
+export function capture(p: Project, key: string, frame: number, name: string, replace = false) {
+  if (p.poses?.[name] && !replace) throw Error("Pose already exists. Set replace to update it.");
+  const a = clip(p, key);
+  if (frame < 0 || frame >= a.durations.length) throw Error("Pose outside clip");
+  if (key !== "base" && !a.keys && Object.keys(a.tracks).length)
+    throw Error("Capture a keyed skeleton clip or base pose");
+  const state = joints(p, key, frame),
+    pose: SavedPose = { bones: {}, ik: {}, fk: {} };
+  for (const [k, b] of state.bones) pose.bones[k] = b.local.map(Math.round);
+  for (const [k, l] of state.limbs)
+    if (l) {
+      const fk = a.keys?.fk?.[k];
+      if (fk && l.fk)
+        pose.fk[k] = sample(a.durations, frame, fk, a.keys?.interpolation, true).map(Math.round);
+      else pose.ik[k] = [...l.end, Math.round(l.angle)];
+    }
+  if (!state.bones.size && !state.limbs.size) throw Error("No skeleton pose to capture");
+  (p.poses ??= {})[name] = pose;
+}
+
+// Insert saved poses by value. Future library edits must never change existing clips.
+export function insertPoses(
+  p: Project,
+  animation: string,
+  stamps: { frame: number; pose: string }[],
+  patch?: Keys,
+  replace = false,
+) {
+  const curves: Keys = {};
+  const used = new Set<number>();
+  for (const { frame, pose } of stamps) {
+    const snapshot = p.poses?.[pose];
+    if (!snapshot) throw Error("Unknown saved pose " + pose);
+    if (used.has(frame)) throw Error("Two saved poses at frame " + frame);
+    used.add(frame);
+    for (const group of ["bones", "ik", "fk"] as const)
+      for (const [k, values] of Object.entries(snapshot[group])) {
+        const paths = (curves[group] ??= {});
+        const path = (paths[k] ??= structuredClone(
+          replace ? [] : (p.animations[animation]?.keys?.[group]?.[k] ?? []),
+        ));
+        const i = path.findIndex((v) => v[0] === frame);
+        if (i >= 0) path.splice(i, 1);
+        path.push([frame, ...values]);
+        path.sort((a, b) => a[0] - b[0]);
+      }
+  }
+  const result = { ...curves, ...patch };
+  for (const group of ["bones", "ik", "fk"] as const)
+    if (curves[group] && patch?.[group]) result[group] = { ...curves[group], ...patch[group] };
+  return result;
+}
+
+// Find the fewest linear keys that reproduce a cyclic pixel path, including a
+// possible last-to-first segment. For long clips pin frame zero to bound cost.
+export function compact(path: number[][], durations: number[]) {
+  const n = path.length;
+  if (!n || durations.length !== n) throw Error("One sample per frame required");
+  const ms = [0];
+  for (let i = 0; i < 2 * n; i++) ms.push(ms[i] + durations[i % n]);
+  const memo = new Map<number, boolean>();
+  function exact(i: number, j: number) {
+    const id = (i % n) * (n + 1) + (j - i);
+    if (memo.has(id)) return memo.get(id)!;
+    const a = path[i % n],
+      b = path[j % n];
+    for (let k = i + 1; k < j; k++) {
+      const t = (ms[k] - ms[i]) / (ms[j] - ms[i]),
+        v = path[k % n];
+      for (let d = 0; d < 3; d++) {
+        const from = a[d] ?? 0,
+          delta = (b[d] ?? 0) - from;
+        const val = from + t * (d === 2 ? ((((delta + 180) % 360) + 360) % 360) - 180 : delta);
+        if ((d === 2 ? val : Math.round(val)) !== (v[d] ?? 0)) {
+          memo.set(id, false);
+          return false;
+        }
+      }
+    }
+    memo.set(id, true);
+    return true;
+  }
+  let best = path.map((_, i) => i);
+  for (let start = 0; start < (n <= 32 ? n : 1); start++) {
+    const cost = [0],
+      prev: number[] = [];
+    for (let end = 1; end <= n; end++) {
+      cost[end] = Infinity;
+      for (let from = 0; from < end; from++)
+        if (cost[from] + 1 < cost[end] && exact(start + from, start + end)) {
+          cost[end] = cost[from] + 1;
+          prev[end] = from;
+        }
+    }
+    if (cost[n] < best.length) {
+      best = [];
+      for (let i = n; i > 0; i = prev[i]) best.push((start + prev[i]) % n);
+      if (best.length === 1) break;
+    }
+  }
+  return best.sort((a, b) => a - b).map((i) => [i, ...path[i]]);
+}
+
+export function compressTargets(p: Project, animation: string) {
+  const a = clip(p, animation);
+  if (animation === "base" || !a.targets) throw Error("Select an animation with targets");
+  if (a.keys?.interpolation && a.keys.interpolation !== "linear")
+    throw Error("Linear interpolation required");
+  const renderer = new Renderer(() => p);
+  if (a.actors?.length) throw Error("Select a sprite, not a scene");
+  const before = renderer.all(p, animation);
+  const draft = structuredClone(p);
+  const ik: NonNullable<Keys["ik"]> = {};
+  let original = 0,
+    reduced = 0;
+  for (const [k, path] of Object.entries(a.targets)) {
+    original += path.length;
+    ik[k] = compact(
+      a.durations.map((_, i) => path[i % path.length]),
+      a.durations,
+    );
+    reduced += ik[k].length;
+  }
+  animate(draft, animation, { keys: { ik } });
+  const r = new Renderer(() => draft);
+  for (const [i, f] of before.entries()) {
+    const out = r.frame(draft, animation, i);
+    if (f.clipped !== out.clipped || !f.data.every((c, j) => c === out.data[j]))
+      throw Error("Would change pixels in frame " + i + ". Check bindings, rest and tracks.");
+  }
+  p.animations[animation] = draft.animations[animation];
+  return { original, reduced };
+}
+
+type Transfer = {
+  sourceAnimation: string;
+  animation: string;
+  boneMap?: Record<string, string>;
+  limbMap?: Record<string, string>;
+  ground?: { y: number; advanceX?: number };
+  scale?: number;
+  replace?: boolean;
+};
+const lengthOf = (l: Limb) => l.upper + l.lower;
+export function transfer(src: Project, dst: Project, opt: Transfer) {
+  const a = clip(src, opt.sourceAnimation);
+  if (!a.keys || a.actors?.length)
+    throw Error("Retarget a keyed sprite clip. Convert legacy targets with compress first.");
+  if (dst.animations[opt.animation] && !opt.replace) throw Error("Select a new animation or set replace");
+  const scale = opt.scale ?? dst.height / src.height;
+  const keys: Keys = { bones: {}, ik: {}, fk: {}, locks: {}, interpolation: a.keys.interpolation };
+  const named = new Set<string>();
+  for (const [from, curve] of Object.entries(a.keys.bones ?? {})) {
+    const to = opt.boneMap?.[from] ?? from;
+    if (!dst.bones?.[to] || named.has(to)) throw Error("Missing or repeated destination bone " + to);
+    named.add(to);
+    keys.bones![to] = curve.map(([i, x, y, angle = 0]) => [
+      i,
+      Math.round(x * scale),
+      Math.round(y * scale),
+      angle,
+    ]);
+  }
+  const ground =
+    opt.ground ??
+    (a.ground
+      ? {
+          y: Math.min(dst.height - 1, Math.round(a.ground.y * scale)),
+          advanceX: Math.round((a.ground.advanceX ?? 0) * scale),
+        }
+      : undefined);
+  const states = a.durations.map((_, i) => joints(src, opt.sourceAnimation, i));
+  const stats = motion(new Renderer(() => src), src, opt.sourceAnimation)!;
+  // Resolve the destination hierarchy by itself to find moving shoulder/hip anchors.
+  const temp = structuredClone(dst);
+  const mapping = new Map<string, string>();
+  for (const k of states[0].limbs.keys()) {
+    const to = opt.limbMap?.[k] ?? k,
+      def = dst.rig?.[to];
+    if (!def || def.kind !== src.rig![k].kind || mapping.has(to))
+      throw Error("Missing, incompatible or repeated destination limb " + to);
+    mapping.set(to, k);
+    keys.ik![to] = [[0, ...def.root]];
+  }
+  animate(temp, opt.animation, { durations: a.durations, keys, ground }, true);
+  const anchors = a.durations.map((_, i) => joints(temp, opt.animation, i).limbs);
+  for (const [to, from] of mapping) {
+    const def = dst.rig![to],
+      original = src.rig![from];
+    const factor = lengthOf(def) / lengthOf(original);
+    const path = states.map(({ limbs }, i) => {
+      const s = limbs.get(from),
+        d = anchors[i].get(to);
+      if (!s || !d) throw Error("Cannot transfer invisible limb " + from + " in frame " + i);
+      const turn = ((d.parentAngle ?? 0) - (s.parentAngle ?? 0)) * rad;
+      const x = (s.end[0] - s.root[0]) * factor,
+        y = (s.end[1] - s.root[1]) * factor;
+      return [
+        Math.round(d.root[0] + x * Math.cos(turn) - y * Math.sin(turn)),
+        Math.round(d.root[1] + x * Math.sin(turn) + y * Math.cos(turn)),
+        Math.round(s.angle),
+      ];
+    });
+    if (a.keys.fk?.[from]) {
+      delete keys.ik![to];
+      keys.fk![to] = structuredClone(a.keys.fk[from]);
+    } else
+      keys.ik![to] =
+        keys.interpolation && keys.interpolation !== "linear"
+          ? path.map((v, i) => [i, ...v])
+          : compact(path, a.durations);
+    if (def.kind !== "leg" || !ground) continue;
+    const contacts = stats.limbs[from].contacts,
+      n = path.length;
+    if (!contacts.length) continue;
+    const starts = contacts.length === n ? [0] : contacts.filter((i) => !contacts.includes((i + n - 1) % n));
+    keys.locks![to] = starts.map((start) => {
+      let end = start;
+      while ((end + 1) % n !== start && contacts.includes((end + 1) % n)) end = (end + 1) % n;
+      return { start, end, x: path[start][0] };
+    });
+  }
+  animate(dst, opt.animation, { durations: [...a.durations], keys, ground }, true);
+}

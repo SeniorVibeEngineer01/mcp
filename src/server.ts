@@ -31,6 +31,7 @@ import { exportClip, preview } from "./export.js";
 import { rig, targets, ground, bones, keys } from "./model.js";
 import { motion } from "./motion.js";
 import { joints } from "./limbs.js";
+import { capture, compressTargets, insertPoses, transfer } from "./library.js";
 
 const store = new Store(process.argv[2] ?? "artwork");
 const trace = process.argv[3] === "--trace";
@@ -180,7 +181,7 @@ function createServer() {
 
   tool(
     "rig",
-    "Bind arms/legs for inverse kinematics. limbs is keyed by existing whole-limb layer names. parent is the moving torso layer, root=[x,y] shoulder/hip on its base art. upper/lower are lengths in px. bend right puts knee right for a downward limb, left for elbow. width is thickness in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. Optional tip is a centered / separated pixel grid for glove/boot. Optional held is a prop layer with a grip pivot. Set onlyIn on that layer for clip-specific props. Set rest to a map of absolute [x,y] wrist/ankle positions for the static base pose. For each animated clip use animate with targets.",
+    "Define a bone tree and/or limbs. limbs keyed by existing whole-limb layers. parent is torso layer, root=[x,y] shoulder/hip on base art. upper/lower lengths in px. bend right puts knee right for a downward limb, left for elbow. width in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. tip is a centered / separated pixel grid for glove/boot. held names a prop layer with grip pivot. Use onlyIn on the prop for clip-specific visibility. rest maps limbs to absolute [x,y] wrist/ankle base positions. Use animate with keys for hierarchy or targets for simple clips.",
     {
       project: id,
       limbs: rig
@@ -222,6 +223,12 @@ function createServer() {
       animation: name,
       ...timing,
       tracks: tracks.optional(),
+      poses: z
+        .array(z.strictObject({ frame: index, pose: name }))
+        .min(1)
+        .max(180)
+        .optional()
+        .describe("Insert saved poses at these frames. Explicit keys override entire curves."),
       keys: keys
         .optional()
         .describe(
@@ -242,7 +249,7 @@ function createServer() {
             {
               durations: times(a),
               tracks: a.tracks,
-              keys: a.keys,
+              keys: a.poses ? insertPoses(p, a.animation, a.poses, a.keys, a.replace) : a.keys,
               cels: a.cels,
               layerCels: a.layerCels,
               targets: a.targets,
@@ -254,6 +261,49 @@ function createServer() {
       ),
   );
 
+  tool(
+    "save_pose",
+    "Save bone and limb controls from a keyed frame or base to this project's pose library. Use animate poses to insert snapshots.",
+    {
+      project: id,
+      pose: name,
+      animation: name.optional(),
+      frame: index.optional(),
+      replace: z.boolean().optional(),
+    },
+    (a) =>
+      changed(
+        store.change(a.project, (p) => capture(p, a.animation ?? "base", a.frame ?? 0, a.pose, a.replace)),
+      ),
+  );
+  tool(
+    "compress",
+    "Convert dense limb targets to cyclic linear keys. Checks every rendered pixel before saving. Undo to restore targets.",
+    { project: id, animation: name },
+    (a) => {
+      let counts;
+      const p = store.change(a.project, (p) => {
+        counts = compressTargets(p, a.animation);
+      });
+      return { data: { ...summary(p), counts } };
+    },
+  );
+  tool(
+    "retarget",
+    "Transfer a keyed animation onto a compatible rig in project. Optional source-to-destination boneMap/limbMap. Scales by proportions and re-plants contacts. Copies motion only. Review analyze and preview for reach, foot and clipping issues.",
+    {
+      project: id,
+      animation: name,
+      sourceProject: id,
+      sourceAnimation: name,
+      boneMap: z.record(name, name).optional(),
+      limbMap: z.record(name, name).optional(),
+      scale: z.number().min(0.01).max(100).optional(),
+      ground: ground.optional(),
+      replace: z.boolean().optional(),
+    },
+    (a) => changed(store.change(a.project, (p) => transfer(store.load(a.sourceProject), p, a))),
+  );
   tool(
     "compose_scene",
     "Place existing animated sprite projects above this project's background layers. Actors loop at native timing. x,y = top left at frame 0, optional path = increasing [frame,x,y] absolute linear keyframes. flip mirrors horizontally. Use animate to animate background layers.",

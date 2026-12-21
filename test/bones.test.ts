@@ -6,6 +6,7 @@ import { motion } from "../src/motion.js";
 import { Renderer } from "../src/render.js";
 import { animate, newProject, validate, type Project } from "../src/model.js";
 import { rgba } from "../src/pixels.js";
+import { capture, compact, compressTargets, insertPoses, transfer } from "../src/library.js";
 
 function puppet(): Project {
   const p = newProject({
@@ -199,4 +200,135 @@ test("FK and IK agree for both bend directions and rotated parents up to pixel r
         assert.ok(ik.miss < 1);
         assert.ok(Math.hypot(fk.end[0] - ik.end[0], fk.end[1] - ik.end[1]) <= 1);
       }
+});
+
+test("pose library stamps snapshots, supports clip updates and rejects conflicting pose definitions", () => {
+  const p = puppet();
+  animate(p, "lift", {
+    durations: [50, 90],
+    keys: {
+      bones: { root: [[0, 1, -1, 0]] },
+      fk: {
+        hand: [
+          [0, -35, 60],
+          [1, -10, 90],
+        ],
+      },
+      ik: {
+        foot: [
+          [0, 20, 30],
+          [1, 22, 30],
+        ],
+      },
+    },
+  });
+  capture(p, "lift", 0, "raise");
+  capture(p, "lift", 1, "drop");
+  assert.throws(() => capture(p, "lift", 0, "drop"), /already/);
+  assert.throws(() => insertPoses(p, "test", [{ frame: 0, pose: "missing" }]), /Unknown/);
+  animate(p, "again", {
+    durations: [50, 90],
+    keys: insertPoses(p, "again", [
+      { frame: 0, pose: "raise" },
+      { frame: 1, pose: "drop" },
+    ]),
+  });
+  const r = new Renderer(() => p);
+  assert.deepEqual(r.all(p, "again"), r.all(p, "lift"));
+  const saved = structuredClone(p.animations.again);
+  capture(p, "lift", 0, "drop", true);
+  assert.deepEqual(p.animations.again, saved);
+  animate(p, "again", { keys: insertPoses(p, "again", [{ frame: 1, pose: "drop" }]) });
+  assert.equal(p.animations.again.keys!.fk!.hand.length, 2);
+  assert.deepEqual(r.frame(p, "again", 1).data, r.frame(p, "lift", 0).data);
+});
+
+test("retarget respects new bone names, scale, unequal limb lengths and locked ground contacts", () => {
+  const p = puppet(),
+    dst = puppet();
+  dst.id = "smaller";
+  dst.bones!.hips = dst.bones!.root;
+  delete dst.bones!.root;
+  dst.bones!.chest.parent = "hips";
+  dst.rig!.foot.upper = 4;
+  dst.rig!.foot.lower = 4;
+  dst.rig!.hand.upper = 4;
+  animate(p, "walk", {
+    durations: [80, 70, 80, 70],
+    keys: {
+      bones: {
+        root: [
+          [0, 0, 0],
+          [2, 0, -2],
+        ],
+      },
+      fk: {
+        hand: [
+          [0, 20, 50],
+          [2, -10, 25],
+        ],
+      },
+      ik: {
+        foot: [
+          [0, 23, 32],
+          [1, 21, 32],
+          [2, 19, 28],
+          [3, 22, 28],
+        ],
+      },
+      locks: { foot: [{ start: 0, end: 1, x: 23 }] },
+    },
+    ground: { y: 33, advanceX: 2 },
+  });
+  const original = structuredClone(p);
+  const options = { sourceAnimation: "walk", animation: "short", scale: 0.5, ground: { y: 29, advanceX: 1 } };
+  assert.throws(() => transfer(p, dst, options), /destination bone/);
+  transfer(p, dst, { ...options, boneMap: { root: "hips" } });
+  validate(dst, () => p);
+  assert.deepEqual(p, original);
+  assert.deepEqual(dst.animations.short.keys?.bones?.hips, [
+    [0, 0, 0, 0],
+    [2, 0, -1, 0],
+  ]);
+  assert.deepEqual(dst.animations.short.keys?.fk?.hand, p.animations.walk.keys!.fk!.hand);
+  const stats = motion(new Renderer(() => dst), dst, "short")!;
+  assert.deepEqual(stats.limbs.foot.contacts, [0, 1]);
+  assert.deepEqual(stats.limbs.foot.slip, []);
+  assert.deepEqual(stats.limbs.foot.lockMiss, []);
+  assert.deepEqual(stats.limbs.foot.unreachable, []);
+  assert.throws(() => transfer(p, dst, options), /replace/);
+});
+
+test("compression preserves cyclic timing, late first keys, angles and rendered pixels", () => {
+  for (let n = 1; n < 40; n++) {
+    const durations = Array.from({ length: n }, (_, i) => 50 + 10 * (i % 3));
+    const path = durations.map((_, i) => [Math.round(4 * Math.sin(i / 5)), i % 9, i % 4 === 0 ? -173 : 175]);
+    const curve = compact(path, durations);
+    for (let i = 0; i < n; i++) assert.ok(sample(durations, i, curve).every((v, j) => v === path[i][j]));
+  }
+  const p = puppet();
+  animate(p, "dense", {
+    durations: Array(8).fill(60),
+    targets: {
+      foot: [
+        [19, 32],
+        [20, 32],
+        [21, 32],
+        [22, 32],
+        [23, 32],
+        [22, 32],
+        [21, 32],
+        [20, 32],
+      ],
+      hand: [[23, 25]],
+    },
+  });
+  const r = new Renderer(() => p),
+    before = r.all(p, "dense");
+  assert.deepEqual(compressTargets(p, "dense"), { original: 9, reduced: 3 });
+  assert.equal(p.animations.dense.targets, undefined);
+  assert.deepEqual(r.all(p, "dense"), before);
+  animate(p, "unsafe", { durations: [90], targets: { foot: [[20, 30]] } });
+  assert.throws(() => compressTargets(p, "unsafe"), /change pixels/);
+  assert.equal(p.animations.unsafe.keys, undefined);
 });
