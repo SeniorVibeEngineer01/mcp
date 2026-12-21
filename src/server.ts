@@ -30,7 +30,11 @@ import { exportClip, preview } from "./export.js";
 
 const store = new Store(process.argv[2] ?? "artwork");
 const trace = process.argv[3] === "--trace";
-const area = z.tuple([coord, coord, size, size]).describe("[x,y,width,height]");
+const area = z
+  .array(coord)
+  .length(4)
+  .pipe(z.tuple([coord, coord, size, size]))
+  .describe("[x,y,width,height]");
 const layers = z.array(layer).min(1).max(64);
 const timing = {
   frames: count.optional(),
@@ -206,7 +210,7 @@ function createServer() {
 
   tool(
     "inspect",
-    "List projects or inspect size, palette, pivots and clips. Use allLayers=true for ALL source commands in one call. Supply layer for a single source, animation for tracks, region and optional frame for pixel rows.",
+    "List projects or inspect size, palette, pivots and clips. Use allLayers=true for ALL source commands in one call. Supply layer for a single source, animation for tracks, frame to limit to ONE pose and region for pixel rows.",
     {
       project: id.optional(),
       allLayers: z.boolean().optional(),
@@ -220,6 +224,10 @@ function createServer() {
       const p = store.load(a.project);
       const selected = p.layers.find((l) => l.name === a.layer);
       if (a.layer && !selected) throw Error("Unknown layer " + a.layer);
+      const { frame } = a;
+      const timeline = a.animation || frame !== undefined ? clip(p, a.animation ?? "base") : undefined;
+      if (frame !== undefined && timeline && frame >= timeline.durations.length)
+        throw Error("Frame out of bounds");
       const raw =
         a.region && pixels(new Renderer(store.load).frame(p, a.animation, a.frame, a.layer), a.region);
       return {
@@ -228,7 +236,20 @@ function createServer() {
           palette: p.palette,
           pivots: p.layers.map((l) => l.pivot ?? null),
           source: a.allLayers ? p.layers : selected,
-          timeline: a.animation && clip(p, a.animation),
+          timeline:
+            frame === undefined || !timeline
+              ? timeline
+              : {
+                  frame,
+                  ms: timeline.durations[frame],
+                  poses: Object.fromEntries(
+                    Object.entries(timeline.tracks).map(([k, t]) => [k, t[frame % t.length]]),
+                  ),
+                  cels: timeline.cels[frame],
+                  layerCels: Object.fromEntries(
+                    Object.entries(timeline.layerCels ?? {}).map(([k, v]) => [k, v[frame]]),
+                  ),
+                },
           pixels: raw,
         },
       };

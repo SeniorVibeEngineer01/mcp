@@ -60,8 +60,10 @@ export class Renderer {
         layer = paint(patched, p.palette, ops);
       }
       const [x, y, angle] = pose;
-      if (angle) layer = layer.rotated(angle, l.pivot ?? [p.width >> 1, p.height >> 1]);
-      img.blit(layer, x, y);
+      const before = img.clipped;
+      if (angle) img.blit(layer.rotated(angle, l.pivot ?? [p.width >> 1, p.height >> 1], x, y), 0, 0);
+      else img.blit(layer, x, y);
+      if (img.clipped > before) img.clippedSources.add(p.id + "/" + l.name);
     }
     if (solo) return img;
     const time = a.durations.slice(0, i).reduce((x, y) => x + y, 0);
@@ -79,9 +81,15 @@ export class Renderer {
         }
       }
       const [x, y] = position(actor, i);
+      const before = img.clipped;
       img.blit(frame, x, y, actor.flip);
+      for (const source of frame.clippedSources) img.clippedSources.add(source);
+      if (img.clipped > before + frame.clipped) img.clippedSources.add("actor/" + actor.project);
     }
-    return paint(img, p.palette, a.cels[i] ?? []);
+    const before = img.clipped;
+    paint(img, p.palette, a.cels[i] ?? []);
+    if (img.clipped > before) img.clippedSources.add(p.id + "/@overlay");
+    return img;
   }
 
   all(p: Project, key: string) {
@@ -174,6 +182,7 @@ export function analyze(frames: Raster[]) {
     colors: colors.size,
     empty,
     clipped,
+    clippedSources: [...new Set(frames.flatMap((f) => [...f.clippedSources]))],
     duplicates,
     jumps,
     oneFrameColors: rareColors.map(hex),

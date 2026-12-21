@@ -91,3 +91,28 @@ test("motion-aware analysis distinguishes a small translation from a teleport", 
   assert.deepEqual(analyze([dot(1), dot(3)]).jumps, []);
   assert.deepEqual(analyze([dot(1), dot(12)]).jumps, [0, 1]);
 });
+
+test("a blade rotated beyond the layer boundary can move back into the final frame", () => {
+  const p = newProject({
+    id: "knight",
+    width: 8,
+    height: 8,
+    palette: { A: "abc123" },
+    layers: [{ name: "blade", pivot: [6, 5], ops: ["line A 6 5 6 1"] }],
+  });
+  animate(p, "attack", {
+    durations: [100, 100],
+    tracks: {
+      blade: [
+        [-3, 0, 90],
+        [0, 0, 90],
+      ],
+    },
+  });
+  const [inside, outside] = new Renderer(() => p).all(p, "attack");
+  assert.equal(inside.clipped, 0);
+  assert.equal(inside.data.filter(Boolean).length, 5);
+  assert.equal(inside.get(7, 5), rgba("abc123"));
+  assert.equal(outside.clipped, 3);
+  assert.deepEqual(analyze([inside, outside]).clippedSources, ["knight/blade"]);
+});

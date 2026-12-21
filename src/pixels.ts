@@ -13,6 +13,7 @@ export function hex(value: number) {
 
 export class Raster {
   readonly data: Uint32Array;
+  readonly clippedSources = new Set<string>();
   clipped = 0;
   constructor(
     readonly w: number,
@@ -40,7 +41,7 @@ export class Raster {
     return out;
   }
   // Inverse mapping fills the digital outline even at non-right angles.
-  rotated(degrees: number, [px, py]: [number, number]) {
+  rotated(degrees: number, [px, py]: [number, number], dx = 0, dy = 0) {
     const rad = (degrees * Math.PI) / 180,
       cos = Math.cos(rad),
       sin = Math.sin(rad);
@@ -62,7 +63,8 @@ export class Raster {
           Math.round(px + cos * (x - px) + sin * (y - py)),
           Math.round(py - sin * (x - px) + cos * (y - py)),
         );
-        if (c) out.set(x, y, c);
+        // Clip in the destination coordinate system, after both transforms.
+        if (c) out.set(x + dx, y + dy, c);
       }
     }
     return out;

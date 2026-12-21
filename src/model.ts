@@ -8,7 +8,11 @@ export const name = z
 export const id = name.refine((s) => s === s.toLowerCase(), "Use lowercase project IDs");
 export const coord = z.int().min(-2048).max(2048);
 export const size = z.int().min(1).max(512);
-export const point = z.tuple([coord, coord]);
+// Publish numeric array items as well as a length. Some clients drop prefixItems for tuples.
+export const point = z
+  .array(coord)
+  .length(2)
+  .pipe(z.tuple([coord, coord]));
 export const palette = z.record(z.string().regex(/^[a-zA-Z0-9]$/), z.string().regex(/^#?[0-9a-fA-F]{6}$/));
 export const commands = z.array(z.string().min(1).max(8192)).max(2048);
 export const layer = z.strictObject({
@@ -20,7 +24,7 @@ export const layer = z.strictObject({
 export const count = z.int().min(1).max(180);
 export const index = z.int().min(0).max(179);
 export const duration = z.int().min(20).max(5000).multipleOf(10);
-const pose = z.union([point, z.tuple([coord, coord, coord]), z.literal(false)]);
+const pose = z.union([z.array(coord).min(2).max(3), z.literal(false)]);
 export const tracks = z.record(name, z.array(pose).min(1).max(180));
 export const cels = z.record(z.string().regex(/^(0|[1-9]\d?)$|^1[0-7]\d$/), commands);
 export const layerCels = z.record(name, cels);
@@ -32,7 +36,12 @@ export const actor = z.strictObject({
   flip: z.boolean().optional(),
   offsetMs: z.int().min(0).max(1_000_000).optional(),
   path: z
-    .array(z.tuple([index, coord, coord]))
+    .array(
+      z
+        .array(coord)
+        .length(3)
+        .pipe(z.tuple([index, coord, coord])),
+    )
     .max(180)
     .optional(),
 });
