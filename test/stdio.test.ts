@@ -1,0 +1,37 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+test("stdio client negotiates the catalog and uses all ten tools",async t=>{
+  const root = mkdtempSync(join(tmpdir(),"pixel-stdio-"));
+  const client = new Client({name:"test",version:"1"});
+  t.after(async()=>{ await client.close(); rmSync(root,{recursive:true,force:true}); });
+  await client.connect(new StdioClientTransport({command:process.execPath,args:[resolve("dist/src/server.js"),root]}));
+  const tools=await client.listTools();
+  assert.equal(tools.tools.length,10);
+  const call=async(name:string,args:Record<string,unknown>,fail=false)=>{
+    const r=await client.callTool({name,arguments:args});
+    assert.equal(Boolean(r.isError),fail,JSON.stringify(r.content).slice(0,500));
+    if(r.content[0].type!=="text") throw Error("missing text");
+    return {data:fail ? r.content[0].text : JSON.parse(r.content[0].text),image:r.content[1]};
+  };
+  const sprite = {project:"pet"}, scene={project:"pond"}, size={width:10,height:10};
+  await call("create_project",{...sprite,...size,palette:{A:"23aaf0"}});
+  await call("create_project",{...scene,...size,palette:{}});
+  await call("draw",{...sprite,layers:[{name:"fin",ops:["grid 1 1 A./AA"]}]});
+  await call("draw",{...sprite,layers:[{name:"fin",ops:["dot B 1 2"]}]},true);
+  await call("edit",{...sprite,layers:[{name:"fin",ops:["move 1 1 3 3 1 1"]}]});
+  await call("undo",sprite);
+  await call("animate",{...sprite,animation:"swim",frames:3,tracks:{fin:[[0,0],[1,1],[2,1,15]]}});
+  await call("compose_scene",{...scene,animation:"lake",frames:3,actors:[{...sprite,animation:"swim",x:1,y:2}]});
+  assert.equal((await call("inspect",sprite)).data.clips.swim,3);
+  assert.equal((await call("preview",{...scene,animation:"lake"})).image.type,"image");
+  assert.deepEqual((await call("analyze",{...scene,animation:"lake"})).data.empty,[]);
+  const result=await call("export",{...scene,animations:["lake"]});
+  assert.ok(existsSync(join(result.data[0].path,"index.html")));
+  await call("inspect",{project:"../outside"},true);
+});
