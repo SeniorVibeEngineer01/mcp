@@ -80,6 +80,17 @@ export const actor = z.strictObject({
   x: coord,
   y: coord,
   flip: z.boolean().optional(),
+  cycles: z
+    .union([z.int().min(1).max(180), z.literal("fit")])
+    .optional()
+    .describe(
+      "Fit complete sprite cycles into the scene. fit chooses nearest whole cycle count. Omit for native speed.",
+    ),
+  groundY: z.int().min(0).max(511).optional().describe("Sole row in scene pixels"),
+  plantFeet: z
+    .boolean()
+    .optional()
+    .describe("Pin grounded feet in scene space during each stance. Check scene analysis for reach."),
   offsetMs: z.int().min(0).max(1_000_000).optional(),
   path: z
     .array(
@@ -335,6 +346,8 @@ export function validate(p: Project, load: (id: string) => Project) {
       }
     }
     for (const actor of a.actors ?? []) {
+      if (actor.groundY !== undefined && actor.groundY >= p.height)
+        throw Error("Actor groundY outside scene");
       if (actor.project === p.id || clip(load(actor.project), actor.animation).actors?.length)
         throw Error("Actors must reference a separate sprite, not a scene");
       let last = -1;

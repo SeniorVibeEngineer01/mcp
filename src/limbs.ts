@@ -94,7 +94,8 @@ export function activeLimbs(p: Project, a: Animation) {
   return names;
 }
 
-export function joints(p: Project, animation: string, frame: number) {
+export type Anchors = Map<string, Point>;
+export function joints(p: Project, animation: string, frame: number, anchors?: Anchors) {
   const a = clip(p, animation),
     state = skeletonPose(p, a, frame);
   const limbs = new Map<string, JointPose | null>();
@@ -121,7 +122,7 @@ export function joints(p: Project, animation: string, frame: number) {
         ? state.bones.get(def.socket)
         : state.layers.get(parent.name)) ?? { pivot, origin: [pivot[0] + dx, pivot[1] + dy], angle: degrees };
       const root = rounded(transform(t, def.root));
-      const lock = lockedTarget(a, key, frame, def);
+      const lock = anchors?.get(key) ?? lockedTarget(a, key, frame, def);
       const fk = a.keys?.fk?.[key],
         ik = a.keys?.ik?.[key],
         targets = a.targets?.[key];

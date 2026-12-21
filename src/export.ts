@@ -7,7 +7,6 @@ import { clip, name, type Project } from "./model.js";
 import { Renderer } from "./render.js";
 import { directory, type Store } from "./store.js";
 import { player } from "./player.js";
-import { skeleton } from "./motion.js";
 
 export function png(img: Raster) {
   const data = Buffer.alloc(img.data.length * 4);
@@ -62,7 +61,7 @@ export function preview(
   const ghosts = [rgba("c05977"), rgba("49aab3")];
   indices.forEach((index, k) => {
     const image = renderer.frame(p, key, index, options.layer);
-    if (options.skeleton) skeleton(image, p, key, index);
+    if (options.skeleton) renderer.overlay(image, p, key, index);
     const prev = options.onion && renderer.frame(p, key, (index + total - 1) % total, options.layer);
     const next = options.onion && renderer.frame(p, key, (index + 1) % total, options.layer);
     const dx = (k % cols) * (w * scale + gap),
@@ -84,8 +83,9 @@ export function preview(
 }
 
 export function exportClip(store: Store, p: Project, key: string) {
-  const { durations, keys, targets } = clip(p, name.parse(key));
-  const frames = new Renderer(store.load).all(p, key);
+  const { durations } = clip(p, name.parse(key));
+  const renderer = new Renderer(store.load);
+  const frames = renderer.all(p, key);
   const columns = Math.ceil(Math.sqrt(frames.length));
   const sheet = new Raster(p.width * columns, p.height * Math.ceil(frames.length / columns));
   const metadata = frames.map((f, i) => {
@@ -97,10 +97,12 @@ export function exportClip(store: Store, p: Project, key: string) {
   const image = png(sheet),
     animation = gifBytes(frames, durations);
   let overlay: Buffer | undefined;
-  if (keys || targets) {
+  if (renderer.hasSkeleton(p, key)) {
     // Reuse the sheet after encoding the untouched original pixels.
     sheet.data.fill(0);
-    metadata.forEach(({ x, y }, i) => sheet.blit(skeleton(new Raster(p.width, p.height), p, key, i), x, y));
+    metadata.forEach(({ x, y }, i) =>
+      sheet.blit(renderer.overlay(new Raster(p.width, p.height), p, key, i), x, y),
+    );
     overlay = png(sheet);
   }
   const root = directory(directory(store.root, "exports"), p.id);

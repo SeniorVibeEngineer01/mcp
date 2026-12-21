@@ -1,39 +1,57 @@
-import { clip, included, type Project, type Actor, type Layer } from "./model.js";
+import { clip, included, type Project, type Actor, type Animation, type Layer } from "./model.js";
 import { hex, paint, Raster, type Rect } from "./pixels.js";
-import { drawLimb, joints, track } from "./limbs.js";
-
-function atTime(ms: number, timings: number[]) {
-  ms %= timings.reduce((a, b) => a + b, 0);
-  for (const [i, t] of timings.entries()) {
-    if (ms < t) return i;
-    ms -= t;
-  }
-  return 0;
-}
-
-function position(actor: Actor, i: number) {
-  let prev = 0,
-    x = actor.x,
-    y = actor.y;
-  for (const [t, u, v] of actor.path ?? []) {
-    if (i < t) {
-      const f = (i - prev) / (t - prev);
-      return [Math.round(x + f * (u - x)), Math.round(y + f * (v - y))];
-    }
-    prev = t;
-    x = u;
-    y = v;
-  }
-  return [x, y];
-}
+import { drawLimb, joints, track, type Anchors } from "./limbs.js";
+import { playback } from "./scene.js";
+import { skeleton } from "./motion.js";
 
 // Caches only live for one request so external sprite edits appear on the next preview.
 export class Renderer {
   private layers = new Map<Layer, Raster>();
   private sprites = new Map<string, Project>();
+  private plays = new WeakMap<Actor, { scene: Animation; play: ReturnType<typeof playback> }>();
   private frames = new Map<string, Raster>();
   private cachedPixels = 0;
   constructor(private load: (key: string) => Project) {}
+
+  playback(scene: Animation, actor: Actor) {
+    const cached = this.plays.get(actor);
+    if (cached?.scene === scene) return cached.play;
+    const sprite = this.sprites.get(actor.project) ?? this.load(actor.project);
+    this.sprites.set(actor.project, sprite);
+    const play = playback(this, scene, actor, sprite);
+    this.plays.set(actor, { scene, play });
+    return play;
+  }
+
+  hasSkeleton(p: Project, key: string) {
+    const a = clip(p, key);
+    return !!(
+      a.keys ||
+      a.targets ||
+      a.actors?.some((actor) => {
+        const source = clip(this.playback(a, actor).sprite, actor.animation);
+        return source.keys || source.targets;
+      })
+    );
+  }
+
+  overlay(img: Raster, p: Project, key: string, i: number) {
+    const a = clip(p, key);
+    skeleton(img, p, key, i);
+    for (const actor of a.actors ?? []) {
+      const { sprite, samples } = this.playback(a, actor);
+      const { frame, x, y, anchors } = samples[i];
+      const overlay = skeleton(
+        new Raster(sprite.width, sprite.height),
+        sprite,
+        actor.animation,
+        frame,
+        anchors,
+      );
+      img.blit(overlay, x, y, actor.flip);
+    }
+    return img;
+  }
 
   layerIds(p: Project, key: string, i: number) {
     const owners = new Uint8Array(p.width * p.height);
@@ -41,13 +59,21 @@ export class Renderer {
     return owners;
   }
 
-  frame(p: Project, key = "base", i = 0, solo?: string, nested = false, owners?: Uint8Array) {
+  frame(
+    p: Project,
+    key = "base",
+    i = 0,
+    solo?: string,
+    nested = false,
+    owners?: Uint8Array,
+    anchors?: Anchors,
+  ): Raster {
     const a = clip(p, key);
     if (!Number.isInteger(i) || i < 0 || i >= a.durations.length) throw Error("Frame out of bounds " + i);
     if (nested && a.actors?.length) throw Error("Nested scenes are not supported");
     if (solo && !p.layers.some((l) => l.name === solo)) throw Error("Unknown layer " + solo);
     const img = new Raster(p.width, p.height, owners);
-    const rig = joints(p, key, i);
+    const rig = joints(p, key, i, anchors);
     for (const [id, l] of p.layers.entries()) {
       if (!included(l, key) || (solo ? l.name !== solo : l.visible === false)) continue;
       const limb = rig.limbs.get(l.name),
@@ -86,21 +112,18 @@ export class Renderer {
     }
     if (solo) return img;
     img.owner = 0;
-    const time = a.durations.slice(0, i).reduce((x, y) => x + y, 0);
     for (const actor of a.actors ?? []) {
-      const sprite = this.sprites.get(actor.project) ?? this.load(actor.project);
-      this.sprites.set(actor.project, sprite);
-      const n = atTime(time + (actor.offsetMs ?? 0), clip(sprite, actor.animation).durations);
+      const { sprite, samples } = this.playback(a, actor);
+      const { frame: n, x, y, anchors: locks } = samples[i];
       const k = [sprite.id, actor.animation, n].join("/");
-      let frame = this.frames.get(k);
+      let frame = locks ? undefined : this.frames.get(k);
       if (!frame) {
-        frame = this.frame(sprite, actor.animation, n, undefined, true);
-        if (this.cachedPixels + frame.data.length <= 12_000_000) {
+        frame = this.frame(sprite, actor.animation, n, undefined, true, undefined, locks);
+        if (!locks && this.cachedPixels + frame.data.length <= 12_000_000) {
           this.frames.set(k, frame);
           this.cachedPixels += frame.data.length;
         }
       }
-      const [x, y] = position(actor, i);
       const before = img.clipped;
       img.blit(frame, x, y, actor.flip);
       for (const source of frame.clippedSources) img.clippedSources.add(source);

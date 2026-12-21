@@ -30,6 +30,7 @@ import { analyze, pixels, Renderer } from "./render.js";
 import { exportClip, preview } from "./export.js";
 import { rig, targets, ground, bones, keys } from "./model.js";
 import { motion } from "./motion.js";
+import { sceneAnalysis } from "./scene.js";
 import { joints } from "./limbs.js";
 import { capture, compressTargets, insertPoses, transfer } from "./library.js";
 import { gait, gaitOptions } from "./gait.js";
@@ -365,7 +366,7 @@ function createServer() {
   );
   tool(
     "compose_scene",
-    "Place existing animated sprite projects above this project's background layers. Actors loop at native timing. x,y = top left at frame 0, optional path = increasing [frame,x,y] absolute linear keyframes. flip mirrors horizontally. Use animate to animate background layers.",
+    "Place sprite clips above the background. x,y = top left, path = increasing [frame,x,y] absolute linear keyframes. flip mirrors horizontally. Omit cycles for native timing or set cycles='fit' for seamless phase. Optional groundY and plantFeet pin stances in scene space. Check analyze.scene for slip and loop. Supports durationMs.",
     { project: id, animation: name, ...timing, actors: z.array(actor).min(1).max(16) },
     (a) =>
       changed(
@@ -473,7 +474,15 @@ function createServer() {
       const p = store.load(a.project),
         renderer = new Renderer(store.load);
       const results = selected(a).map(
-        (key) => [key, { ...analyze(renderer.all(p, key)), motion: motion(renderer, p, key) }] as const,
+        (key) =>
+          [
+            key,
+            {
+              ...analyze(renderer.all(p, key)),
+              motion: motion(renderer, p, key),
+              scene: sceneAnalysis(renderer, p, key),
+            },
+          ] as const,
       );
       return { data: a.animations ? Object.fromEntries(results) : results[0][1] };
     },

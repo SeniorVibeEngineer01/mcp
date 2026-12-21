@@ -1,13 +1,13 @@
-import { joints, solve, tipPixels, type JointPose } from "./limbs.js";
+import { joints, solve, tipPixels, type JointPose, type Anchors } from "./limbs.js";
 import { clip, included, type Limb, type Project } from "./model.js";
 import { line, rgba, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
 import { rounded } from "./bones.js";
 import { travel } from "./timing.js";
 
-export function skeleton(img: Raster, p: Project, key: string, i: number) {
+export function skeleton(img: Raster, p: Project, key: string, i: number, anchors?: Anchors) {
   const a = clip(p, key),
-    state = joints(p, key, i);
+    state = joints(p, key, i, anchors);
   const bone = rgba("b69aff"),
     white = rgba("ffffff"),
     red = rgba("ff3030");
@@ -64,6 +64,20 @@ function lastPixel(layer: Raster) {
   let j = layer.data.length - 1;
   while (j >= 0 && !layer.data[j]) j--;
   return j;
+}
+export function footContact(
+  layer: Raster,
+  pose: JointPose,
+  groundY: number,
+  reachSide: number,
+  reachDown: number,
+) {
+  const [x, y] = pose.end;
+  const sole = Math.floor(lastPixel(layer) / layer.w);
+  let contact = false;
+  if (sole === groundY && sole >= y && sole <= y + reachDown)
+    for (let dx = -reachSide; dx <= reachSide; dx++) if (layer.get(x + dx, sole)) contact = true;
+  return { sole, contact };
 }
 
 // Check each segment in its own moving coordinate system. A torso translation
@@ -187,11 +201,8 @@ export function motion(renderer: Renderer, p: Project, key: string) {
       )
         grip.push(i);
       if (a.ground && def.kind === "leg") {
-        const sole = Math.floor(lastPixel(layer) / p.width);
         // A low knee or a detached extra pixel cannot substitute for a planted foot.
-        let contact = false;
-        if (sole === a.ground.y && sole >= y && sole <= y + reachDown)
-          for (let dx = -reachSide; dx <= reachSide; dx++) if (layer.get(x + dx, sole)) contact = true;
+        const { contact, sole } = footContact(layer, pose, a.ground.y, reachSide, reachDown);
         if (contact) {
           contacts.push(i);
           supported.add(i);
