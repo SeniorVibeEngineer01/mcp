@@ -331,6 +331,11 @@ if (limbSuite) console.log(writeGallery(dir));
 if (boneSuite) {
   const pilot = store.load("pilot"),
     scout = store.load("scout");
+  check.deepEqual(
+    pilot,
+    JSON.parse(readFileSync(join(dir, "1", "project.json"), "utf8")),
+    "Changed source rig",
+  );
   check.deepEqual(pilot.animations.walk.durations, scout.animations.walk.durations);
   writeFileSync(
     join(dir, "bewegung.html"),

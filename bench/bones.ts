@@ -1,5 +1,6 @@
 import { strict as check } from "node:assert";
 import { clip, type Project } from "../src/model.js";
+import { joints } from "../src/limbs.js";
 import { motion } from "../src/motion.js";
 import type { Renderer } from "../src/render.js";
 
@@ -34,15 +35,24 @@ export function verifyBones(r: Renderer, p: Project, k: string) {
   check.equal(p.bones?.spine?.parent, "pelvis");
   check.equal(p.bones?.neck?.parent, "spine");
   check.ok(p.bones?.spine?.limit);
-  check.ok(Object.values(p.bones!).some((b) => b.lag));
-  check.ok(Object.keys(stats.limbs).length === 4);
+  check.ok(Object.values(p.bones!).some((b) => b.lag && b.layers?.length));
+  const names = Object.keys(stats.limbs);
+  check.equal(names.length, 4);
+  check.equal(names.filter((name) => p.rig![name].kind === "leg").length, 2);
+  check.deepEqual(stats.boneLimits, {});
   check.equal(a.ground.y, p.id === "pilot" ? 55 : 41);
   check.equal(a.ground.advanceX, k === "wave" ? 0 : p.id === "pilot" ? 2 : 1);
   check.deepEqual(stats.airborne, []);
+  const poses = a.durations.map((_, i) => joints(p, k, i));
   for (const [name, limb] of Object.entries(stats.limbs)) {
+    check.ok(p.animations.base.targets?.[name], "Missing rest pose for " + name);
     if (p.rig![name].kind === "leg") {
       check.ok(a.keys.locks?.[name]?.length, "Missing planted foot: " + name);
       check.equal(limb.contacts.length, k === "wave" ? 12 : 6);
+      check.ok(
+        limb.contacts.every((i) => poses[i].limbs.get(name)?.locked),
+        "Unlocked stance: " + name,
+      );
     }
     for (const field of [
       "unreachable",
@@ -60,7 +70,22 @@ export function verifyBones(r: Renderer, p: Project, k: string) {
   }
   if (k === "wave") {
     check.ok(Object.keys(p.poses ?? {}).length > 0);
-    check.ok(Object.keys({ ...a.keys.fk, ...a.keys.ik }).some((name) => p.rig![name].kind === "arm"));
+    check.ok(new Set(poses.map((s) => JSON.stringify(s.bones.get("spine")!.local))).size > 1, "Static torso");
+    check.ok(
+      names.some((name) => {
+        if (p.rig![name].kind !== "arm") return false;
+        const path = a.keys!.fk?.[name] ?? a.keys!.ik?.[name];
+        if (!path || path.length < 2) return false;
+        const arms = poses.map((s) => s.limbs.get(name)!);
+        const high = arms.filter(
+          (arm, i) => arm.end[1] < arm.root[1] && !stats.limbs[name].occluded.includes(i),
+        );
+        return (
+          arms.some((arm) => arm.end[1] > arm.root[1]) && new Set(high.map((arm) => arm.end.join())).size >= 2
+        );
+      }),
+      "The waving hand must move visibly above the shoulder",
+    );
   }
   return stats;
 }
