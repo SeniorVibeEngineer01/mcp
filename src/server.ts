@@ -326,7 +326,7 @@ function createServer() {
 
   tool(
     "analyze",
-    "Report empty, clipped, duplicates, jumps, single-frame colors. For rigged clips also report limb errors per frame: unreachable, detached, lost grip, ground contacts, below ground, slip and airborne. Use animations for up to four clips.",
+    "Report empty, clipped, duplicates, jumps, single-frame colors. For rigged clips check unreachable, detached, lost grip, ground contacts, below ground, slip and airborne. Review abrupt (>90 degree segment turn since previous frame, including loop) and folded (tip within 20% of reach from root). Smooth targets past the joint without crossing the hip or shoulder. Use animations for up to four clips.",
     { project: id, ...selection },
     (a) => {
       const p = store.load(a.project),

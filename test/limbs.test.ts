@@ -181,6 +181,44 @@ test("motion catches a broken painted limb, missing torso, lost grip, impossible
   assert.deepEqual(r.frame(p, "errors", 3).data, original);
 });
 
+test("abrupt rotation detects a reversing shin at the loop, ignores root translation and hidden joints", () => {
+  const p = sprite();
+  animate(p, "sprint", {
+    durations: [70, 70, 70, 70, 70, 70],
+    tracks: { body: [[0, 0], [6, 0], false, [0, 0], [0, 0], [0, 0]] },
+    targets: {
+      leg: [
+        [12, 22],
+        [18, 22],
+        [24, 10],
+        [12, 0],
+        [13, 10],
+        [12, 0],
+      ],
+    },
+  });
+  const report = motion(new Renderer(() => p), p, "sprint")!.limbs.leg;
+  assert.ok(report.abrupt.includes(0));
+  assert.ok(!report.abrupt.some((i) => [1, 2, 3].includes(i)));
+  assert.deepEqual(report.folded, [4]);
+  // With the full limb outstretched the knee is collinear on both sides.
+  animate(
+    p,
+    "sprint",
+    {
+      durations: [80, 80],
+      targets: {
+        leg: [
+          [12, 22],
+          [24, 10],
+        ],
+      },
+    },
+    true,
+  );
+  assert.deepEqual(motion(new Renderer(() => p), p, "sprint")!.limbs.leg.abrupt, []);
+});
+
 test("lighting and frame edits do not create holes at extreme bends or mirrored poses", () => {
   for (const bend of ["right", "left"] as const)
     for (const width of [2, 3, 4, 5, 6]) {

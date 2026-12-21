@@ -60,6 +60,20 @@ function lastPixel(layer: Raster) {
   return j;
 }
 
+// Check each segment in its own moving coordinate system. A torso translation
+// alone must not count as a limb reversing direction.
+function reversed(prev: JointPose, now: JointPose) {
+  for (const [a, b] of [
+    ["root", "joint"],
+    ["joint", "end"],
+  ] as const) {
+    const dx = prev[b][0] - prev[a][0],
+      dy = prev[b][1] - prev[a][1];
+    if (dx * (now[b][0] - now[a][0]) + dy * (now[b][1] - now[a][1]) < 0) return true;
+  }
+  return false;
+}
+
 export function motion(renderer: Renderer, p: Project, key: string) {
   const a = clip(p, key);
   if (!a.targets) return undefined;
@@ -69,6 +83,8 @@ export function motion(renderer: Renderer, p: Project, key: string) {
     const def = p.rig![k];
     const prop = p.layers.find((l) => l.name === def.held);
     const unreachable: number[] = [],
+      abrupt: number[] = [],
+      folded: number[] = [],
       detached: number[] = [],
       grip: number[] = [],
       contacts: number[] = [],
@@ -82,6 +98,11 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         continue;
       }
       const layer = renderer.frame(p, key, i, k);
+      const prev = poses[(i + poses.length - 1) % poses.length].get(k);
+      if (prev && reversed(prev, pose)) abrupt.push(i);
+      // When the endpoint almost reaches the root, a single pixel may flip the entire pose.
+      if (Math.hypot(pose.end[0] - pose.root[0], pose.end[1] - pose.root[1]) < (def.upper + def.lower) * 0.2)
+        folded.push(i);
       if (pose.miss > 1e-6) unreachable.push(i);
       if (!connected(layer, pose) || !touches(renderer.frame(p, key, i, def.parent), pose.root))
         detached.push(i);
@@ -107,7 +128,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         if (contacts.includes(prev) && poses[i].get(k)!.end[0] + advance !== poses[prev].get(k)!.end[0])
           slip.push(i);
       }
-    return [k, { unreachable, detached, grip, contacts, below, slip, hidden }] as const;
+    return [k, { unreachable, detached, grip, contacts, below, slip, hidden, abrupt, folded }] as const;
   });
   return {
     limbs: Object.fromEntries(result),
