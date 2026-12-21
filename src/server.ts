@@ -10,8 +10,7 @@ import {
   cels,
   clip,
   coord,
-  count,
-  duration,
+  speed,
   id,
   index,
   layer,
@@ -33,6 +32,7 @@ import { motion } from "./motion.js";
 import { joints } from "./limbs.js";
 import { capture, compressTargets, insertPoses, transfer } from "./library.js";
 import { gait, gaitOptions } from "./gait.js";
+import { budget, frameChoice, planTiming, previewFrames, times, timing } from "./timing.js";
 
 const store = new Store(process.argv[2] ?? "artwork");
 const trace = process.argv[3] === "--trace";
@@ -42,16 +42,6 @@ const area = z
   .pipe(z.tuple([coord, coord, size, size]))
   .describe("[x,y,width,height]");
 const layers = z.array(layer).min(1).max(64);
-const timing = {
-  frames: count.optional(),
-  ms: duration.optional().describe("Per frame, multiple of 10, default 100"),
-  durations: z.array(duration).min(1).max(180).optional().describe("Per-frame ms instead of frames/ms"),
-};
-function times(input: { durations?: number[]; frames?: number; ms?: number }) {
-  if (input.durations && (input.frames || input.ms)) throw Error("Use durations OR frames and ms");
-  if (input.ms && !input.frames) throw Error("ms requires frames");
-  return input.durations ?? (input.frames ? Array<number>(input.frames).fill(input.ms ?? 100) : undefined);
-}
 
 function summary(p: Project) {
   return {
@@ -214,8 +204,29 @@ function createServer() {
       ),
   );
   tool(
+    "plan_timing",
+    "Plan a duration before authoring curves. Accounts for 10 ms ticks, 180 frames and canvas budget. Optional gait enforces even 6-60 frames. Use durationMs directly on animate, gait or compose_scene.",
+    {
+      project: id.optional(),
+      width: size.optional(),
+      height: size.optional(),
+      ...budget,
+      frames: z.int().positive().optional(),
+      gait: z.boolean().optional(),
+      advanceX: speed.optional(),
+    },
+    (a) => {
+      if (a.project && (a.width || a.height)) throw Error("Choose project or width and height");
+      if (!a.project && (!a.width || !a.height)) throw Error("Supply project or width and height");
+      return {
+        data: planTiming(a.project ? store.load(a.project) : { width: a.width!, height: a.height! }, a),
+      };
+    },
+    true,
+  );
+  tool(
     "animate",
-    "Create/update clip (base reserved). On creation use either frames+ms or durations. tracks maps layers to repeating arrays of relative [dx,dy,optional clockwise degrees] about pivot or false to hide. Use rig then keys for bones and limbs. Simple clips may use targets. No tracks on driven layers. targets maps each limb to repeating ABSOLUTE [x,y,optional held angle] wrist/ankle points, replaces its base pixels with a bent two-bone limb. ground={y:sole row,advanceX:forward pixels/frame} checks stance slip. layerCels={cape:{'2':['line R 1 4 5 7']}} patches layer before pose or after drawing a limb. cels maps zero-based frames to final overlays. Only supplied tracks, targets and cels change. replace resets clip. " +
+    "Create/update clip (base reserved). Use durationMs (+ optional fps), frames+ms or durations. Plan long clips with plan_timing. tracks maps layers to repeating arrays of relative [dx,dy,optional clockwise degrees] about pivot or false to hide. Use rig then keys for bones and limbs. Simple clips may use targets. No tracks on driven layers. targets maps each limb to repeating ABSOLUTE [x,y,optional held angle] wrist/ankle points, replaces its base pixels with a bent two-bone limb. ground={y:sole row,advanceX:forward pixels/frame} checks stance slip. layerCels={cape:{'2':['line R 1 4 5 7']}} patches layer before pose or after drawing a limb. cels maps zero-based frames to final overlays. Only supplied tracks, targets and cels change. replace resets clip. " +
       penHelp +
       " " +
       editHelp,
@@ -248,7 +259,7 @@ function createServer() {
             p,
             a.animation,
             {
-              durations: times(a),
+              durations: times(a, p),
               tracks: a.tracks,
               keys: a.poses ? insertPoses(p, a.animation, a.poses, a.keys, a.replace) : a.keys,
               cels: a.cels,
@@ -318,7 +329,7 @@ function createServer() {
     { project: id, animation: name, ...timing, actors: z.array(actor).min(1).max(16) },
     (a) =>
       changed(
-        store.change(a.project, (p) => animate(p, a.animation, { durations: times(a), actors: a.actors })),
+        store.change(a.project, (p) => animate(p, a.animation, { durations: times(a, p), actors: a.actors })),
       ),
   );
 
@@ -384,7 +395,14 @@ function createServer() {
     {
       project: id,
       ...selection,
-      frames: z.array(index).min(1).max(16).optional(),
+      frames: z
+        .array(frameChoice)
+        .min(1)
+        .max(16)
+        .optional()
+        .describe(
+          "Indices or first/middle/last per clip. For mixed lengths extra indices are reported as skipped.",
+        ),
       scale: z.int().min(1).max(16).optional(),
       onion: z.boolean().optional(),
       skeleton: z.boolean().optional(),
@@ -397,12 +415,10 @@ function createServer() {
         images: Buffer[] = [];
       const data = selected(a).map((key) => {
         const n = clip(p, key).durations.length;
-        const indices =
-          a.frames ??
-          Array.from({ length: Math.min(n, 16) }, (_, i) => (n <= 16 ? i : Math.round(((n - 1) * i) / 15)));
-        const { image, ...layout } = preview(renderer, p, key, indices, a);
+        const selection = previewFrames(key, n, a.frames, (a.animations?.length ?? 0) > 1);
+        const { image, ...layout } = preview(renderer, p, key, selection.frames, a);
         images.push(image);
-        return { animation: key, frames: indices, ...layout };
+        return { animation: key, ...selection, ...layout };
       });
       return { images, data: a.animations ? data : data[0] };
     },

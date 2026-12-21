@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { animate, duration, name, coord, type Project, type Keys } from "./model.js";
+import { animate, duration, name, speed, type Project, type Keys } from "./model.js";
+import { budget, times, travel } from "./timing.js";
 import { joints, soleOffset } from "./limbs.js";
 import { compact } from "./library.js";
 
@@ -14,7 +15,9 @@ export const gaitOptions = {
     .describe("Two legs or [near fore,far fore,near hind,far hind] for quadrupeds"),
   arms: z.array(name).max(2).optional().describe("Same side order as legs"),
   groundY: z.int().min(0).max(511),
-  advanceX: coord.optional().describe("Signed world pixels per frame for walk, run or trot"),
+  advanceX: speed.optional().describe("Signed world pixels per frame, fractions supported"),
+  durationMs: budget.durationMs.optional(),
+  fps: budget.fps,
   frames: z.int().min(6).max(60).optional().describe("Even frame count"),
   ms: duration.optional(),
   lean: z.int().min(-45).max(45).optional(),
@@ -33,7 +36,8 @@ export function gait(p: Project, key: string, input: Options) {
   const moving = action === "walk" || action === "run" || action === "trot",
     running = action === "run",
     jump = action === "jump";
-  const n = opt.frames ?? (action === "trot" || action === "idle" ? 8 : 12),
+  const planned = opt.durationMs !== undefined || opt.fps !== undefined ? times(opt, p, true) : undefined;
+  const n = planned?.length ?? opt.frames ?? (action === "trot" || action === "idle" ? 8 : 12),
     half = n / 2;
   if (n % 2) throw Error("Use an even frame count");
   if (p.animations[key] && !opt.replace) throw Error("Choose a new animation or set replace");
@@ -69,7 +73,7 @@ export function gait(p: Project, key: string, input: Options) {
   const lean = opt.lean ?? direction * (running ? 11 : action === "walk" ? 3 : 0);
   const bob = opt.bob ?? Math.max(1, Math.round(len * (running ? 0.12 : 0.06)));
   const lift = opt.lift ?? Math.max(2, Math.round(len * (jump ? 0.5 : running ? 0.45 : 0.26)));
-  const durations = Array<number>(n).fill(opt.ms ?? (running ? 60 : action === "idle" ? 140 : 80));
+  const durations = planned ?? Array<number>(n).fill(opt.ms ?? (running ? 60 : action === "idle" ? 140 : 80));
   const rise = Math.floor(n * 0.25),
     land = n - rise;
   const air = (i: number) => i > rise && i < land;
@@ -95,11 +99,11 @@ export function gait(p: Project, key: string, input: Options) {
     const def = p.rig![k],
       ankle = groundY - soleOffset(def);
     const start = idx === 0 || idx === 3 ? 0 : half;
-    const spread = (advance * (stance - 1)) / 2;
+    const spread = travel(advance, start, start + stance - 1, n) / 2;
     const rest = p.animations.base.targets?.[k]?.[0];
     const x = moving ? def.root[0] : (rest?.[0] ?? def.root[0] + (idx % 2 ? 2 : -2));
     const front = Math.round(x + spread),
-      back = front - advance * (stance - 1);
+      back = front - 2 * spread;
     // On four legs the front paws lift first, the rear paws push off last.
     const stagger = four && n >= 8;
     const release = rise - (stagger && idx < 2 ? 1 : 0);
@@ -122,7 +126,7 @@ export function gait(p: Project, key: string, input: Options) {
         ];
       }
       const phase = (i - start + n) % n;
-      if (phase < stance) return [front - phase * advance, ankle];
+      if (phase < stance) return [front - travel(advance, start, start + phase, n), ankle];
       const t = (phase - stance + 1) / (n - stance + 1);
       const arc = Math.sin(t * Math.PI);
       const stretch = direction * len * (running ? 0.32 : 0.12) * Math.sin(t * tau);

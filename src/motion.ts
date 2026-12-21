@@ -3,6 +3,7 @@ import { clip, included, type Limb, type Project } from "./model.js";
 import { line, rgba, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
 import { rounded } from "./bones.js";
+import { travel } from "./timing.js";
 
 export function skeleton(img: Raster, p: Project, key: string, i: number) {
   const a = clip(p, key),
@@ -203,7 +204,8 @@ export function motion(renderer: Renderer, p: Project, key: string) {
     if (advance !== undefined)
       for (const i of contacts) {
         const prev = (i + poses.length - 1) % poses.length;
-        if (contacts.includes(prev) && poses[i].get(k)!.end[0] + advance !== poses[prev].get(k)!.end[0])
+        const step = travel(advance, prev, prev + 1, poses.length);
+        if (contacts.includes(prev) && poses[i].get(k)!.end[0] + step !== poses[prev].get(k)!.end[0])
           slip.push(i);
       }
     const path = poses.map((map) => map.get(k));

@@ -17,9 +17,11 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   const entry = fileURLToPath(new URL("../src/server.js", import.meta.url));
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [entry, root] }));
   const tools = await client.listTools();
-  assert.equal(tools.tools.length, 15);
+  const catalog = new Set(tools.tools.map((tool) => tool.name));
+  assert.equal(catalog.size, tools.tools.length);
   for (const tool of tools.tools) assert.doesNotMatch(JSON.stringify(tool.inputSchema), /prefixItems/);
   const call = async (name: string, args: Record<string, unknown>, fail = false) => {
+    catalog.delete(name);
     const r = await client.callTool({ name, arguments: args });
     assert.equal(Boolean(r.isError), fail, JSON.stringify(r.content).slice(0, 500));
     if (r.content[0].type !== "text") throw Error("missing text");
@@ -59,6 +61,26 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.equal(pose.data.pixels.rows.length, 4);
   assert.equal((await call("inspect", { ...sprite, allLayers: true })).data.source[0].name, "fin");
   assert.equal((await call("preview", { ...sprite, animations: ["base", "swim"] })).data.length, 2);
+  const batch = { ...sprite, animations: ["base", "swim"] };
+  const mixed = (await call("preview", { ...batch, frames: [0, 1, 2] })).data;
+  assert.deepEqual(mixed[0].skipped, [1, 2]);
+  assert.deepEqual(mixed[1].frames, [0, 1, 2]);
+  const relative = (await call("preview", { ...batch, frames: ["first", "middle", "last"] })).data;
+  assert.deepEqual(
+    relative.map((v: { frames: number[] }) => v.frames),
+    [[0], [0, 1, 2]],
+  );
+  assert.match(
+    (await call("preview", { ...sprite, animation: "swim", frames: [3] }, true)).data,
+    /swim.*0\.\.2/,
+  );
+  const plan = await call("plan_timing", { ...sprite, durationMs: 32400, fps: 24 });
+  assert.equal(plan.data.frames, 180);
+  await call("animate", { ...sprite, animation: "long", durationMs: 32400, fps: 24 });
+  assert.deepEqual(
+    (await call("inspect", { ...sprite, animation: "long" })).data.timeline.durations,
+    plan.data.durations,
+  );
   assert.equal((await call("analyze", { ...sprite, animations: ["base", "swim"] })).data.swim.frames, 3);
   assert.equal((await call("preview", { ...scene, animation: "lake" })).image.type, "image");
   assert.deepEqual((await call("analyze", { ...scene, animation: "lake" })).data.empty, []);
@@ -208,6 +230,23 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
       .origin,
     [13, 15],
   );
+  await call("gait", {
+    project: "bote",
+    animation: "shortstep",
+    action: "walk",
+    root: "hips",
+    legs: ["bein", "hinten"],
+    groundY: 27,
+    advanceX: 1.5,
+    durationMs: 950,
+    frames: 12,
+  });
+  const stepsReport = (await call("analyze", { project: "bote", animation: "shortstep" })).data.motion;
+  for (const leg of Object.values(stepsReport.limbs) as { slip: number[]; lockMiss: number[] }[]) {
+    assert.deepEqual(leg.slip, []);
+    assert.deepEqual(leg.lockMiss, []);
+  }
+  assert.deepEqual([...catalog], []);
   const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
   const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));
   const actions = ["create_project", "rig", "gait", "animate", "save_pose", "save_pose", "animate"];

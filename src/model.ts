@@ -70,7 +70,8 @@ export const limb = z.strictObject({
 });
 export const rig = z.record(name, limb);
 export const targets = z.record(name, z.array(z.array(coord).min(2).max(3)).min(1).max(180));
-export const ground = z.strictObject({ y: z.int().min(0).max(511), advanceX: coord.optional() });
+export const speed = z.number().min(-2048).max(2048);
+export const ground = z.strictObject({ y: z.int().min(0).max(511), advanceX: speed.optional() });
 export const cels = z.record(z.string().regex(/^(0|[1-9]\d?)$|^1[0-7]\d$/), commands);
 export const layerCels = z.record(name, cels);
 export const actor = z.strictObject({
