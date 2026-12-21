@@ -54,11 +54,12 @@ Der Player enthält die Bilddaten und lässt sich einzeln weitergeben. Szenen re
 | `create_project` | Größe, Palette und Ebenen von hinten nach vorne anlegen. Die Grundpose `base` entsteht automatisch. |
 | `draw` | Viele Zeichenbefehle und Ebenen bündeln. `replace` ersetzt die Zeichenbefehle der genannten Ebenen. |
 | `edit` | Bereiche kopieren, verschieben, spiegeln, umfärben, Ebenen sortieren oder Einzelbilder korrigieren |
+| `rig` | Arme und Beine mit dem Rumpf verbinden, Grundpose, Handschuhe, Schuhe und gehaltene Gegenstände definieren |
 | `animate` | Benannte Clips mit Posen, Einzelbilddetails und Timing anlegen oder ändern |
 | `compose_scene` | Vorhandene Clips im Hintergrundprojekt platzieren. `path` enthält aufsteigende absolute Schlüsselpositionen `[Bild,x,y]`. |
 | `inspect` | Projekte auflisten, Ebenen mit `allLayers` gemeinsam lesen oder eine Pose mit `frame` eingrenzen |
-| `preview` | Bildübersichten für bis zu vier Clips über `animations` abrufen. `onion` markiert vorherige und folgende Silhouetten. |
-| `analyze` | Leere Bilder, verlorene Randpixel, Wiederholungen, auffällige Übergänge und kurz auftauchende Farben finden |
+| `preview` | Bis zu vier Clips über `animations` abrufen. `onion` zeigt die Nachbarbilder, `skeleton` die Gelenke und den Boden. |
+| `analyze` | Leere Bilder, Randverluste, Wiederholungen und auffällige Übergänge finden. Bei Gelenken auch Standphasen, Griff, Sichtbarkeit und Korrekturvorschläge prüfen. |
 | `undo` | Die letzte Änderung rückgängig machen. Pro Projekt bleiben bis zu 20 frühere Stände gespeichert. |
 | `export` | Die angegebenen `animations` oder alle Clips exportieren |
 
@@ -109,6 +110,64 @@ werden nur die genannten Spuren und Einzelbildeinträge ersetzt. `replace: true`
 | `flipX 1 1 4 4`, `flipY 1 1 4 4` | Bereich spiegeln |
 | `recolor G W 1 1 4 4` | Farbe im Bereich ersetzen. Ohne Bereich gilt die ganze Ebene. |
 
+### Arme, Beine und Requisiten
+
+> Nutze pixelart. Erstelle eine 64 × 64 Pixel große Botin im Profil, mit kontrastierenden Schuhen, Handschuhen und einer Umhängetasche. Definiere die Grundpose mit rig und rest. Animiere einen Gang mit zwölf Bildern und zwei Pixeln Vorschub pro Bild. Lass die Arme gegenläufig zu den Beinen schwingen. Prüfe normale Vorschau, Gelenke und alle Bodenkontakte einschließlich der Schleife. Korrigiere Knicke und exportiere den Gang.
+
+Lege für jedes ganze Bein und jeden ganzen Arm eine Ebene an. Eine leere Befehlsliste `ops: []` reicht. Ordne die fernen Gliedmaßen hinter dem Rumpf und die nahen davor an. `rig` verknüpft Hüfte oder Schulter mit einem Punkt auf der unbewegten Elternebene. Dieser Punkt folgt ihrer Drehung und Verschiebung. Die Engine berechnet über inverse Kinematik, wo Knie oder Ellenbogen zwischen Ansatz und Ziel liegen.
+
+Für eine vorhandene Figur `bote` mit den Ebenen `rumpf` und `bein` sowie den Palettenfarben A bis D könnte der Aufruf von `rig` so aussehen.
+
+```json
+{
+  "project": "bote",
+  "limbs": {
+    "bein": {
+      "parent": "rumpf", "kind": "leg", "root": [13, 15],
+      "upper": 6, "lower": 6, "bend": "right", "width": 3,
+      "colors": "ABCD", "tip": ".AAA./ABCCD/AAAAA"
+    }
+  },
+  "rest": { "bein": [13, 26] }
+}
+```
+
+`upper` und `lower` sind die beiden Segmentlängen in Pixeln. Bei senkrecht nach unten zeigendem Bein bedeutet `right` ein nach rechts gebeugtes Knie. Für ein Knie und einen Ellenbogen derselben Körperseite sind meist entgegengesetzte Beugerichtungen sinnvoll. `colors` benennt Kontur, Schatten, Grundfarbe und Licht. `tip` legt ein zentriertes Pixelraster für Handschuh, Stiefel oder Pfote fest.
+
+Der folgende Aufruf von `animate` zeigt einen einzelnen Beinzyklus. Das zweite Bein einer gehenden Figur würde um zwei Bilder versetzt starten.
+
+```json
+{
+  "project": "bote",
+  "animation": "schritt",
+  "frames": 4,
+  "ms": 100,
+  "targets": { "bein": [[15, 26], [13, 26], [11, 24], [13, 23]] },
+  "ground": { "y": 27, "advanceX": 2 }
+}
+```
+
+- `rest` setzt die Hand- und Fußpositionen in `base`. In anderen Clips aktiviert erst ein Eintrag in `targets` die jeweilige Gliedmaße. Sonst bleiben die normalen Zeichenbefehle der Ebene wirksam.
+- Die Ziele sind absolute Positionen des Hand- oder Fußgelenks im Sprite. Kurze Listen wiederholen sich. Bei einer Korrektur die gesamte Liste des betroffenen Arms oder Beins angeben. `layerCels` kann die fertig gezeichnete Gliedmaße anschließend pro Bild verfeinern.
+- Für eine Laterne die Ebene mit `pivot` am Griff anlegen und im Arm `held` auf ihren Namen setzen. Eine dritte Zielkoordinate gibt die Drehung des Gegenstands an. Gesteuerte Ebenen und ihre Requisiten dürfen keine gleichzeitigen `tracks` haben. Mit `onlyIn: ["signal"]` auf der Laternenebene erscheint diese nur im Signalclip. Eine leere Liste setzt die Beschränkung zurück.
+- `ground.y` ist die unterste Pixelzeile der Sohle. `advanceX` beschreibt die Verschiebung der **Figur pro Bild** in der Spielwelt. Während des Kontakts muss der Schuh bei Vorschub +2 jeweils zwei Pixel nach links wandern. Ein negativer Vorschub passt zu einer Bewegung nach links. Ohne `advanceX` entfällt der Rutschtest. Eine Szene braucht eine passende Bewegung in `path`.
+
+### Bewegungen prüfen
+
+Vergleiche `preview` mit und ohne `skeleton: true`. Die Gelenkansicht markiert Ansätze weiß, Knie und Ellenbogen rosa und die Endpunkte grün. Rot zeigt eine unerreichbare Position. `inspect` mit `animation` und `frame` liefert die berechneten Koordinaten unter `timeline.joints`.
+
+| Feld in `analyze` unter `motion` | Bedeutung |
+|---|---|
+| `limbs.<name>.unreachable` | Ziel außerhalb der Reichweite. Die Engine begrenzt die Länge und rundet aufs Pixelraster. |
+| `detached`, `grip`, `hidden` | Lücke im gezeichneten Glied oder am Rumpf, fehlender Griffkontakt oder ausgeblendete Gliedmaße |
+| `contacts`, `below`, `slip` | Standbilder, Pixel unter dem Boden oder eine Verschiebung entgegen dem erwarteten Stand. Bild 0 wird mit dem letzten Bild verglichen. |
+| `airborne` | Bilder ohne abstützenden Fuß. Bei Sprüngen und im Sprint ist das erwünscht. |
+| `abrupt`, `folded` | Ein Segment dreht sich gegenüber dem vorherigen Bild um mehr als 90° oder die Distanz vom Ansatz zum Ziel unterschreitet 20 % der Gesamtlänge. |
+| `occluded` | Weniger als ein Viertel der gezeichneten Endpixel bleibt sichtbar. Im Profil können Rumpf oder Vorderbein das hintere Glied kurz verdecken. |
+| `suggestions` | Bis zu acht optionale Zielkorrekturen je Clip. Die Suche prüft beide Nachbarbilder und lässt Standfüße unverändert. Änderungen erfolgen erst per `animate`. |
+
+Auch bei leeren Fehlerlisten lohnt die Sichtprüfung. Achte auf gut unterscheidbare Silhouetten, die Gewichtsverlagerung und die Wirkung des Armschwungs.
+
 Projekt-IDs beginnen mit einem Kleinbuchstaben und enthalten bis zu 48 Kleinbuchstaben, Ziffern, Bindestriche und Unterstriche. Pro Projekt sind bis zu 512 × 512 Pixel, 64 Ebenen, 32 Clips inklusive `base` und 2 MB Projektdaten möglich. Ein Clip umfasst bis zu 180 Bilder und insgesamt höchstens 18 Millionen Pixel. Bildzeiten liegen bei 20–5000 ms in Zehnerschritten. Eine Szene kann bis zu 16 Figuren enthalten. Verschachtelte Szenen sind ausgeschlossen.
 
 ## Tests
@@ -122,7 +181,7 @@ Diese Tests laufen ohne Modellaufrufe. Der optionale Browsertest verwendet eine 
 
 ### Echter Codex-Test
 
-Der [Testbericht mit Messwerten und Sichtprüfung](TESTBERICHT.md) dokumentiert die zwei ersten Durchläufe.
+Der [Testbericht mit Messwerten und Sichtprüfung](TESTBERICHT.md) dokumentiert den Szenentest und den zusätzlichen Bewegungstest.
 
 ```powershell
 codex login status
@@ -137,3 +196,11 @@ Ein Durchlauf startet fünf frische [Codex-CLI-Prozesse](https://developers.open
 Die [festen Aufgaben](bench/tasks.ts) bauen aufeinander auf. Erst zeichnet Sol den Ritter, dann animiert es ihn. Es folgen der Walddrache, die gezielte Umhangkorrektur und eine gemeinsame Waldszene. Der Test vergleicht CLI-Ereignisse und Serverprotokoll, verlangt echte Vorschauen und Analysen und liest GIF, PNGs und Spritesheet pixelgenau zurück. Er prüft auch, dass eine Korrektur andere Clips unverändert lässt. Rand- und Bewegungshinweise erfordern eine Sichtprüfung. Ein Baum darf beispielsweise über den Bildrand hinausragen.
 
 Unter `runs/<name>/` liegen die Aufträge, Messwerte, Projektstände und Bildübersichten. Der Vergleich erzeugt `runs/nachher/vergleich.html` mit bewegten Vorschauen und Links zu den Playern beider Durchläufe. Behalte dafür beide Ordner. Ein abgebrochener Lauf lässt sich mit `npm run test:codex -- fortsetzung vorher` ab der ersten ungeprüften Aufgabe in einem neuen Ordner fortsetzen. Für einen unabhängigen Vergleich immer zwei neue Durchläufe verwenden.
+
+### Bewegungstest mit Codex
+
+```powershell
+npm run test:codex -- bewegung --limbs
+```
+
+Vier neue Sol-Sitzungen bearbeiten die [Bewegungsaufgaben](bench/limbs.ts). Sie erzeugen Botin und Luchs mit sieben Clips. Der Test prüft auch die Schritte, den Griff der Laterne, die diagonalen Beinpaare im Trab und die Unverändertheit früherer Posen. `runs/bewegung/bewegung.html` spielt die Bilder offline mit Zeitlupe, Gelenkansicht und Kontaktanzeige ab. Für einen weiteren Test einen neuen Laufnamen wählen. Bei einer Unterbrechung setzt `npm run test:codex -- weiter bewegung --limbs` die Arbeit ab der ersten ungeprüften Aufgabe fort.

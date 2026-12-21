@@ -107,4 +107,21 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.deepEqual((await call("analyze", task)).data.motion.limbs.arm.unreachable, [1]);
   assert.deepEqual((await call("inspect", { ...task, frame: 1 })).data.timeline.joints.arm.end, [13, 7]);
   assert.equal((await call("preview", { ...task, skeleton: true })).image.type, "image");
+  await call("create_project", {
+    project: "bote",
+    width: 32,
+    height: 32,
+    palette: { A: "241834", B: "415093", C: "f59845", D: "ffe647" },
+    layers: [
+      { name: "rumpf", ops: ["box B 10 5 7 12"] },
+      { name: "bein", ops: [] },
+    ],
+  });
+  await call("rig", example[2]);
+  await call("animate", example[3]);
+  const step = (await call("analyze", { project: "bote", animation: "schritt" })).data.motion;
+  assert.deepEqual(step.limbs.bein.contacts, [0, 1]);
+  assert.deepEqual(step.limbs.bein.slip, []);
+  assert.deepEqual(step.limbs.bein.detached, []);
+  assert.deepEqual(step.airborne, [2, 3]);
 });
