@@ -65,10 +65,27 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   const result = await call("export", { ...scene, animations: ["lake"] });
   assert.ok(existsSync(join(result.data[0].path, "index.html")));
   await call("inspect", { project: "../outside" }, true);
-  const docs = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
-  const example = [...docs.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));
-  await call("create_project", example[0]);
-  await call("animate", example[1]);
+  await call("create_project", {
+    project: "funke",
+    width: 16,
+    height: 16,
+    palette: { G: "E7A949", W: "FFF9B2" },
+    layers: [{ name: "glanz", pivot: [7, 7], ops: ["grid 5 5 ..G../.GGG./GGWGG/.GGG./..G.."] }],
+  });
+  await call("animate", {
+    project: "funke",
+    animation: "schweben",
+    durations: [120, 100, 160, 100],
+    tracks: {
+      glanz: [
+        [0, 0],
+        [1, -1],
+        [1, -2],
+        [0, -1],
+      ],
+    },
+    layerCels: { glanz: { "2": ["dot W 7 6 6 7 8 7 7 8"] } },
+  });
   const sample = await call("analyze", { project: "funke", animation: "schweben" });
   assert.equal(sample.data.frames, 4);
   assert.deepEqual(sample.data.clipped, []);
@@ -117,8 +134,33 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
       { name: "bein", ops: [] },
     ],
   });
-  await call("rig", example[2]);
-  await call("animate", example[3]);
+  const leg = {
+    parent: "rumpf",
+    kind: "leg",
+    root: [13, 15],
+    upper: 6,
+    lower: 6,
+    bend: "right",
+    width: 3,
+    colors: "ABCD",
+    tip: ".AAA./ABCCD/AAAAA",
+  };
+  await call("rig", { project: "bote", limbs: { bein: leg }, rest: { bein: [13, 26] } });
+  await call("animate", {
+    project: "bote",
+    animation: "schritt",
+    frames: 4,
+    ms: 100,
+    targets: {
+      bein: [
+        [15, 26],
+        [13, 26],
+        [11, 24],
+        [13, 23],
+      ],
+    },
+    ground: { y: 27, advanceX: 2 },
+  });
   const step = (await call("analyze", { project: "bote", animation: "schritt" })).data.motion;
   assert.deepEqual(step.limbs.bein.contacts, [0, 1]);
   assert.deepEqual(step.limbs.bein.slip, []);
@@ -146,7 +188,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   await call("draw", { project: "bote", layers: [{ name: "hinten", ops: [] }] });
   await call("rig", {
     project: "bote",
-    limbs: { hinten: example[2].limbs.bein },
+    limbs: { hinten: leg },
     bones: { hips: { pivot: [13, 15] }, body: { pivot: [13, 15], layers: ["rumpf"], parent: "hips" } },
   });
   await call("gait", {
