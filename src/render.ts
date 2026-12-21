@@ -13,6 +13,7 @@ import { drawLimb, joints, track, type Anchors } from "./limbs.js";
 import { playback } from "./scene.js";
 import { skeleton } from "./motion.js";
 
+export const actorBase = 65; // Layer IDs occupy 1..64. Zero is background or a final cel.
 // Caches only live for one request so external sprite edits appear on the next preview.
 export class Renderer {
   private layers = new Map<Layer, Raster>();
@@ -62,9 +63,9 @@ export class Renderer {
     return img;
   }
 
-  layerIds(p: Project, key: string, i: number) {
+  layerIds(p: Project, key: string, i: number, anchors?: Anchors) {
     const owners = new Uint8Array(p.width * p.height);
-    this.frame(p, key, i, undefined, false, owners);
+    this.frame(p, key, i, undefined, false, owners, anchors);
     return owners;
   }
 
@@ -127,7 +128,8 @@ export class Renderer {
     }
     if (solo) return img;
     img.owner = 0;
-    for (const actor of a.actors ?? []) {
+    for (const [actorId, actor] of (a.actors ?? []).entries()) {
+      if (owners) img.owner = actorBase + actorId;
       const { sprite, samples } = this.playback(a, actor);
       const { frame: n, x, y, anchors: locks } = samples[i];
       const k = [sprite.id, actor.animation, n].join("/");
@@ -145,6 +147,7 @@ export class Renderer {
       if (img.clipped > before + frame.clipped) img.clippedSources.add("actor/" + actor.project);
     }
     const before = img.clipped;
+    img.owner = 0;
     paint(img, p.palette, a.cels[i] ?? []);
     if (img.clipped > before) img.clippedSources.add(p.id + "/@overlay");
     return img;

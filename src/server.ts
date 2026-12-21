@@ -33,7 +33,7 @@ import { editHelp, penHelp } from "./pixels.js";
 import { pixels, Renderer } from "./render.js";
 import { exportClip, preview } from "./export.js";
 import { rig, targets, ground, bones, keys } from "./model.js";
-import { inspectClip, Reviews } from "./review.js";
+import { inspectClip, Reviews, reviewFrames } from "./review.js";
 import { joints } from "./limbs.js";
 import { capture, compressTargets, insertPoses, transfer } from "./library.js";
 import { gait, gaitOptions } from "./gait.js";
@@ -480,6 +480,10 @@ function createServer() {
         ),
       scale: z.int().min(1).max(16).optional(),
       onion: z.boolean().optional(),
+      view: z
+        .enum(["gray", "silhouette"])
+        .optional()
+        .describe("Inspect scene contrast or visible actor silhouettes. Use scale=1 for native size."),
       skeleton: z.boolean().optional(),
       layer: name.optional(),
       region: area.optional(),
@@ -490,10 +494,13 @@ function createServer() {
         images: Buffer[] = [];
       const checked: ReturnType<typeof inspectClip>[] = [];
       const data = selected(a).map((key) => {
+        if (a.view && (a.layer || a.skeleton || a.onion))
+          throw Error("Choose view separately from layer, skeleton or onion");
         const n = clip(p, key).durations.length;
         const selection = previewFrames(key, n, a.frames, (a.animations?.length ?? 0) > 1);
         const { image, ...layout } = preview(renderer, p, key, selection.frames, a);
         if (
+          !a.view &&
           !a.layer &&
           !a.region &&
           !a.onion &&
@@ -512,7 +519,7 @@ function createServer() {
 
   tool(
     "analyze",
-    "Check scene actors for foot slips, missed locks and changes on loop reset. Report empty, clipped, duplicates, jumps, single-frame colors. Check unreachable, detached, grip, contacts, below, slip, airborne, limited (limb angles), boneLimits and lockMiss. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; overlap may be intended). motion.suggestions are optional fixes for reach and sudden turns. Update the full keys.ik curve or targets array via animate and recheck. Up to four clips.",
+    "Use checks.* for actual coverage (unknown is not a pass). jitter flags short segment reversals, readability shows occlusion and weak scene edges including focus layers. Check scene actors for foot slips, missed locks and changes on loop reset. Report empty, clipped, duplicates, jumps, single-frame colors. Check unreachable, detached, grip, contacts, below, slip, airborne, limited (limb angles), boneLimits and lockMiss. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; overlap may be intended). motion.suggestions are optional fixes for reach and sudden turns. Update the full keys.ik curve or targets array via animate and recheck. Up to four clips.",
     { project: id, ...selection },
     (a) => {
       const p = store.load(a.project),
@@ -530,7 +537,7 @@ function createServer() {
 
   tool(
     "review",
-    "Final check before export. Returns analysis, normal contact sheet and, when available, a skeleton sheet per clip including scene actors. Look at images and loop, fix issues, repeat review after edits. Up to four clips.",
+    "Final check before export. Prioritizes warnings, contact changes and cuts. Returns analysis, normal contact sheet and, when available, a skeleton sheet per clip including scene actors. Look at images and loop, fix issues, repeat review after edits. Up to four clips.",
     { project: id, ...selection, scale: z.int().min(1).max(16).optional() },
     (a) => {
       const p = store.load(a.project),
@@ -538,10 +545,12 @@ function createServer() {
         images: Buffer[] = [];
       const checked = selected(a).map((key) => {
         const inspection = inspectClip(r, p, key);
-        const { frames } = previewFrames(key, clip(p, key).durations.length);
+        const { frames, focus } = reviewFrames(inspection.data!);
         const sheets = inspection.signatures.skeleton ? [false, true] : [false];
         for (const skeleton of sheets)
           images.push(preview(r, p, key, frames, { scale: a.scale, skeleton }).image);
+        const views = inspection.data!.scene ? (["gray", "silhouette"] as const) : [];
+        for (const view of views) images.push(preview(r, p, key, frames, { view, scale: 1 }).image);
         return {
           key,
           inspection,
@@ -549,7 +558,8 @@ function createServer() {
             animation: key,
             ...inspection.data,
             previewFrames: frames,
-            images: sheets.map((s) => (s ? "skeleton" : "normal")),
+            focus,
+            images: [...sheets.map((s) => (s ? "skeleton" : "normal")), ...views],
           },
         };
       });

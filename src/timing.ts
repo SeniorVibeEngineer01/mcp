@@ -58,6 +58,20 @@ export function travel(speed: number, from: number, to: number, n: number) {
   return pos(to) - pos(from);
 }
 
+// stepsX[i] moves the world from sample i to sample i+1, including the loop boundary.
+export function distance(
+  ground: { advanceX?: number; stepsX?: number[] } | undefined,
+  from: number,
+  to: number,
+  n: number,
+) {
+  if (ground?.stepsX) {
+    let x = 0;
+    for (let i = from; i < to; i++) x += ground.stepsX[i % n];
+    return x;
+  }
+  return ground?.advanceX !== undefined ? travel(ground.advanceX, from, to, n) : undefined;
+}
 export function times(
   input: { durations?: number[]; frames?: number; ms?: number; durationMs?: number; fps?: number },
   canvas: Canvas,

@@ -1,6 +1,6 @@
 import { appearance, clip, included, type Animation, type Limb, type Project } from "./model.js";
 import { Raster, rgba, type Palette } from "./pixels.js";
-import { travel } from "./timing.js";
+import { distance } from "./timing.js";
 
 import { clamp, rad, rounded, sample, skeletonPose, transform, type Point, type Transform } from "./bones.js";
 type Chain = Pick<Limb, "upper" | "lower" | "bend" | "swing" | "flex">;
@@ -80,7 +80,7 @@ export function lockedTarget(a: Animation, k: string, frame: number, def: Limb):
   for (const { start, end, x } of a.keys?.locks?.[k] ?? []) {
     const delta = (frame - start + n) % n;
     if (delta <= (end - start + n) % n)
-      return [x - travel(a.ground!.advanceX ?? 0, start, start + delta, n), a.ground!.y - soleOffset(def)];
+      return [x - (distance(a.ground, start, start + delta, n) ?? 0), a.ground!.y - soleOffset(def)];
   }
 }
 

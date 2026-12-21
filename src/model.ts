@@ -94,7 +94,18 @@ export const limb = z.strictObject({
 export const rig = z.record(name, limb);
 export const targets = z.record(name, z.array(z.array(coord).min(2).max(3)).min(1).max(180));
 export const speed = z.number().min(-2048).max(2048);
-export const ground = z.strictObject({ y: z.int().min(0).max(511), advanceX: speed.optional() });
+export const ground = z.strictObject({
+  y: z.int().min(0).max(511),
+  advanceX: speed.optional(),
+  stepsX: z
+    .array(coord)
+    .min(1)
+    .max(180)
+    .optional()
+    .describe(
+      "For changing speed, signed integer movement i to i+1, including wrap. Use instead of advanceX.",
+    ),
+});
 const frameKey = z.string().regex(/^(0|[1-9]\d?)$|^1[0-7]\d$/);
 export const cels = z.record(frameKey, commands);
 export const orders = z
@@ -110,6 +121,11 @@ export const actor = z.strictObject({
   x: coord,
   y: coord,
   flip: z.boolean().optional(),
+  focus: z
+    .array(name)
+    .max(8)
+    .optional()
+    .describe("Important sprite layers to check for occlusion and contrast after all actors and overlays."),
   cycles: z
     .union([z.int().min(1).max(180), z.literal("fit")])
     .optional()
@@ -409,6 +425,8 @@ export function validate(p: Project, load: (id: string) => Project) {
     const n = a.durations.length;
     if (a.layerSources && a.layerSources.length !== n)
       throw Error("Keep the transition length or regenerate it");
+    if (a.ground?.stepsX && (a.ground.advanceX !== undefined || a.ground.stepsX.length !== n))
+      throw Error("Use one stepsX movement per frame instead of advanceX");
     if (a.ground && a.ground.y >= p.height) throw Error("Ground must be inside the canvas");
     for (const [frame, order] of Object.entries(a.orders ?? {}))
       if (+frame >= n || new Set(order).size !== order.length || order.some((k) => !names.has(k)))
@@ -445,7 +463,10 @@ export function validate(p: Project, load: (id: string) => Project) {
     for (const actor of a.actors ?? []) {
       if (actor.groundY !== undefined && actor.groundY >= p.height)
         throw Error("Actor groundY outside scene");
-      if (actor.project === p.id || clip(load(actor.project), actor.animation).actors?.length)
+      const sprite = load(actor.project);
+      for (const k of actor.focus ?? [])
+        if (!sprite.layers.some((l) => l.name === k)) throw Error("Unknown focus layer " + k);
+      if (actor.project === p.id || clip(sprite, actor.animation).actors?.length)
         throw Error("Actors must reference a separate sprite, not a scene");
       let last = -1;
       for (const [i] of actor.path ?? []) {

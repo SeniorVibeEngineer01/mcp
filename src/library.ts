@@ -209,7 +209,7 @@ type Transfer = {
   animation: string;
   boneMap?: Record<string, string>;
   limbMap?: Record<string, string>;
-  ground?: { y: number; advanceX?: number };
+  ground?: { y: number; advanceX?: number; stepsX?: number[] };
   scale?: number;
   replace?: boolean;
 };
@@ -233,12 +233,18 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
       angle,
     ]);
   }
+  let total = 0;
   const ground =
     opt.ground ??
     (a.ground
       ? {
           y: Math.min(dst.height - 1, Math.round(a.ground.y * scale)),
-          advanceX: Math.round((a.ground.advanceX ?? 0) * scale),
+          advanceX: a.ground.advanceX === undefined ? undefined : Math.round(a.ground.advanceX * scale),
+          stepsX: a.ground.stepsX?.map((dx) => {
+            const before = Math.round(total);
+            total += dx * scale;
+            return Math.round(total) - before;
+          }),
         }
       : undefined);
   const states = a.durations.map((_, i) => joints(src, opt.sourceAnimation, i));

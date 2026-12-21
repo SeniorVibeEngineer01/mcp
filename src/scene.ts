@@ -1,5 +1,6 @@
 import { appearance, clip, type Actor, type Animation, type Project } from "./model.js";
 import { activeLimbs, joints, soleOffset, solve, tipPixels, type Anchors, type JointPose } from "./limbs.js";
+import { coverage } from "./checks.js";
 import { footContact } from "./motion.js";
 import type { Renderer } from "./render.js";
 
@@ -188,20 +189,39 @@ export function sceneAnalysis(renderer: Renderer, p: Project, key: string) {
         const slip: number[] = [],
           vertical: number[] = [],
           lockMiss: number[] = [];
+        let pairs = 0,
+          locked = 0;
         let contacts = 0,
           maxSlip = 0;
         for (const [i, foot] of points.entries()) {
+          if (samples[i].anchors?.has(limb)) locked++;
           if (foot?.miss) lockMiss.push(i);
           if (!foot?.contact) continue;
           contacts++;
           if (foot.sole !== ground!.y) vertical.push(i);
           const prev = points[(i + points.length - 1) % points.length];
+          if (prev?.contact && points.length > 1) pairs++;
           if (prev?.contact && prev.x !== foot.x) {
             slip.push(i);
             maxSlip = Math.max(maxSlip, Math.abs(foot.x - prev.x));
           }
         }
-        return [limb, { contacts, slip, maxSlip, vertical, lockMiss }];
+        return [
+          limb,
+          {
+            contacts,
+            slip,
+            maxSlip,
+            vertical,
+            lockMiss,
+            checks: {
+              contacts: coverage(points.length, points.filter(Boolean).length, 0),
+              slip: coverage(pairs, pairs, slip.length),
+              vertical: coverage(contacts, contacts, vertical.length),
+              lockMiss: coverage(locked, locked, lockMiss.length),
+            },
+          },
+        ];
       }),
     );
     return {
@@ -218,6 +238,11 @@ export function sceneAnalysis(renderer: Renderer, p: Project, key: string) {
         pathReset: [first.x - last.x, first.y - last.y],
         pathJump: seamDistance > maxStep + 1,
       },
+      coverage: !legs.length
+        ? { status: "unknown", reason: "no active legs" }
+        : !ground
+          ? { status: "unknown", reason: "missing ground", legs }
+          : { status: "checked", legs },
       ground: legs.length ? (ground ?? "missing") : "no active legs",
       feet,
     };
