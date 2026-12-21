@@ -31,6 +31,29 @@ function interpolate(a: number[], b: number[], t: number, fk = false) {
   return [mix(a[0], b[0], t, fk), mix(a[1], b[1], t), mix(a[2] ?? 0, b[2] ?? 0, t, true)];
 }
 
+// An IK hand crossing its shoulder on a straight path would collapse the elbow.
+// Only detour for these crossings. Work relative to the moving shoulder.
+function wrist(left: Pose, right: Pose, k: string, t: number, reach: number) {
+  const a = left.state.limbs.get(k)!,
+    b = right.state.limbs.get(k)!;
+  const x = a.end[0] - a.root[0],
+    y = a.end[1] - a.root[1];
+  const dx = b.end[0] - b.root[0] - x,
+    dy = b.end[1] - b.root[1] - y;
+  const closest = -(x * dx + y * dy) / (dx * dx + dy * dy);
+  if (!(closest > 0 && closest < 1) || Math.hypot(x + dx * closest, y + dy * closest) >= reach * 0.25) return;
+  const start = Math.atan2(y, x);
+  let turn = Math.atan2(x * dy - y * dx, x * (x + dx) + y * (y + dy));
+  // For antipodal poses take the lower arc in both directions.
+  if (Math.abs(turn) === Math.PI) turn = x < 0 ? -Math.PI : Math.PI;
+  const radius = Math.min(reach - Math.SQRT1_2, (1 - t) * Math.hypot(x, y) + t * Math.hypot(x + dx, y + dy));
+  return [
+    mix(a.root[0], b.root[0], t) + Math.round(radius * Math.cos(start + t * turn)),
+    mix(a.root[1], b.root[1], t) + Math.round(radius * Math.sin(start + t * turn)),
+    mix(a.angle, b.angle, t, true),
+  ];
+}
+
 // Bake controls, not raster images. Local bones follow their parents and IK endpoints
 // are resolved in sprite space. Source clips and shared project artwork stay intact.
 export function transition(p: Project, key: string, options: Options) {
@@ -124,6 +147,10 @@ export function transition(p: Project, key: string, options: Options) {
     const path = timeline.map(({ left, right, t }) => {
       const x = control(left),
         y = control(right);
+      if (t && !fk && def.kind === "arm") {
+        const arc = wrist(left, right, k, t, def.upper + def.lower);
+        if (arc) return arc;
+      }
       // A grounded foot changes stance by lifting and stepping. Stagger the legs.
       if (
         t &&

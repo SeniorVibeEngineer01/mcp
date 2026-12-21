@@ -317,6 +317,15 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   const actions = ["create_project", "rig", "gait", "animate", "save_pose", "save_pose", "animate"];
   assert.equal(steps.length, actions.length);
   for (const [i, action] of actions.entries()) await call(action, steps[i]);
+  const follow = await call("transition", {
+    project: "robo",
+    animation: "folge",
+    from: "walk",
+    to: "point",
+    frames: 4,
+    ms: 70,
+  });
+  assert.ok(follow.data.transition.returnBlend > follow.data.transition.secondClip);
   const robot = { project: "robo", animations: ["walk", "point", "hint"] };
   for (const skeleton of [false, true])
     assert.equal((await call("preview", { ...robot, skeleton })).image.type, "image");

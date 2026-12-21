@@ -34,6 +34,40 @@ function sprite() {
   return p;
 }
 
+test("Opposite wrist targets arc around a moving shoulder in both directions", () => {
+  const p = newProject({
+    id: "arm",
+    width: 32,
+    height: 32,
+    palette: { A: "d9c6a9" },
+    layers: [
+      { name: "body", ops: ["box A 10 5 7 11"] },
+      { name: "arm", ops: [] },
+    ],
+  });
+  p.rig = {
+    arm: {
+      root: [14, 12],
+      parent: "body",
+      kind: "arm",
+      upper: 5,
+      lower: 5,
+      bend: "left",
+      width: 3,
+      colors: "AAAA",
+    },
+  };
+  animate(p, "left", { durations: [80], targets: { arm: [[6, 12]] } });
+  animate(p, "right", { durations: [80], tracks: { body: [[2, 0]] }, targets: { arm: [[24, 12]] } });
+  transition(p, "reach", { from: "left", to: "right", frames: 5, ms: 80 });
+  for (let i = 0; i < 12; i++) {
+    const arm = joints(p, "reach", i).limbs.get("arm")!;
+    assert.ok(Math.hypot(arm.end[0] - arm.root[0], arm.end[1] - arm.root[1]) >= 7);
+    assert.equal(arm.miss, 0);
+    if (i === 3 || i === 9) assert.deepEqual(arm.end, [15, 20]);
+  }
+});
+
 test("Transition is editable, takes the short arc and keeps original cels and visibility", () => {
   const p = sprite(),
     source = structuredClone(p);
