@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Lokaler Pixel-Art- und Animationsserver für Codex",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/server.js",
@@ -20,9 +22,10 @@
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^20.19.0",
+    "@types/omggif": "^1.0.5",
     "@types/pngjs": "^6.0.5",
     "omggif": "^1.0.10",
-    "@types/omggif": "^1.0.5",
+    "playwright-core": "^1.59.1",
     "typescript": "~5.9.3"
   }
 }
