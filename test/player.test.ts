@@ -147,6 +147,17 @@ test(
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
     await page.locator("#clips button").first().click();
     assert.equal(await frames.count(), 1);
+    const exported = exportClip(new Store(dir), p, "hop");
+    await page.goto(pathToFileURL(join(exported.path, "index.html")).href);
+    await page.click("#play");
+    await page.locator("nav button").first().click();
+    const rendered = () => page.locator("#screen").evaluate((el) => (el as HTMLCanvasElement).toDataURL());
+    const plain = await rendered();
+    await page.click("#bones");
+    assert.notEqual(await rendered(), plain);
+    await page.click("#bones");
+    assert.equal(await rendered(), plain);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
     assert.deepEqual(errors, []);
   },
 );

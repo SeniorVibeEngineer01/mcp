@@ -1,48 +1,35 @@
 import { joints, solve, tipPixels, type JointPose } from "./limbs.js";
 import { clip, included, type Limb, type Project } from "./model.js";
-import { paint, type Raster } from "./pixels.js";
+import { line, rgba, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
 import { rounded } from "./bones.js";
 
 export function skeleton(img: Raster, p: Project, key: string, i: number) {
-  const a = clip(p, key);
-  const commands: string[] = [];
-  if (a.ground) commands.push("line G 0 " + a.ground.y + " " + (img.w - 1) + " " + a.ground.y);
-  const state = joints(p, key, i);
+  const a = clip(p, key),
+    state = joints(p, key, i);
+  const bone = rgba("b69aff"),
+    white = rgba("ffffff"),
+    red = rgba("ff3030");
+  if (a.ground) line(img, rgba("91af97"), 0, a.ground.y, img.w - 1, a.ground.y);
   for (const [k, b] of state.bones) {
     const parent = p.bones![k].parent;
-    const point = rounded(b.origin).join(" ");
-    if (parent) commands.push("line B " + rounded(state.bones.get(parent)!.origin).join(" ") + " " + point);
-    commands.push("dot " + (b.limited ? "R" : "W") + " " + point);
+    if (parent) line(img, bone, ...rounded(state.bones.get(parent)!.origin), ...rounded(b.origin));
   }
   for (const [k, pose] of state.limbs)
     if (pose) {
-      const { root, joint, end } = pose;
-      const c = p.rig![k].kind === "leg" ? "L" : "A";
-      commands.push(
-        "line " + c + " " + [...root, ...joint, ...end].join(" "),
-        "dot W " + root.join(" "),
-        "dot J " + joint.join(" "),
-        "dot " + (pose.miss || pose.limited ? "R" : pose.locked ? "Y" : "T") + " " + end.join(" "),
-      );
+      const def = p.rig![k],
+        anchor = def.socket ? state.bones.get(def.socket) : state.layers.get(def.parent);
+      if (anchor) line(img, bone, ...rounded(anchor.origin), ...pose.root);
+      const c = rgba(def.kind === "leg" ? "69cbff" : "ffba49");
+      line(img, c, ...pose.root, ...pose.joint);
+      line(img, c, ...pose.joint, ...pose.end);
+      img.set(...pose.root, white);
+      img.set(...pose.joint, rgba("ff73d8"));
+      img.set(...pose.end, pose.miss || pose.limited ? red : rgba(pose.locked ? "ffff46" : "43ffb0"));
     }
-  return paint(
-    img,
-    {
-      B: "b69aff",
-      Y: "ffff46",
-      A: "ffba49",
-      L: "69cbff",
-      W: "ffffff",
-      J: "ff73d8",
-      T: "43ffb0",
-      G: "91af97",
-      R: "ff3030",
-    },
-    commands,
-  );
+  for (const b of state.bones.values()) img.set(...rounded(b.origin), b.limited ? red : white);
+  return img;
 }
-
 function touches(img: Raster, [x, y]: number[]) {
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (img.get(x + dx, y + dy)) return true;
   return false;

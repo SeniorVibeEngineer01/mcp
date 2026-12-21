@@ -303,7 +303,7 @@ nav{display:flex;gap:5px;overflow:auto}nav button{width:auto;flex:none;padding-r
 <div id="strip" aria-label="Einzelbilder und Bodenkontakte"></div>
 <p id="note"></p>
 <footer><span><b>Grün</b> markiert die Standphase je Bein. <span id="compare">Im Vergleich gelten die Angaben für die rechte Figur.</span></span>
-<span id="legend" hidden><strong style="color:#ffba49">Arme</strong> · <strong style="color:#69cbff">Beine</strong> · <strong style="color:#ff73d8">Ellenbogen und Knie</strong> · <b>Hände und Füße</b></span><span id="overlap"></span></footer>
+<span id="legend" hidden><strong style="color:#b69aff">Knochen</strong> · <strong style="color:#ffba49">Arme</strong> · <strong style="color:#69cbff">Beine</strong> · <strong style="color:#ff73d8">Ellenbogen und Knie</strong> · <b>Hände und Füße</b> · <strong style="color:#ffff46">Fixierte Füße</strong></span><span id="overlap"></span></footer>
 </article></div></main>
 <script>(${viewer.toString()})(${JSON.stringify(studies).replaceAll("<", "\\u003c")});</script></html>`;
 }

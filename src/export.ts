@@ -84,7 +84,7 @@ export function preview(
 }
 
 export function exportClip(store: Store, p: Project, key: string) {
-  const { durations } = clip(p, name.parse(key));
+  const { durations, keys, targets } = clip(p, name.parse(key));
   const frames = new Renderer(store.load).all(p, key);
   const columns = Math.ceil(Math.sqrt(frames.length));
   const sheet = new Raster(p.width * columns, p.height * Math.ceil(frames.length / columns));
@@ -96,13 +96,23 @@ export function exportClip(store: Store, p: Project, key: string) {
   });
   const image = png(sheet),
     animation = gifBytes(frames, durations);
+  let overlay: Buffer | undefined;
+  if (keys || targets) {
+    // Reuse the sheet after encoding the untouched original pixels.
+    sheet.data.fill(0);
+    metadata.forEach(({ x, y }, i) => sheet.blit(skeleton(new Raster(p.width, p.height), p, key, i), x, y));
+    overlay = png(sheet);
+  }
   const root = directory(directory(store.root, "exports"), p.id);
   const path = mkdtempSync(join(root, key + "-"));
   const files = directory(path, "frames");
   frames.forEach((f, i) => writeFileSync(join(files, metadata[i].file), png(f)));
   writeFileSync(join(path, "sheet.png"), image);
   writeFileSync(join(path, "animation.gif"), animation);
-  writeFileSync(join(path, "index.html"), player(p.id, key, p.width, p.height, durations, columns, image));
+  writeFileSync(
+    join(path, "index.html"),
+    player(p.id, key, p.width, p.height, durations, columns, image, overlay),
+  );
   writeFileSync(
     join(path, "sheet.json"),
     JSON.stringify(

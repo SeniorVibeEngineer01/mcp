@@ -7,6 +7,7 @@ export function player(
   durations: number[],
   columns: number,
   sheet: Buffer,
+  overlay?: Buffer,
 ) {
   return `<!doctype html>
 <html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -29,6 +30,7 @@ canvas{image-rendering:pixelated;display:block;margin:auto;flex:none}
 section{padding:16px 20px;border-top:1px solid var(--edge)}
 button,select{cursor:pointer;background:#262b37;border:1px solid #3a4150;color:var(--ink);padding:8px 11px;font:inherit;border-radius:7px;min-height:40px}
 button:hover,select:hover{border-color:var(--mint)}
+button[aria-pressed=true]{color:var(--mint);border-color:var(--mint);background:#173932}
 #play{background:var(--mint);color:#132924;font-weight:650;min-width:94px}
 input{accent-color:var(--mint);cursor:pointer;min-width:90px;flex:1;margin:0}
 .timeline{padding-bottom:0}output{color:var(--mint);white-space:nowrap;min-width:76px;text-align:right}
@@ -45,19 +47,22 @@ footer{color:var(--soft);font-size:13px;margin:12px 0}
 <section class="timeline"><input id="seek" type="range" min="0" max="${durations.length - 1}" value="0" aria-label="Einzelbild"><output id="number"></output></section>
 <section style="border:0"><div class="tools"><button id="prev" aria-label="Zurück">◀</button><button id="play">Pause</button><button id="next" aria-label="Weiter">▶</button></div>
 <span id="timing"></span><div class="spacer"></div>
-<div class="tools"><button id="bg" title="Transparenzraster umschalten" aria-label="Raster">▧</button>
+<div class="tools">${overlay ? '<button id="bones" aria-pressed="false" disabled>Gelenke</button>' : ""}<button id="bg" title="Transparenzraster umschalten" aria-label="Raster">▧</button>
 <select id="speed" aria-label="Geschwindigkeit"><option value=".25">0,25×</option><option value=".5">0,5×</option><option selected value="1">1×</option><option value="2">2×</option></select>
 <select id="zoom" aria-label="Zoom"><option value="0">Einpassen</option>${[1, 2, 3, 4, 6, 8, 12, 16].map((z) => '<option value="' + z + '">' + z * 100 + " %</option>").join("")}</select></div></section></article>
 <nav aria-label="Einzelbilder" id="frames"></nav>
-<footer>Leertaste für Start und Pause　 ·　 ← → für Einzelbilder</footer></main>
+<footer>Leertaste für Start und Pause　 ·　 ← → für Einzelbilder
+<div id="legend" hidden><b style="color:#b69aff">Knochen</b>　 <b style="color:#ffba49">Arme</b>　 <b style="color:#69cbff">Beine</b>　 <b style="color:#ffff46">Fixierte Füße</b>　 <b style="color:#ff8989">Reichweite oder Winkel begrenzt</b></div></footer></main>
 <script>
 const el=id=>document.getElementById(id),screenEl=el('screen'),stage=el('stage'),play=el('play'),seek=el('seek'),zoom=el('zoom'),film=el('frames');
 const sheet=new Image(),w=${w},h=${h},cols=${columns},times=${JSON.stringify(durations)},n=times.length;
 let i=0,running=n>1,elapsed=0,last=0;
-function draw(canvas,j){canvas.getContext('2d').drawImage(sheet,j%cols*w,Math.floor(j/cols)*h,w,h,0,0,w,h)}
+const overlay=new Image(),bones=el('bones');
+function draw(canvas,j,source=sheet){canvas.getContext('2d').drawImage(source,j%cols*w,Math.floor(j/cols)*h,w,h,0,0,w,h)}
 function show(j){
   film.children[i].classList.remove('active');i=(j+n)%n;seek.value=i;
   screenEl.getContext('2d').clearRect(0,0,w,h);draw(screenEl,i);
+  if(bones&&bones.getAttribute('aria-pressed')==='true')draw(screenEl,i,overlay);
   el('number').textContent=(i+1)+' / '+n;el('timing').textContent=times[i]+' ms';
   const thumb=film.children[i];thumb.classList.add('active');
   if(thumb.offsetLeft-film.offsetLeft<film.scrollLeft||thumb.offsetLeft-film.offsetLeft+thumb.offsetWidth>film.scrollLeft+film.clientWidth)
@@ -75,6 +80,11 @@ function resize(){
   screenEl.style.width=w*k+'px';screenEl.style.height=h*k+'px'
 }
 sheet.onload=()=>{
+  if(bones){
+    overlay.onload=()=>{bones.disabled=false};
+    overlay.src="data:image/png;base64,${overlay?.toString("base64") ?? ""}";
+    bones.onclick=()=>{const on=bones.getAttribute('aria-pressed')!=='true';bones.setAttribute('aria-pressed',String(on));el('legend').hidden=!on;show(i)};
+  }
   for(let j=0;j<n;j++){const b=document.createElement('button'),c=document.createElement('canvas');
     c.width=w;c.height=h;draw(c,j);b.append(c,String(j+1).padStart(2,'0'));b.onclick=()=>jump(j);film.append(b)}
   play.onclick=()=>toggle(!running);el('next').onclick=()=>jump(i+1);el('prev').onclick=()=>jump(i-1);

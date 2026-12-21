@@ -77,7 +77,7 @@ export class Raster {
   }
 }
 
-function line(img: Raster, c: number, x: number, y: number, ex: number, ey: number) {
+export function line(img: Raster, c: number, x: number, y: number, ex: number, ey: number) {
   const dx = Math.abs(ex - x),
     sx = x < ex ? 1 : -1;
   const dy = -Math.abs(ey - y),
