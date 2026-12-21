@@ -19,7 +19,9 @@ export const trailOptions = {
     .min(1)
     .max(3)
     .optional()
-    .describe("Per limb. Defaults to end (wrist/ankle); joint is elbow/knee."),
+    .describe(
+      "Choose once for all limbs. end (default) is wrist/ankle, joint is elbow/knee, root is shoulder/hip.",
+    ),
   bones: z.array(name).min(1).max(8).optional().describe("Bone origins to trace."),
   actor: z
     .int()

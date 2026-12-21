@@ -23,6 +23,7 @@ import {
   newProject,
   palette,
   point,
+  poseMark,
   setLayers,
   size,
   tracks,
@@ -242,7 +243,7 @@ function createServer() {
       ...timing,
       tracks: tracks.optional(),
       poses: z
-        .array(z.strictObject({ frame: index, pose: name }))
+        .array(poseMark)
         .min(1)
         .max(180)
         .optional()
@@ -250,7 +251,7 @@ function createServer() {
       keys: keys
         .optional()
         .describe(
-          "Activates bone hierarchy and rest limbs. Named sparse curves in ascending order: bones [frame,local dx,dy,deg], ik [frame,absolute x,y,held deg?], fk [frame,upper deg clockwise from down,positive bend deg,held deg?]. Choose one driver per limb. Replaces supplied curves. Locks per leg [{start,end,x}] inclusive, ankle x at start, tracks ground through frame zero. No tracks on bound layers.",
+          "Activates bone hierarchy and rest limbs. Use integer pixel and degree keys in ascending frame order. bones [frame,local dx,dy,deg], ik [frame,absolute x,y,held deg?], fk [frame,upper deg clockwise from down,positive bend deg,held deg?]. Choose one driver per limb. Replaces supplied curves. Locks per leg [{start,end,x}] inclusive, flat footprint x at start, tracks ground through frame zero. No tracks on bound layers.",
         ),
       targets: targets.optional(),
       ground: ground.optional(),
@@ -308,17 +309,25 @@ function createServer() {
   );
   tool(
     "save_pose",
-    "Save bone and limb controls from a keyed frame or base to this project's pose library. Use pose_plan for staged silhouettes and tweening, or animate poses to insert snapshots.",
+    "Save one pose with pose and frame, or an entire set from the same clip in one call with poses=[{pose,frame},...]. Takes snapshots of bone and limb controls. Use pose_plan for staged silhouettes and tweening, or animate poses to insert snapshots.",
     {
       project: id,
-      pose: name,
+      pose: name.optional(),
+      poses: z.array(poseMark).min(1).max(128).optional(),
       animation: name.optional(),
       frame: index.optional(),
       replace: z.boolean().optional(),
     },
     (a) =>
       changed(
-        store.change(a.project, (p) => capture(p, a.animation ?? "base", a.frame ?? 0, a.pose, a.replace)),
+        store.change(a.project, (p) => {
+          if (a.poses && (a.pose || a.frame !== undefined))
+            throw Error("Use poses or a single pose and frame");
+          const batch = a.poses ?? (a.pose && [{ pose: a.pose, frame: a.frame ?? 0 }]);
+          if (!batch) throw Error("Supply pose or poses");
+          if (new Set(batch.map((s) => s.pose)).size !== batch.length) throw Error("Use distinct pose names");
+          for (const { pose, frame } of batch) capture(p, a.animation ?? "base", frame, pose, a.replace);
+        }),
       ),
   );
   tool(

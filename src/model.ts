@@ -177,11 +177,11 @@ export const actor = z.strictObject({
     .max(180)
     .optional(),
 });
-const mark = z.strictObject({ frame: index, pose: name });
+export const poseMark = z.strictObject({ frame: index, pose: name });
 export const posePlanState = z.strictObject({
   stage: z.enum(["block", "breakdown", "tween"]),
-  main: z.array(mark).min(2).max(16),
-  breakdowns: z.array(mark).max(48),
+  main: z.array(poseMark).min(2).max(16),
+  breakdowns: z.array(poseMark).max(48),
 });
 const animation = z.strictObject({
   posePlan: posePlanState.optional(),

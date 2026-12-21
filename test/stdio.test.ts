@@ -312,9 +312,12 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   );
   assert.equal((await call("inspect", scene)).data.clips.invalid, undefined);
   const staged = { project: "bote", animation: "keys" };
-  for (const [i, pose] of ["start", "down", "pass", "lift", "between"].entries())
-    await call("save_pose", { project: "bote", animation: "gehen", pose, frame: [0, 3, 6, 9, 2][i] });
   const main = ["start", "down", "pass", "lift"].map((pose, i) => ({ frame: i * 3, pose }));
+  const sourcePose = { project: "bote", animation: "gehen" };
+  await call("save_pose", { ...sourcePose, poses: [...main, { pose: "invalid", frame: 99 }] }, true);
+  assert.equal((await call("inspect", sourcePose)).data.library.start, undefined);
+  await call("save_pose", { ...sourcePose, poses: [main[0], main[0]], replace: true }, true);
+  await call("save_pose", { ...sourcePose, poses: [...main, { pose: "between", frame: 2 }] });
   const block = await call("pose_plan", { ...staged, stage: "block", main, frames: 12 });
   assert.equal(block.image.type, "image");
   assert.deepEqual(block.data.main, main);
