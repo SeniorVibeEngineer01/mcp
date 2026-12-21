@@ -119,7 +119,7 @@ Die lokale Datei `runs/bone-demo/bewegung.html` zeigt zehn Clips. Für Gang, Spr
 
 Die Galerie enthält die drei Clips aus dem Skeletttest und sieben separat über MCP erstellte Beispiele mit den bestehenden Zeichnungen. Sie umfasst 112 Bilder. Für jedes Bild stimmen GIF, PNG, Spritesheet, Renderer und die gespeicherte GIF-Dauer überein. In Chrome wurden offline bei allen zehn Clips die Gelenkansicht und der Wechsel über das Schleifenende geprüft. Die Ansicht passte auch auf eine Fensterbreite von 385 Pixeln. `runs/bone-demo/Pixelart-Bones.zip` bündelt die Galerie, die vier Projektdateien, die Anleitung und die zehn Exporte. Grafiken und Messprotokolle bleiben lokal. Die Skelettprüfung lässt sich mit `npm run test:codex -- neuer-lauf --bones` wiederholen.
 
-## Eigenständigkeit und offene Verbesserungen
+## Eigenständigkeit vor den Änderungen an Szenen und Übergängen
 
 Die Nachauswertung vom 21. Dezember 2026 bezieht sich auf den lokalen Wiederholungstest `runs/sol-retest` mit `gpt-6.2-sol` und Reasoning `medium`. Die 22 Durchgänge umfassen elf feste Aufgaben, drei freie Aufträge im Projekt, zwei kurze Aufträge außerhalb des Repositories, zwei Szenen mit ausdrücklicher Skelettvorgabe und vier Folgeaufträge. Die drei HTML-Berichte entstanden in separaten Sol-Sitzungen mit bereitgestellten Messwerten. Alle elf festen Aufgaben bestanden im ersten Durchlauf. Die 58 geprüften Exporte enthalten auch Zwischenstände, Varianten und eine statische Grundpose.
 
@@ -135,3 +135,21 @@ Die Nachauswertung vom 21. Dezember 2026 bezieht sich auf den lokalen Wiederholu
 - **Zeit und Vorschub vor dem Zeichnen planen.** Fünf Aufrufe scheiterten an gebrochenen `advanceX`-Werten, zwei an Bildzeiten außerhalb des 10-ms-Rasters. Beide langen Waldgeistaufträge überschritten zunächst die Grenze von 180 Bildern. Eine Vorabprüfung sollte zur gewünschten Dauer passende Bildzahlen und Bildzeiten sowie den erreichbaren Vorschub liefern. Sol kann dann vor dem Erstellen langer Bewegungslisten entscheiden.
 - **Unveränderte Bilder gesammelt nachweisen.** Von 191 `inspect`-Aufrufen bei der Kompression entfielen 173 auf einzelne Bildregionen. Ein Vergleich zweier Projektstände im Server könnte je Clip die Zahl abweichender Pixel, geänderte Bildzeiten und das erste betroffene Bild liefern. Als Gegenprobe dienen die 74 unveränderten Bilder des Kompressionstests und eine gezielte Änderung um einen Pixel.
 - **Eigenständigkeit mit gleichen Aufträgen messen.** Die beiden Kurzaufträge außerhalb des Repositories nutzten Vorschau und Analyse, aber keine Skelette. Die Fassungen mit Skelettvorgabe hatten andere Prompts. Wiederhole denselben kurzen Auftrag mehrfach mit und ohne verfügbare `AGENTS.md` in leeren Projekten. Erfasse getrennt, was beim ersten Auftrag einschließlich eigener Korrekturen gelang und wofür ein neuer Auftrag nötig war. So lässt sich prüfen, welche Unterstützung der MCP-Server selbst bieten sollte.
+
+## Szenen und Übergänge im Praxistest
+
+Am 21. Dezember 2026 bestand `gpt-6.2-sol` mit Reasoning `medium` alle elf festen Aufgaben im ersten Durchlauf. Die Reihen `flow-standard`, `flow-limbs` und `flow-bones` liefen mit der damaligen `AGENTS.md`. Sol korrigierte vier fehlgeschlagene Werkzeugaufrufe selbst. Die Eingabe enthält auch zwischengespeicherte Tokens.
+
+| Lauf | Sekunden | MCP-Aufrufe | Davon Fehler | Eingabe | Ausgabe |
+|---|---:|---:|---:|---:|---:|
+| Elf Aufgaben zuvor | 1.161,5 | 250 | 8 | 3.172.188 | 45.959 |
+| Elf Aufgaben danach | 1.072,1 | 206 | 4 | 3.316.384 | 41.454 |
+| Kompression zuvor | 112,1 | 223 | 2 | 584.046 | 3.935 |
+| Kompression nach der letzten Änderung | 49,9 | 32 | 0 | 196.054 | 1.680 |
+
+- **Alte Problemfälle.** Auf Kopien von `frei-wald` reduzierte `plantFeet: true` die 28 möglichen Rutschbewegungen auf null. Alle Standziele blieben erreichbar. Beim Ritter aus `standard/forest` verringerte `cycles: "fit"` die Abweichung zur erwarteten Folgepose von 557 auf null Pixel. Alle sechs zuvor gescheiterten Vorschauabfragen funktionierten. Beim neuen Ritter fehlten aktive Beinketten für die Kontaktmessung.
+- **Kompression.** Mit den ursprünglichen Projekten entfielen alle 173 Einzelabfragen von Bildregionen. Alle 74 Bilder und ihre Zeiten blieben identisch. Ein Zwischenlauf brauchte 35 Aufrufe mit drei Fehlern. Die neuen Kompressionstests liefen außerhalb des Repositories ohne `AGENTS.md`. Die Zeiten sind Einzelmessungen.
+- **Freier Auftrag.** Zweimal derselbe kurze Auftrag für eine Kurierin in leeren Ordnern ohne `AGENTS.md`. Zuerst animierte Sol den Wechsel vom Gehen zum Sprint und zurück direkt. Nach präziseren Werkzeugbeschreibungen verwendete Sol ein Skelett und `transition`, ersetzte die Folge nach einer Gangkorrektur aber selbst durch einen Clip aus `animate`.
+- **Technischer Auftrag.** Mit ausdrücklich vorgegebenen Werkzeugen animierte Sol den Laternenlotsen vom Winken zur Verbeugung und zurück. Beide Füße blieben in allen 32 Bildern am Steg. Am Schleifenübergang stimmte die Pose pixelgenau. Sol erstellte alle Grafiken, Korrekturen und in einer eigenen Sitzung die lokale Vergleichsseite `runs/sol-flow/vergleich.html` mit zehn Animationen.
+
+Die Kontrolle umfasste 43 neue Exporte mit 689 Bildern und die Offline-Player. Auch alle 1.106 Bilder der 58 älteren Exporte und ihre Bildzeiten stimmen mit der aktualisierten Engine überein. `review` dokumentiert die geprüfte Fassung. Ob die Bewegung natürlich aussieht, bleibt eine visuelle Beurteilung.
