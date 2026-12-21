@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
-test("stdio client negotiates the catalog and uses all ten tools", async (t) => {
+test("stdio client negotiates the catalog and uses all tools", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "pixel-stdio-"));
   const client = new Client({ name: "test", version: "1" });
   t.after(async () => {
@@ -17,7 +17,7 @@ test("stdio client negotiates the catalog and uses all ten tools", async (t) => 
   const entry = fileURLToPath(new URL("../src/server.js", import.meta.url));
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [entry, root] }));
   const tools = await client.listTools();
-  assert.equal(tools.tools.length, 10);
+  assert.equal(tools.tools.length, 11);
   for (const tool of tools.tools) assert.doesNotMatch(JSON.stringify(tool.inputSchema), /prefixItems/);
   const call = async (name: string, args: Record<string, unknown>, fail = false) => {
     const r = await client.callTool({ name, arguments: args });
@@ -72,4 +72,34 @@ test("stdio client negotiates the catalog and uses all ten tools", async (t) => 
   const sample = await call("analyze", { project: "funke", animation: "schweben" });
   assert.equal(sample.data.frames, 4);
   assert.deepEqual(sample.data.clipped, []);
+  await call("draw", { project: "funke", layers: [{ name: "arm", ops: [] }] });
+  await call("rig", {
+    project: "funke",
+    limbs: {
+      arm: {
+        kind: "arm",
+        parent: "glanz",
+        root: [7, 7],
+        upper: 3,
+        lower: 3,
+        bend: "left",
+        width: 3,
+        colors: "GGWW",
+      },
+    },
+  });
+  const task = { project: "funke", animation: "reach" };
+  await call("animate", {
+    ...task,
+    frames: 2,
+    targets: {
+      arm: [
+        [10, 10],
+        [14, 7],
+      ],
+    },
+  });
+  assert.deepEqual((await call("analyze", task)).data.motion.limbs.arm.unreachable, [1]);
+  assert.deepEqual((await call("inspect", { ...task, frame: 1 })).data.timeline.joints.arm.end, [13, 7]);
+  assert.equal((await call("preview", { ...task, skeleton: true })).image.type, "image");
 });

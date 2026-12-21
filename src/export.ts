@@ -7,6 +7,7 @@ import { clip, name, type Project } from "./model.js";
 import { Renderer } from "./render.js";
 import { directory, type Store } from "./store.js";
 import { player } from "./player.js";
+import { skeleton } from "./motion.js";
 
 export function png(img: Raster) {
   const data = Buffer.alloc(img.data.length * 4);
@@ -45,6 +46,7 @@ export function preview(
     onion?: boolean;
     region?: Rect;
     layer?: string;
+    skeleton?: boolean;
   },
 ) {
   const total = clip(p, key).durations.length;
@@ -60,6 +62,7 @@ export function preview(
   const ghosts = [rgba("c05977"), rgba("49aab3")];
   indices.forEach((index, k) => {
     const image = renderer.frame(p, key, index, options.layer);
+    if (options.skeleton) skeleton(image, p, key, index);
     const prev = options.onion && renderer.frame(p, key, (index + total - 1) % total, options.layer);
     const next = options.onion && renderer.frame(p, key, (index + 1) % total, options.layer);
     const dx = (k % cols) * (w * scale + gap),

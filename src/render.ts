@@ -1,5 +1,6 @@
 import { clip, type Project, type Actor, type Layer } from "./model.js";
 import { hex, paint, Raster, type Rect } from "./pixels.js";
+import { drawLimb, joints, track } from "./limbs.js";
 
 function atTime(ms: number, timings: number[]) {
   ms %= timings.reduce((a, b) => a + b, 0);
@@ -40,13 +41,18 @@ export class Renderer {
     if (nested && a.actors?.length) throw Error("Nested scenes are not supported");
     if (solo && !p.layers.some((l) => l.name === solo)) throw Error("Unknown layer " + solo);
     const img = new Raster(p.width, p.height);
+    const rig = joints(p, a, i);
     for (const l of p.layers) {
       if (solo ? l.name !== solo : l.visible === false) continue;
-      const track = a.tracks[l.name];
-      const pose = track?.[i % track.length] ?? [0, 0];
+      const limb = rig.limbs.get(l.name),
+        held = rig.props.get(l.name);
+      if (limb === null || held === null) continue;
+      const pose = track(a, l.name, i);
       if (pose === false) continue;
       let layer = this.layers.get(l);
-      if (!layer) {
+      if (limb) {
+        layer = drawLimb(new Raster(p.width, p.height), p.palette, p.rig![l.name], limb);
+      } else if (!layer) {
         layer = paint(new Raster(p.width, p.height), p.palette, l.ops);
         if (this.cachedPixels + layer.data.length <= 12_000_000) {
           this.layers.set(l, layer);
@@ -59,9 +65,10 @@ export class Renderer {
         patched.clipped = layer.clipped;
         layer = paint(patched, p.palette, ops);
       }
-      const [x, y, angle] = pose;
+      const pivot = l.pivot ?? [p.width >> 1, p.height >> 1];
+      const [x, y, angle] = held ? [held.end[0] - pivot[0], held.end[1] - pivot[1], held.angle] : pose;
       const before = img.clipped;
-      if (angle) img.blit(layer.rotated(angle, l.pivot ?? [p.width >> 1, p.height >> 1], x, y), 0, 0);
+      if (angle) img.blit(layer.rotated(angle, pivot, x, y), 0, 0);
       else img.blit(layer, x, y);
       if (img.clipped > before) img.clippedSources.add(p.id + "/" + l.name);
     }

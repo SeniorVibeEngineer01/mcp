@@ -27,6 +27,9 @@ import {
 import { editHelp, penHelp } from "./pixels.js";
 import { analyze, pixels, Renderer } from "./render.js";
 import { exportClip, preview } from "./export.js";
+import { rig, targets, ground } from "./model.js";
+import { motion } from "./motion.js";
+import { joints } from "./limbs.js";
 
 const store = new Store(process.argv[2] ?? "artwork");
 const trace = process.argv[3] === "--trace";
@@ -53,6 +56,7 @@ function summary(p: Project) {
     size: [p.width, p.height],
     layers: p.layers.map((l) => l.name),
     clips: Object.fromEntries(Object.entries(p.animations).map(([k, a]) => [k, a.durations.length])),
+    limbs: p.rig && Object.keys(p.rig),
   };
 }
 type Response = { data: unknown; images?: Buffer[] };
@@ -91,13 +95,14 @@ function createServer() {
         }
         const elapsedMs = Math.round((performance.now() - started) * 100) / 100;
         if (trace) {
-          const { project, animation, animations, onion } = args as Record<string, unknown>;
+          const { project, animation, animations, onion, skeleton } = args as Record<string, unknown>;
           const audit = {
             tool: key,
             project,
             animation,
             animations,
             onion,
+            skeleton,
             elapsedMs,
             error,
             image: Boolean(response.images?.length),
@@ -115,7 +120,7 @@ function createServer() {
 
   tool(
     "create_project",
-    "Create a persistent sprite or scene, including the automatic base pose. Never animate base. Lowercase project ID, palette maps single letters/digits to RRGGBB. Supply all layers bottom to top in one call. " +
+    "Create a sprite or scene with automatic base pose. Never animate base. For articulated sprites use one layer per whole limb and call rig, then animate with targets. Lowercase project ID, palette maps single letters/digits to RRGGBB. Supply all layers bottom to top. " +
       penHelp,
     { project: id, width: size, height: size, palette, layers: layers.optional() },
     ({ project, ...props }) => changed(store.create(newProject({ id: project, ...props }))),
@@ -171,8 +176,19 @@ function createServer() {
   );
 
   tool(
+    "rig",
+    "Bind arms/legs for inverse kinematics. limbs is keyed by existing whole-limb layer names. parent is the moving torso layer, root=[x,y] shoulder/hip on its base art. upper/lower are lengths in px. bend right puts knee right for a downward limb, left for elbow. width is thickness in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. Optional tip is a centered / separated pixel grid for glove/boot. Optional held is a separate prop layer whose pivot is the grip. Only clips with animate targets use the rig. Other drawings remain intact.",
+    { project: id, limbs: rig },
+    (a) =>
+      changed(
+        store.change(a.project, (p) => {
+          p.rig = { ...p.rig, ...a.limbs };
+        }),
+      ),
+  );
+  tool(
     "animate",
-    "Create/update one clip (base is automatic and reserved). Set frames+ms or durations on creation. Reuse base artwork: tracks maps layer names to repeating arrays of relative [dx,dy] or [dx,dy,clockwiseDegrees] about the pivot, or false to hide. For details patch only affected pixels: layerCels={cape:{'2':['line R 1 4 5 7']}} draws on one layer BEFORE its pose, preserving occlusion. cels maps frame numbers to final overlays. Frames start at 0. Only supplied tracks and cels change. replace resets the clip. " +
+    "Create/update clip (base reserved). Set frames+ms or durations on creation. tracks maps layers to repeating arrays of relative [dx,dy,optional clockwise degrees] about pivot or false to hide. For limbs use rig then targets INSTEAD of tracks on limb and held layers. targets maps each limb to repeating ABSOLUTE [x,y,optional held angle] wrist/ankle points, replaces its base pixels with a bent two-bone limb. ground={y:sole row,advanceX:forward pixels/frame} checks stance slip. layerCels={cape:{'2':['line R 1 4 5 7']}} patches layer before pose or after drawing a limb. cels maps zero-based frames to final overlays. Only supplied tracks, targets and cels change. replace resets clip. " +
       penHelp +
       " " +
       editHelp,
@@ -181,6 +197,8 @@ function createServer() {
       animation: name,
       ...timing,
       tracks: tracks.optional(),
+      targets: targets.optional(),
+      ground: ground.optional(),
       cels: cels.optional(),
       layerCels: layerCels.optional(),
       replace: z.boolean().optional(),
@@ -191,7 +209,14 @@ function createServer() {
           animate(
             p,
             a.animation,
-            { durations: times(a), tracks: a.tracks, cels: a.cels, layerCels: a.layerCels },
+            {
+              durations: times(a),
+              tracks: a.tracks,
+              cels: a.cels,
+              layerCels: a.layerCels,
+              targets: a.targets,
+              ground: a.ground,
+            },
             a.replace,
           ),
         ),
@@ -234,6 +259,7 @@ function createServer() {
         data: {
           ...summary(p),
           palette: p.palette,
+          rig: p.rig,
           pivots: p.layers.map((l) => l.pivot ?? null),
           source: a.allLayers ? p.layers : selected,
           timeline:
@@ -242,6 +268,7 @@ function createServer() {
               : {
                   frame,
                   ms: timeline.durations[frame],
+                  joints: timeline.targets && Object.fromEntries(joints(p, timeline, frame).limbs),
                   poses: Object.fromEntries(
                     Object.entries(timeline.tracks).map(([k, t]) => [k, t[frame % t.length]]),
                   ),
@@ -259,13 +286,14 @@ function createServer() {
 
   tool(
     "preview",
-    "Return enlarged PNG contact sheets. Use animations for up to four clips in ONE call, or animation for one. Defaults to base or up to 16 evenly spaced frames. onion shows previous in pink, next in teal. Use layer or region to zoom in.",
+    "PNG contact sheets. Use animations for up to four clips in ONE call, or animation for one. Up to 16 frames. skeleton overlays rig (white roots, pink joints, green ends, red unreachable), onion shows neighboring silhouettes. Use layer or region to zoom in.",
     {
       project: id,
       ...selection,
       frames: z.array(index).min(1).max(16).optional(),
       scale: z.int().min(1).max(16).optional(),
       onion: z.boolean().optional(),
+      skeleton: z.boolean().optional(),
       layer: name.optional(),
       region: area.optional(),
     },
@@ -289,12 +317,14 @@ function createServer() {
 
   tool(
     "analyze",
-    "Report empty, clipped, consecutive duplicates and abrupt changes including the loop seam, accounting for sprite motion. Use animations to analyze up to four clips at once. Single-frame colors and warnings can be intentional.",
+    "Report empty, clipped, duplicates, jumps, single-frame colors. For rigged clips also report limb errors per frame: unreachable, detached, lost grip, ground contacts, below ground, slip and airborne. Use animations for up to four clips.",
     { project: id, ...selection },
     (a) => {
       const p = store.load(a.project),
         renderer = new Renderer(store.load);
-      const results = selected(a).map((key) => [key, analyze(renderer.all(p, key))] as const);
+      const results = selected(a).map(
+        (key) => [key, { ...analyze(renderer.all(p, key)), motion: motion(renderer, p, key) }] as const,
+      );
       return { data: a.animations ? Object.fromEntries(results) : results[0][1] };
     },
     true,
