@@ -35,7 +35,7 @@ import { editHelp, penHelp } from "./pixels.js";
 import { pixels, Renderer } from "./render.js";
 import { exportClip, preview } from "./export.js";
 import { rig, targets, ground, bones, keys } from "./model.js";
-import { inspectClip, Reviews, reviewFrames } from "./review.js";
+import { inspectClip, Reviews, reviewFrames, detailFrames } from "./review.js";
 import { joints } from "./limbs.js";
 import { capture, compressTargets, insertPoses, transfer } from "./library.js";
 import { mixOptions, mixClips } from "./mix.js";
@@ -521,7 +521,7 @@ function createServer() {
 
   tool(
     "preview",
-    "PNG contact sheets. Use animations for up to four clips in ONE call, or animation for one. Up to 16 frames. skeleton overlays rig (violet bones, white roots, pink joints, green ends, yellow locked feet, red unreachable or limited), onion shows neighboring silhouettes. Use layer or region to zoom in.",
+    "PNG contact sheets. Long clips prioritize diagnostic frames unless frames are specified. Use animations for up to four clips in ONE call, or animation for one. Up to 16 frames. skeleton overlays rig (violet bones, white roots, pink joints, green ends, yellow locked feet, red unreachable or limited), onion shows neighboring silhouettes. Use layer or region to zoom in.",
     {
       project: id,
       ...selection,
@@ -552,7 +552,10 @@ function createServer() {
         if (a.view && (a.layer || a.skeleton || a.onion))
           throw Error("Choose view separately from layer, skeleton or onion");
         const n = clip(p, key).durations.length;
-        const selection = previewFrames(key, n, a.frames, (a.animations?.length ?? 0) > 1);
+        const smart = n > 16 && !a.frames ? inspectClip(renderer, p, key) : undefined;
+        const selection = smart
+          ? reviewFrames(smart.data!, clip(p, key).cuts)
+          : previewFrames(key, n, a.frames, (a.animations?.length ?? 0) > 1);
         const { image, ...layout } = preview(renderer, p, key, selection.frames, a);
         if (
           !a.view &&
@@ -562,7 +565,7 @@ function createServer() {
           selection.frames.includes(0) &&
           selection.frames.includes(n - 1)
         )
-          checked.push(inspectClip(renderer, p, key, false));
+          checked.push(smart ?? inspectClip(renderer, p, key, false));
         images.push(image);
         return { animation: key, ...selection, ...layout };
       });
@@ -606,6 +609,9 @@ function createServer() {
           images.push(preview(r, p, key, frames, { scale: a.scale, skeleton }).image);
         const views = inspection.data!.scene ? (["gray", "silhouette"] as const) : [];
         for (const view of views) images.push(preview(r, p, key, frames, { view, scale: 1 }).image);
+        const details = detailFrames(p, key, focus);
+        for (const d of details)
+          images.push(preview(r, p, key, d.frames, { region: d.region, scale: 7 }).image);
         return {
           key,
           inspection,
@@ -614,7 +620,12 @@ function createServer() {
             ...inspection.data,
             previewFrames: frames,
             focus,
-            images: [...sheets.map((s) => (s ? "skeleton" : "normal")), ...views],
+            details,
+            images: [
+              ...sheets.map((s) => (s ? "skeleton" : "normal")),
+              ...views,
+              ...details.map((d) => d.reason),
+            ],
           },
         };
       });

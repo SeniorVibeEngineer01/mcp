@@ -38,7 +38,7 @@ export function spikes(angles: (number | undefined)[], ms: number[]) {
   }
   return bad;
 }
-export function limbSpikes(path: (JointPose | null | undefined)[], times: number[]) {
+export function segmentAngles(path: (JointPose | null | undefined)[]) {
   const angles = (top: boolean) =>
     path.map((p) => {
       if (!p) return;
@@ -47,5 +47,16 @@ export function limbSpikes(path: (JointPose | null | undefined)[], times: number
       if (Math.hypot(u - x, v - y) < 2) return;
       return Math.atan2(v - y, u - x) / rad;
     });
-  return { upper: spikes(angles(true), times), lower: spikes(angles(false), times) };
+  return { upper: angles(true), lower: angles(false) };
+}
+export function limbSpikes(path: (JointPose | null | undefined)[], times: number[]) {
+  const { upper, lower } = segmentAngles(path);
+  return { upper: spikes(upper, times), lower: spikes(lower, times) };
+}
+export function samplesChecked(values: (number | undefined)[]) {
+  const n = values.length;
+  if (n < 4) return 0;
+  return values.filter(
+    (x, i) => x !== undefined && values[(i + n - 1) % n] !== undefined && values[(i + 1) % n] !== undefined,
+  ).length;
 }

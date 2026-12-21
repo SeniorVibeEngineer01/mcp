@@ -5,6 +5,8 @@ import { motion } from "./motion.js";
 import { sceneAnalysis } from "./scene.js";
 import { readability } from "./readability.js";
 import { previewFrames } from "./timing.js";
+import { activeLimbs, joints } from "./limbs.js";
+import type { Rect } from "./pixels.js";
 import { Raster } from "./pixels.js";
 
 type Evidence = { preview?: string; skeleton?: string; analysis?: string };
@@ -27,9 +29,18 @@ export function inspectClip(r: Renderer, p: Project, key: string, includeAnalysi
     if (includeAnalysis) frames.push(f);
   }
   const preview = pixels.digest("hex");
+  const active = activeLimbs(p, a);
+  const inactiveLimbs = Object.keys(p.rig ?? {}).filter((k) => !active.has(k));
   const data = includeAnalysis
     ? {
         ...analyze(frames),
+        articulation: {
+          status: active.size ? (inactiveLimbs.length ? "partial" : "checked") : "unknown",
+          inactiveLimbs,
+          ...(!active.size
+            ? { reason: a.actors?.length ? "see scene actors" : "no active limb chains" }
+            : {}),
+        },
         motion: motion(r, p, key),
         scene: sceneAnalysis(r, p, key),
         readability: readability(r, p, key, frames),
@@ -71,7 +82,7 @@ export function reviewFrames(data: Report, cuts: number[] = []) {
   mark("clipped", data.clipped, 0);
   mark("empty", data.empty, 0);
   mark("jumps", data.jumps);
-  for (const i of cuts) mark("cut", [i], 1);
+  if (cuts.length) mark("cut", cuts, 1);
   for (const [k, l] of Object.entries(data.motion?.limbs ?? {})) {
     for (const [field, values] of Object.entries(l))
       if (field !== "contacts") mark(k + "." + field, values, field === "occluded" ? 1 : 0);
@@ -123,4 +134,43 @@ export function reviewFrames(data: Report, cuts: number[] = []) {
       omitted: starts.filter((i) => !chosen.has(i)),
     })),
   };
+}
+
+// Show the exact pixels and neighbors around a few representative joints without
+// changing the full-canvas evidence used to approve export.
+export function detailFrames(p: Project, key: string, focus: ReturnType<typeof reviewFrames>["focus"]) {
+  const n = clip(p, key).durations.length;
+  const crops: { reason: string; frames: number[]; region: Rect }[] = [];
+  if (n <= 16 || Math.max(p.width, p.height) < 24) return crops;
+  const seen = new Set<number>();
+  for (const { reason, shown } of focus) {
+    const [k, issue] = reason.split(".");
+    if (!p.rig?.[k] || !issue || issue === "contact" || issue === "hidden") continue;
+    for (const i of shown) {
+      if (seen.has(i)) continue;
+      const frames = [(i + n - 1) % n, i, (i + 1) % n];
+      const poses = frames.map((f) => joints(p, key, f).limbs.get(k));
+      const points = poses.flatMap((v) =>
+        v
+          ? issue === "occluded" || issue === "slip" || issue === "grip"
+            ? [v.end]
+            : [v.root, v.joint, v.end]
+          : [],
+      );
+      if (!points.length) continue;
+      const axis = (d: 0 | 1, size: number) => {
+        const coords = points.map((pt) => pt[d]);
+        const lo = Math.min(...coords),
+          hi = Math.max(...coords);
+        const w = Math.min(size, Math.max(20, hi - lo + 13));
+        return [Math.max(0, Math.min(size - w, Math.floor((lo + hi - w) / 2))), w];
+      };
+      const [x, w] = axis(0, p.width),
+        [y, h] = axis(1, p.height);
+      crops.push({ reason, frames, region: [x, y, w, h] });
+      seen.add(i);
+      if (crops.length === 2) return crops;
+    }
+  }
+  return crops;
 }

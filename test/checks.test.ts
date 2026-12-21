@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { animate, newProject, validate, type Project } from "../src/model.js";
 import { Renderer } from "../src/render.js";
 import { motion } from "../src/motion.js";
-import { inspectClip, reviewFrames } from "../src/review.js";
+import { detailFrames, inspectClip, reviewFrames } from "../src/review.js";
 import { proofImage } from "../src/readability.js";
 import { distance } from "../src/timing.js";
 import { spikes, limbSpikes } from "../src/checks.js";
@@ -49,6 +49,16 @@ test("Review includes sparse occlusions, neighbors and the loop. Missing speed d
   const data = report(),
     selection = reviewFrames(data);
   assert.equal(selection.frames.length, 16);
+  const details = detailFrames(p, "walk", selection.focus);
+  assert.deepEqual(
+    details.map((d) => d.frames),
+    [
+      [2, 3, 4],
+      [44, 45, 46],
+    ],
+  );
+  assert.ok(details.every((d) => d.region[2] <= p.width));
+  assert.equal(inspectClip(r, p, "base").data!.articulation.status, "unknown");
   for (const i of [0, 2, 3, 4, 44, 45, 46, 57]) assert.ok(selection.frames.includes(i));
   assert.equal(data.motion!.checks.boot.slip.total, 58);
   assert.equal(data.motion!.checks.boot.slip.status, "unknown");

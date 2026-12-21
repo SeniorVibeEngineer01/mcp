@@ -4,7 +4,7 @@ import { line, rgba, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
 import { rounded } from "./bones.js";
 import { distance } from "./timing.js";
-import { coverage, limbSpikes, spikes } from "./checks.js";
+import { coverage, segmentAngles, samplesChecked, spikes } from "./checks.js";
 
 export function skeleton(img: Raster, p: Project, key: string, i: number, anchors?: Anchors) {
   const a = clip(p, key),
@@ -150,7 +150,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
   const suggestions: { limb: string; frame: number; target: number[] }[] = [];
   const n = poses.length;
   const checks: Record<string, Record<string, ReturnType<typeof coverage>>> = {};
-  const jitterSegments: Record<string, ReturnType<typeof limbSpikes>> = {};
+  const jitterSegments: Record<string, { upper: number[]; lower: number[] }> = {};
   const result = [...poses[0].keys()].map((k) => {
     const targets = a.targets?.[k];
     const def = p.rig![k];
@@ -242,7 +242,8 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         step = distance(a.ground, prev, prev + 1, n);
       if (step !== undefined && path[i]!.end[0] + step !== path[prev]!.end[0]) slip.push(i);
     }
-    const segments = limbSpikes(path, a.durations);
+    const angles = segmentAngles(path),
+      segments = { upper: spikes(angles.upper, a.durations), lower: spikes(angles.lower, a.durations) };
     const jitter = [...new Set([...segments.upper, ...segments.lower])].sort((a, b) => a - b);
     if (jitter.length) jitterSegments[k] = segments;
     const missing = leg && !a.ground ? "missing ground" : undefined;
@@ -252,24 +253,30 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         : undefined;
     const groundCheck = (issues: number) =>
       coverage(leg ? n : 0, leg && a.ground ? visible : 0, issues, missing);
-    const triplets = path.filter((v, i) => v && path[(i + n - 1) % n] && path[(i + 1) % n]).length;
+    const triplets = samplesChecked(
+      angles.upper.map((v, i) => (angles.lower[i] === undefined ? undefined : v)),
+    );
+    const gripTotal = prop ? a.durations.filter((_, i) => included(prop, key, a, i)).length : 0;
+    const lockTotal = (a.keys?.locks?.[k] ?? []).reduce((s, l) => s + ((l.end - l.start + n) % n) + 1, 0);
     checks[k] = {
       hidden: coverage(n, n, hidden.length),
       detached: coverage(n, visible, detached.length),
-      unreachable: coverage(ik, ik, unreachable.length),
+      unreachable: coverage(a.keys?.fk?.[k] ? lockTotal : n, ik, unreachable.length),
       limited: coverage(n, visible, limited.length),
-      grip: coverage(grips, grips, grip.length),
+      grip: coverage(gripTotal, grips, grip.length),
       folded: coverage(n, visible, folded.length),
       occluded: coverage(n, tipFrames, occluded.length),
       abrupt: coverage(n > 1 ? n : 0, compared, abrupt.length),
       jitter: coverage(n >= 4 ? n : 0, n >= 4 ? triplets : 0, jitter.length),
+      upperJitter: coverage(n >= 4 ? n : 0, samplesChecked(angles.upper), segments.upper.length),
+      lowerJitter: coverage(n >= 4 ? n : 0, samplesChecked(angles.lower), segments.lower.length),
       contacts: groundCheck(0),
       below: groundCheck(below.length),
-      lockMiss: coverage(locks, locks, lockMiss.length),
+      lockMiss: coverage(lockTotal, locks, lockMiss.length),
       slip: coverage(pairs.length, missing || noSpeed ? 0 : pairs.length, slip.length, missing ?? noSpeed),
     };
     const floor = def.kind === "leg" && a.ground ? a.ground.y : p.height;
-    for (const i of new Set([...unreachable, ...folded, ...abrupt])) {
+    for (const i of new Set([...unreachable, ...folded, ...abrupt, ...jitter])) {
       if (suggestions.length >= 8) break;
       const current = path[i];
       const { reachSide, reachDown } = tipShape(i);
@@ -278,6 +285,33 @@ export function motion(renderer: Renderer, p: Project, key: string) {
       if (!current || contacts.includes(i) || (floor < p.height && target[1] + reachDown >= floor)) continue;
       const prev = path[(i + path.length - 1) % path.length],
         next = path[(i + 1) % path.length];
+      if (jitter.includes(i) && !current.miss && prev && next) {
+        // Interpolate in the moving root's local translation frame, using the
+        // time of each neighbor. Never change a planted foot or a held pose.
+        const left = a.durations[(i + n - 1) % n],
+          t = left / (left + a.durations[i]);
+        const xy = [0, 1].map((d) =>
+          Math.round(
+            current.root[d] + (1 - t) * (prev.end[d] - prev.root[d]) + t * (next.end[d] - next.root[d]),
+          ),
+        );
+        const candidate = solve(current.root, xy, def, current.parentAngle);
+        const safe =
+          candidate.end[1] + reachDown < floor &&
+          candidate.end[1] >= reachDown &&
+          candidate.end[0] >= reachSide &&
+          candidate.end[0] + reachSide < p.width;
+        if (
+          safe &&
+          !candidate.miss &&
+          !candidate.limited &&
+          turn(prev, candidate) < turn(prev, current) &&
+          turn(candidate, next) < turn(current, next)
+        ) {
+          suggestions.push({ limb: k, frame: i, target: [...xy, ...target.slice(2)] });
+          continue;
+        }
+      }
       if (!current.miss && !folded.includes(i) && prev && turn(prev, current) <= Math.PI / 2) continue;
       const neighbors = [prev, next].filter((v): v is JointPose => !!v && v !== current);
       const best = nearby(p, def, current, neighbors, floor, reachSide, reachDown);
