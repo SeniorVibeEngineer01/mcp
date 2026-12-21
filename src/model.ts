@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { subpixel, validateSubpixel } from "./subpixel.js";
 import { paint, Raster } from "./pixels.js";
 
 export const name = z
@@ -19,6 +20,15 @@ export const layer = z.strictObject({
   name,
   pivot: point.optional(),
   ops: commands,
+  rotation: z
+    .enum(["nearest", "stable"])
+    .optional()
+    .describe("Default nearest. Stable protects pixel art details during rotation."),
+  protect: z
+    .array(point)
+    .max(64)
+    .optional()
+    .describe("Source pixel coordinates to preserve in stable mode, e.g. an eye or buckle."),
   visible: z.boolean().optional(),
   onlyIn: z.array(name).max(32).optional(),
 });
@@ -39,7 +49,40 @@ export const bones = z.record(
   }),
 );
 const curves = z.record(name, z.array(z.array(coord).min(3).max(4)).min(1).max(180));
+const unit = z.number().min(0).max(1);
+const segment = z.strictObject({
+  frame: index
+    .optional()
+    .describe(
+      "Start key of the segment, including the last-to-first segment. Omit for default easing on this channel.",
+    ),
+  ease: z
+    .union([z.enum(["linear", "smooth", "step"]), z.array(unit).length(4)])
+    .optional()
+    .describe("Cubic time curve [x1,y1,x2,y2] in 0..1 or a named mode"),
+  via: z
+    .array(point)
+    .length(2)
+    .optional()
+    .describe(
+      "Two cubic spatial controls for this segment. Absolute pixels on IK or local offsets on bones.",
+    ),
+});
+const shapes = z.record(name, z.array(segment).max(181));
+export type Segment = z.infer<typeof segment>;
 export const keys = z.strictObject({
+  curves: z
+    .strictObject({ bones: shapes.optional(), ik: shapes.optional(), fk: shapes.optional() })
+    .optional()
+    .describe(
+      "Per-channel easing and spatial paths, e.g. {ik:{arm:[{frame:0,via:[[10,8],[22,4]],ease:[0.3,0,0.6,1]}]}}. [] clears a channel.",
+    ),
+  roll: z
+    .record(name, z.array(z.int().min(-75).max(75)).min(1).max(180))
+    .optional()
+    .describe(
+      "Signed shoe angles per leg and frame. Positive clockwise. Plant with locks or use gait footRoll.",
+    ),
   bones: curves.optional(),
   ik: curves.optional(),
   fk: curves.optional(),
@@ -47,8 +90,40 @@ export const keys = z.strictObject({
   interpolation: z.enum(["linear", "smooth", "step"]).optional(),
 });
 const channels = z.record(name, z.array(coord).min(2).max(3));
-const savedPose = z.strictObject({ bones: channels, ik: channels, fk: channels, ends: channels.optional() });
+const savedPose = z.strictObject({
+  roll: z.record(name, z.int().min(-75).max(75)).optional(),
+  bones: channels,
+  ik: channels,
+  fk: channels,
+  ends: channels.optional(),
+});
 export const limb = z.strictObject({
+  softness: z
+    .number()
+    .min(0)
+    .max(512)
+    .optional()
+    .describe("Soft IK zone in pixels before full extension. Defaults to zero. Pins and grips stay exact."),
+  correctives: z
+    .array(
+      z.strictObject({
+        flex: point.optional(),
+        swing: point.optional(),
+        at: z.enum(["joint", "root", "end"]).optional(),
+        offset: point.optional(),
+        follow: z.enum(["upper", "lower"]).optional(),
+        grid: z
+          .string()
+          .min(1)
+          .max(1024)
+          .regex(/^[A-Za-z0-9.\-]+(\/[A-Za-z0-9.\-]+)*$/),
+      }),
+    )
+    .max(32)
+    .optional()
+    .describe(
+      "Pose corrections in draw order. Inclusive flex and/or local swing ranges in degrees. Center a palette grid on the joint (or root/end), optional offset. / next row, . keep, - erase. follow rotates from down.",
+    ),
   parent: name,
   kind: z.enum(["arm", "leg"]),
   root: point,
@@ -102,7 +177,15 @@ export const actor = z.strictObject({
     .max(180)
     .optional(),
 });
+const mark = z.strictObject({ frame: index, pose: name });
+export const posePlanState = z.strictObject({
+  stage: z.enum(["block", "breakdown", "tween"]),
+  main: z.array(mark).min(2).max(16),
+  breakdowns: z.array(mark).max(48),
+});
 const animation = z.strictObject({
+  posePlan: posePlanState.optional(),
+  subpixel: subpixel.optional(),
   durations: z.array(duration).min(1).max(180),
   layerSources: z.array(name).min(1).max(180).optional(),
   tracks,
@@ -183,6 +266,8 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
     if (patch.keys?.ik?.[k] || patch.keys?.fk?.[k]) throw Error("Choose one of targets, ik or fk for " + k);
     if (keyed?.ik) delete keyed.ik[k];
     if (keyed?.fk) delete keyed.fk[k];
+    if (keyed?.curves?.ik) delete keyed.curves.ik[k];
+    if (keyed?.curves?.fk) delete keyed.curves.fk[k];
   }
   for (const k of [...Object.keys(patch.keys?.ik ?? {}), ...Object.keys(patch.keys?.fk ?? {})])
     delete targets[k];
@@ -190,8 +275,11 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
   for (const [layer, frames] of Object.entries(patch.layerCels ?? {})) {
     patches[layer] = { ...patches[layer], ...frames };
   }
+  const shade = patch.subpixel ?? prev?.subpixel;
   p.animations[key] = {
     durations,
+    ...(prev?.posePlan ? { posePlan: prev.posePlan } : {}),
+    ...(shade?.length ? { subpixel: shade } : {}),
     tracks: { ...prev?.tracks, ...patch.tracks },
     cels: { ...prev?.cels, ...patch.cels },
     ...(actors ? { actors } : {}),
@@ -206,9 +294,23 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
 // A channel update replaces its full curve. Other bones and limbs stay untouched.
 function mergeKeys(prev?: Keys, patch?: Keys): Keys {
   const result: Keys = structuredClone({ ...prev, ...patch });
-  for (const channel of ["bones", "ik", "fk", "locks"] as const) {
+  for (const channel of ["bones", "ik", "fk", "locks", "roll"] as const) {
     if (prev?.[channel] && patch?.[channel])
       Object.assign(result, { [channel]: { ...prev[channel], ...patch[channel] } });
+  }
+  if (result.curves) {
+    for (const channel of ["bones", "ik", "fk"] as const) {
+      const existing = prev?.curves?.[channel];
+      if (existing) result.curves[channel] = structuredClone({ ...existing, ...patch?.curves?.[channel] });
+    }
+    for (const [a, b] of [
+      ["ik", "fk"],
+      ["fk", "ik"],
+    ] as const) {
+      const other = result.curves[b];
+      if (other)
+        for (const key of Object.keys(patch?.[a] ?? {})) if (!patch?.curves?.[b]?.[key]) delete other[key];
+    }
   }
   for (const k of Object.keys(patch?.ik ?? {})) {
     if (patch?.fk?.[k]) throw Error("Choose ik or fk for " + k);
@@ -258,7 +360,7 @@ function validateBones(p: Project, names: Set<string>, driven: Set<string>) {
   }
   if (Object.keys(p.poses ?? {}).length > 128) throw Error("At most 128 saved poses");
   for (const pose of Object.values(p.poses ?? {}))
-    for (const group of ["bones", "ik", "fk", "ends"] as const)
+    for (const group of ["bones", "ik", "fk", "ends", "roll"] as const)
       for (const k of Object.keys(pose[group] ?? {}))
         if (!(group === "bones" ? p.bones : p.rig)?.[k]) throw Error("Unknown pose channel " + k);
   return bound;
@@ -280,6 +382,23 @@ function validateKeys(p: Project, a: Animation, bound: Set<string>) {
         last = frame;
       }
     }
+  for (const kind of ["bones", "ik", "fk"] as const) {
+    for (const [key, segments] of Object.entries(keys.curves?.[kind] ?? {})) {
+      const path = keys[kind]?.[key];
+      if (!path) throw Error("Missing " + kind + " keys for curve " + key);
+      const used = new Set<number>();
+      for (const { frame, ease, via } of segments) {
+        const id = frame ?? -1;
+        if (used.has(id)) throw Error("Duplicate curve for " + key + " at " + id);
+        used.add(id);
+        if (frame !== undefined && !path.some((k) => k[0] === frame))
+          throw Error("Start curve at a key of " + key);
+        if (!ease && !via) throw Error("Set ease or via on " + key);
+        if (via && (kind === "fk" || frame === undefined || path.length < 2))
+          throw Error("Spatial via requires a start frame and two or more IK or bone keys: " + key);
+      }
+    }
+  }
   for (const [k, locks] of Object.entries(keys.locks ?? {})) {
     if (!locks.length) continue;
     if (!a.ground || p.rig?.[k]?.kind !== "leg") throw Error("Foot locks require a leg and ground: " + k);
@@ -308,6 +427,17 @@ export function validate(p: Project, load: (id: string) => Project) {
     if (!names.has(key) || !names.has(def.parent)) throw Error("Unknown limb or parent layer: " + key);
     if (def.root[0] < 0 || def.root[0] >= p.width || def.root[1] < 0 || def.root[1] >= p.height)
       throw Error("Root outside project: " + key);
+    if ((def.softness ?? 0) > def.upper + def.lower) throw Error("Softness exceeds reach: " + key);
+    for (const c of def.correctives ?? []) {
+      if (!c.flex && !c.swing) throw Error("Choose flex or swing for a corrective: " + key);
+      range(c.flex, key, 0);
+      range(c.swing, key);
+      const rows = c.grid.split("/");
+      if (rows.length > 31 || rows.some((row) => row.length > 31 || row.length !== rows[0].length))
+        throw Error("Corrective needs equal rows up to 31x31: " + key);
+      for (const token of c.grid)
+        if (!"./-".includes(token) && !p.palette[token]) throw Error("Unknown corrective color " + token);
+    }
     if (def.held) {
       if (driven.has(def.held) || !p.layers.find((l) => l.name === def.held)?.pivot)
         throw Error("Held layer needs its own grip pivot and only one owner: " + def.held);
@@ -323,13 +453,32 @@ export function validate(p: Project, load: (id: string) => Project) {
   for (const def of Object.values(p.rig ?? {}))
     if (driven.has(def.parent)) throw Error("Parent must be an independent layer: " + def.parent);
   const bound = validateBones(p, names, driven);
-  for (const l of p.layers) paint(new Raster(p.width, p.height), p.palette, l.ops);
+  for (const l of p.layers) {
+    paint(new Raster(p.width, p.height), p.palette, l.ops);
+    const seen = new Set<number>();
+    for (const [x, y] of l.protect ?? []) {
+      if (x < 0 || x >= p.width || y < 0 || y >= p.height)
+        throw Error("Protected pixel outside canvas: " + l.name);
+      const i = y * p.width + x;
+      if (seen.has(i)) throw Error("Duplicate protected pixel on " + l.name);
+      seen.add(i);
+    }
+  }
   for (const a of Object.values(p.animations)) {
     const n = a.durations.length;
     if (a.layerSources && a.layerSources.length !== n)
       throw Error("Keep the transition length or regenerate it");
     if (a.ground && a.ground.y >= p.height) throw Error("Ground must be inside the canvas");
     validateKeys(p, a, bound);
+    validateSubpixel(p, a);
+    if (a.posePlan) {
+      if (!a.keys) throw Error("A pose plan requires keyed animation");
+      const used = new Set<number>();
+      for (const { frame } of [...a.posePlan.main, ...a.posePlan.breakdowns]) {
+        if (used.has(frame) || frame >= n) throw Error("Repeated or out-of-range pose plan frame " + frame);
+        used.add(frame);
+      }
+    }
     const active = new Set([
       ...Object.keys(a.targets ?? {}),
       ...Object.keys(a.keys?.ik ?? {}),
@@ -337,6 +486,10 @@ export function validate(p: Project, load: (id: string) => Project) {
       ...Object.keys(a.keys?.locks ?? {}).filter((k) => a.keys!.locks![k].length),
       ...(a.keys ? Object.keys(p.animations.base.targets ?? {}).filter((k) => !a.tracks[k]) : []),
     ]);
+    for (const [k, path] of Object.entries(a.keys?.roll ?? {})) {
+      if (!active.has(k) || p.rig?.[k]?.kind !== "leg" || path.length !== n)
+        throw Error("Roll requires one angle per frame for an active leg: " + k);
+    }
     for (const k of active) {
       const def = p.rig?.[k];
       if (!def) throw Error("Define the limb with rig before setting targets: " + k);

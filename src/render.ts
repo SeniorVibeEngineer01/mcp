@@ -3,6 +3,9 @@ import { hex, paint, Raster, type Rect } from "./pixels.js";
 import { drawLimb, joints, track, type Anchors } from "./limbs.js";
 import { playback } from "./scene.js";
 import { skeleton } from "./motion.js";
+import { StableRotation } from "./rotation.js";
+import { applySubpixel } from "./subpixel.js";
+import { correctLimb } from "./correctives.js";
 
 // Caches only live for one request so external sprite edits appear on the next preview.
 export class Renderer {
@@ -10,8 +13,29 @@ export class Renderer {
   private sprites = new Map<string, Project>();
   private plays = new WeakMap<Actor, { scene: Animation; play: ReturnType<typeof playback> }>();
   private frames = new Map<string, Raster>();
+  private rotations = new WeakMap<Animation, Map<Layer, StableRotation>>();
   private cachedPixels = 0;
   constructor(private load: (key: string) => Project) {}
+
+  // Sample rotations in clip order even for single-frame/random-access previews.
+  private rotation(p: Project, key: string, l: Layer) {
+    const a = clip(p, key);
+    let plans = this.rotations.get(a);
+    if (!plans) {
+      const angles = new Map(p.layers.filter((v) => v.rotation === "stable").map((v) => [v, [] as number[]]));
+      for (let i = 0; i < a.durations.length; i++) {
+        const rig = joints(p, key, i);
+        for (const [layer, values] of angles) {
+          const k = layer.name,
+            pose = track(a, k, i);
+          values.push(rig.props.get(k)?.angle ?? rig.layers.get(k)?.angle ?? (pose ? (pose[2] ?? 0) : 0));
+        }
+      }
+      plans = new Map([...angles].map(([layer, values]) => [layer, new StableRotation(values)]));
+      this.rotations.set(a, plans);
+    }
+    return plans.get(l)!;
+  }
 
   playback(scene: Animation, actor: Actor) {
     const cached = this.plays.get(actor);
@@ -84,6 +108,7 @@ export class Renderer {
       let layer = this.layers.get(l);
       if (limb) {
         layer = drawLimb(new Raster(p.width, p.height), p.palette, p.rig![l.name], limb);
+        correctLimb(layer, p.palette, p.rig![l.name], limb);
       } else if (!layer) {
         layer = paint(new Raster(p.width, p.height), p.palette, l.ops);
         if (this.cachedPixels + layer.data.length <= 12_000_000) {
@@ -92,10 +117,13 @@ export class Renderer {
         }
       }
       const ops = a.layerCels?.[l.name]?.[i];
-      if (ops?.length) {
+      const shade = a.subpixel?.some((s) => s.layer === l.name);
+      if (ops?.length || shade) {
         const patched = layer.copy();
         patched.clipped = layer.clipped;
-        layer = paint(patched, p.palette, ops);
+        if (ops?.length) paint(patched, p.palette, ops);
+        if (shade) applySubpixel(patched, p.palette, a, i, l.name);
+        layer = patched;
       }
       const bone = rig.layers.get(l.name);
       const pivot = bone?.pivot ?? l.pivot ?? [p.width >> 1, p.height >> 1];
@@ -106,7 +134,9 @@ export class Renderer {
           : pose;
       const before = img.clipped;
       if (owners) img.owner = id + 1;
-      if (angle) img.blit(layer.rotated(angle, pivot, x, y), 0, 0);
+      if (angle && l.rotation === "stable")
+        img.blit(this.rotation(p, key, l).rotate(layer, i, pivot, x, y, l.protect), 0, 0);
+      else if (angle) img.blit(layer.rotated(angle, pivot, x, y), 0, 0);
       else img.blit(layer, x, y);
       if (img.clipped > before) img.clippedSources.add(p.id + "/" + l.name);
     }
