@@ -47,7 +47,7 @@ export const keys = z.strictObject({
   interpolation: z.enum(["linear", "smooth", "step"]).optional(),
 });
 const channels = z.record(name, z.array(coord).min(2).max(3));
-const savedPose = z.strictObject({ bones: channels, ik: channels, fk: channels });
+const savedPose = z.strictObject({ bones: channels, ik: channels, fk: channels, ends: channels.optional() });
 export const limb = z.strictObject({
   parent: name,
   kind: z.enum(["arm", "leg"]),
@@ -241,8 +241,8 @@ function validateBones(p: Project, names: Set<string>, driven: Set<string>) {
   }
   if (Object.keys(p.poses ?? {}).length > 128) throw Error("At most 128 saved poses");
   for (const pose of Object.values(p.poses ?? {}))
-    for (const group of ["bones", "ik", "fk"] as const)
-      for (const k of Object.keys(pose[group]))
+    for (const group of ["bones", "ik", "fk", "ends"] as const)
+      for (const k of Object.keys(pose[group] ?? {}))
         if (!(group === "bones" ? p.bones : p.rig)?.[k]) throw Error("Unknown pose channel " + k);
   return bound;
 }

@@ -1,8 +1,10 @@
 import { animate, clip, type Project, type Keys, type SavedPose, type Limb } from "./model.js";
 import { rad, sample } from "./bones.js";
-import { joints } from "./limbs.js";
+import { joints, type JointPose } from "./limbs.js";
 import { motion } from "./motion.js";
 import { Renderer } from "./render.js";
+
+const endpoint = (l: JointPose) => [...l.end, Math.round(l.angle)];
 
 export function capture(p: Project, key: string, frame: number, name: string, replace = false) {
   if (p.poses?.[name] && !replace) throw Error("Pose already exists. Set replace to update it.");
@@ -12,15 +14,17 @@ export function capture(p: Project, key: string, frame: number, name: string, re
     throw Error("Capture a keyed skeleton clip or base pose");
   const state = joints(p, key, frame),
     pose: SavedPose = { bones: {}, ik: {}, fk: {} };
-  for (const [k, b] of state.bones) pose.bones[k] = b.local.map(Math.round);
+  for (const k of Object.keys(p.bones ?? {}))
+    pose.bones[k] = state.bones.get(k)?.local.map(Math.round) ?? [0, 0, 0];
   for (const [k, l] of state.limbs)
     if (l) {
       const fk = a.keys?.fk?.[k];
-      if (fk && l.fk)
+      if (fk && l.fk) {
         pose.fk[k] = sample(a.durations, frame, fk, a.keys?.interpolation, true).map(Math.round);
-      else pose.ik[k] = [...l.end, Math.round(l.angle)];
+        (pose.ends ??= {})[k] = endpoint(l);
+      } else pose.ik[k] = endpoint(l);
     }
-  if (!state.bones.size && !state.limbs.size) throw Error("No skeleton pose to capture");
+  if (!Object.keys(pose.bones).length && !state.limbs.size) throw Error("No skeleton pose to capture");
   (p.poses ??= {})[name] = pose;
 }
 
@@ -32,22 +36,39 @@ export function insertPoses(
   patch?: Keys,
   replace = false,
 ) {
+  const prev = replace ? undefined : p.animations[animation]?.keys;
   const curves: Keys = {};
   const used = new Set<number>();
-  for (const { frame, pose } of stamps) {
+  const useIK = new Set(Object.keys(prev?.ik ?? {}));
+  const poses = stamps.map(({ frame, pose }) => {
     const snapshot = p.poses?.[pose];
     if (!snapshot) throw Error("Unknown saved pose " + pose);
     if (used.has(frame)) throw Error("Two saved poses at frame " + frame);
     used.add(frame);
+    for (const k of Object.keys(snapshot.ik)) useIK.add(k);
+    return { frame, snapshot };
+  });
+  // Angles and absolute targets cannot share a curve. Use the actual wrist or
+  // ankle at each FK key when a clip combines both kinds of pose.
+  for (const { frame, snapshot } of poses) {
     for (const group of ["bones", "ik", "fk"] as const)
       for (const [k, values] of Object.entries(snapshot[group])) {
-        const paths = (curves[group] ??= {});
-        const path = (paths[k] ??= structuredClone(
-          replace ? [] : (p.animations[animation]?.keys?.[group]?.[k] ?? []),
-        ));
+        if (group === "bones" ? patch?.bones?.[k] : patch?.ik?.[k] || patch?.fk?.[k]) continue;
+        const convert = group === "fk" && useIK.has(k);
+        const target = convert ? "ik" : group;
+        const value = convert ? snapshot.ends?.[k] : values;
+        if (!value) throw Error("Re-save the FK pose to combine it with IK: " + k);
+        const paths = (curves[target] ??= {});
+        if (!paths[k] && target === "ik" && prev?.fk?.[k])
+          paths[k] = prev.fk[k].map(([i]) => {
+            const joint = joints(p, animation, i).limbs.get(k);
+            if (!joint) throw Error("Cannot convert hidden limb " + k);
+            return [i, ...endpoint(joint)];
+          });
+        const path = (paths[k] ??= structuredClone(prev?.[target]?.[k] ?? []));
         const i = path.findIndex((v) => v[0] === frame);
         if (i >= 0) path.splice(i, 1);
-        path.push([frame, ...values]);
+        path.push([frame, ...value]);
         path.sort((a, b) => a[0] - b[0]);
       }
   }

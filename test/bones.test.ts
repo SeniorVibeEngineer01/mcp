@@ -244,6 +244,58 @@ test("pose library stamps snapshots, supports clip updates and rejects conflicti
   assert.deepEqual(r.frame(p, "again", 1).data, r.frame(p, "lift", 0).data);
 });
 
+test("rest, FK and IK poses combine in either order and explicit limb curves take priority", () => {
+  const p = puppet();
+  capture(p, "base", 0, "rest");
+  animate(p, "wave", {
+    durations: [90, 90, 90],
+    keys: {
+      fk: {
+        hand: [
+          [0, -30, 45],
+          [2, -60, 75],
+        ],
+      },
+      bones: {
+        chest: [
+          [0, 0, 0, -15],
+          [2, 0, 0, 15],
+        ],
+      },
+    },
+  });
+  capture(p, "wave", 2, "up");
+  const raised = joints(p, "wave", 2).limbs.get("hand")!.end;
+  for (const stamps of [
+    [
+      { frame: 0, pose: "up" },
+      { frame: 2, pose: "rest" },
+    ],
+    [
+      { frame: 2, pose: "rest" },
+      { frame: 0, pose: "up" },
+    ],
+  ]) {
+    animate(p, "combo", { durations: [90, 90, 90], keys: insertPoses(p, "combo", stamps, {}, true) }, true);
+    validate(p, () => p);
+    assert.deepEqual(joints(p, "combo", 0).limbs.get("hand")!.end, raised);
+    assert.deepEqual(joints(p, "combo", 2).limbs.get("hand")!.end, [23, 25]);
+    assert.equal(joints(p, "combo", 2).bones.get("chest")!.angle, 0);
+    const fk = { hand: [[0, 0, 10]] };
+    animate(p, "combo", { keys: insertPoses(p, "combo", stamps, { fk }) });
+    assert.deepEqual(p.animations.combo.keys!.fk, fk);
+    assert.equal(p.animations.combo.keys!.ik?.hand, undefined);
+  }
+  animate(p, "wave", { keys: insertPoses(p, "wave", [{ frame: 1, pose: "rest" }]) });
+  assert.equal(p.animations.wave.keys!.ik!.hand.length, 3);
+  assert.deepEqual(joints(p, "wave", 2).limbs.get("hand")!.end, raised);
+  const simple = puppet();
+  delete simple.rig;
+  delete simple.animations.base.targets;
+  capture(simple, "base", 0, "neutral");
+  assert.deepEqual(simple.poses!.neutral.bones.chest, [0, 0, 0]);
+});
+
 test("retarget respects new bone names, scale, unequal limb lengths and locked ground contacts", () => {
   const p = puppet(),
     dst = puppet();
