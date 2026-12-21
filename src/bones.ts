@@ -6,7 +6,7 @@ export type BonePose = Transform & { local: number[]; limited: boolean };
 export const rad = Math.PI / 180;
 export const clamp = (angle: number, range?: Point) =>
   range ? Math.min(range[1], Math.max(range[0], angle)) : angle;
-const shortest = (delta: number) => ((((delta + 180) % 360) + 360) % 360) - 180;
+export const shortest = (delta: number) => ((((delta + 180) % 360) + 360) % 360) - 180;
 
 // The distance along an arc depends on elapsed milliseconds, including across the loop seam.
 export function sample(

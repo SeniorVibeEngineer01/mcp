@@ -111,10 +111,10 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
     if (
       pose &&
       parent.visible !== false &&
-      included(parent, animation) &&
+      included(parent, animation, a, frame) &&
       layer &&
       layer.visible !== false &&
-      included(layer, animation)
+      included(layer, animation, a, frame)
     ) {
       const [dx, dy, degrees = 0] = pose;
       const pivot: Point = parent.pivot ?? [p.width >> 1, p.height >> 1];

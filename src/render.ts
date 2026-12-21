@@ -75,7 +75,7 @@ export class Renderer {
     const img = new Raster(p.width, p.height, owners);
     const rig = joints(p, key, i, anchors);
     for (const [id, l] of p.layers.entries()) {
-      if (!included(l, key) || (solo ? l.name !== solo : l.visible === false)) continue;
+      if (!included(l, key, a, i) || (solo ? l.name !== solo : l.visible === false)) continue;
       const limb = rig.limbs.get(l.name),
         held = rig.props.get(l.name);
       if (limb === null || held === null) continue;

@@ -33,6 +33,7 @@ import { inspectClip, Reviews } from "./review.js";
 import { joints } from "./limbs.js";
 import { capture, compressTargets, insertPoses, transfer } from "./library.js";
 import { gait, gaitOptions } from "./gait.js";
+import { transition, transitionOptions } from "./transition.js";
 import { budget, frameChoice, planTiming, previewFrames, times, timing } from "./timing.js";
 
 const store = new Store(process.argv[2] ?? "artwork");
@@ -363,6 +364,18 @@ function createServer() {
       replace: z.boolean().optional(),
     },
     (a) => changed(store.change(a.project, (p) => transfer(store.load(a.sourceProject), p, a))),
+  );
+  tool(
+    "transition",
+    "Join two sprite clips from the same project in a new editable animation. Blends tracks, bone angles, limbs and steps, not pixels. frames+ms or durationMs apply to each bridge (default 4 in-betweens). Includes a return bridge unless loop=false. Use bridgeOnly for just the endpoint poses and blend. Review before export.",
+    { project: id, animation: name, ...transitionOptions },
+    ({ project, animation, ...options }) => {
+      let spans;
+      const p = store.change(project, (p) => {
+        spans = transition(p, animation, options);
+      });
+      return { data: { ...summary(p), transition: spans } };
+    },
   );
   tool(
     "compose_scene",

@@ -104,6 +104,7 @@ export const actor = z.strictObject({
 });
 const animation = z.strictObject({
   durations: z.array(duration).min(1).max(180),
+  layerSources: z.array(name).min(1).max(180).optional(),
   tracks,
   cels,
   layerCels: layerCels.optional(),
@@ -151,8 +152,10 @@ export function clip(p: Project, key: string) {
   return a;
 }
 
-export function included(layer: Layer, key: string) {
-  return !layer.onlyIn?.length || layer.onlyIn.includes(key);
+export function included(layer: Layer, key: string, a?: Animation, i = 0) {
+  return (
+    !layer.onlyIn?.length || layer.onlyIn.includes(key) || layer.onlyIn.includes(a?.layerSources?.[i] ?? key)
+  );
 }
 
 export function setLayers(p: Project, layers: Layer[], replace = false) {
@@ -172,6 +175,7 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
   const durations = patch.durations ?? prev?.durations;
   if (!durations) throw Error("Set frame count or durations for a new animation");
   const actors = patch.actors ?? prev?.actors;
+  const layerSources = patch.layerSources ?? prev?.layerSources;
   const ground = patch.ground ?? prev?.ground;
   const targets = { ...prev?.targets, ...patch.targets };
   const keyed = prev?.keys || patch.keys ? mergeKeys(prev?.keys, patch.keys) : undefined;
@@ -191,6 +195,7 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
     tracks: { ...prev?.tracks, ...patch.tracks },
     cels: { ...prev?.cels, ...patch.cels },
     ...(actors ? { actors } : {}),
+    ...(layerSources ? { layerSources } : {}),
     ...(ground ? { ground } : {}),
     ...(keyed ? { keys: keyed } : {}),
     ...(Object.keys(targets).length ? { targets } : {}),
@@ -321,6 +326,8 @@ export function validate(p: Project, load: (id: string) => Project) {
   for (const l of p.layers) paint(new Raster(p.width, p.height), p.palette, l.ops);
   for (const a of Object.values(p.animations)) {
     const n = a.durations.length;
+    if (a.layerSources && a.layerSources.length !== n)
+      throw Error("Keep the transition length or regenerate it");
     if (a.ground && a.ground.y >= p.height) throw Error("Ground must be inside the canvas");
     validateKeys(p, a, bound);
     const active = new Set([

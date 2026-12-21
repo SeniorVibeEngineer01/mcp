@@ -133,7 +133,18 @@ function verify(i: number, log: Call[], out: string) {
         "Missing " + tool,
       );
   check.ok(
-    successful.some((c) => ["create_project", "edit", "draw", "animate", "compose_scene"].includes(c.tool)),
+    successful.some((c) =>
+      [
+        "create_project",
+        "edit",
+        "draw",
+        "animate",
+        "compose_scene",
+        "transition",
+        "gait",
+        "retarget",
+      ].includes(c.tool),
+    ),
     "No MCP changes",
   );
   const exports = successful.filter((c) => c.tool === "export").flatMap((c) => c.result ?? []);

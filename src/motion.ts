@@ -196,7 +196,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         detached.push(i);
       if (
         prop &&
-        included(prop, key) &&
+        included(prop, key, a, i) &&
         (prop.visible === false || !touches(renderer.frame(p, key, i, prop.name), pose.end))
       )
         grip.push(i);

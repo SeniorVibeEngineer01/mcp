@@ -283,6 +283,20 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   const batchResult = await call("export", final);
   assert.equal(batchResult.data.length, 2);
   assert.ok(batchResult.data.every((c: { reviewed: boolean }) => c.reviewed));
+  const joined = await call("transition", {
+    project: "bote",
+    animation: "tempo",
+    from: "gehen",
+    to: "shortstep",
+    frames: 4,
+    ms: 60,
+  });
+  assert.equal(joined.data.transition.frames, 32);
+  const tempo = { project: "bote", animations: ["tempo"] };
+  const checked = await call("review", tempo);
+  assert.equal(checked.data.tempo.frames, 32);
+  assert.equal((await call("export", tempo)).data[0].frames, 32);
+  await call("transition", { project: "bote", animation: "tempo", from: "gehen", to: "unknown" }, true);
   assert.deepEqual([...catalog], []);
   const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
   const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));
