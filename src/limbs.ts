@@ -4,7 +4,17 @@ import { travel } from "./timing.js";
 import { footPixels, rolledFoot, soleOffset, tipPixels, type FootPose } from "./feet.js";
 export { soleOffset, tipPixels } from "./feet.js";
 
-import { clamp, rad, rounded, sample, skeletonPose, transform, type Point, type Transform } from "./bones.js";
+import {
+  activeCurves,
+  clamp,
+  rad,
+  rounded,
+  sample,
+  skeletonPose,
+  transform,
+  type Point,
+  type Transform,
+} from "./bones.js";
 type Chain = Pick<Limb, "upper" | "lower" | "bend" | "swing" | "flex" | "softness">;
 export type JointPose = {
   root: Point;
@@ -150,14 +160,14 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
       if (fk && !lock)
         joint = forward(
           root,
-          sample(a.durations, frame, fk, a.keys?.interpolation, true, a.keys?.curves?.fk?.[key]),
+          sample(a.durations, frame, fk, a.keys?.interpolation, true, activeCurves(a)?.fk?.[key]),
           def,
           t.angle,
         );
       else {
         const rest = p.animations.base.targets?.[key]?.[0];
         const target = ik
-          ? sample(a.durations, frame, ik, a.keys?.interpolation, false, a.keys?.curves?.ik?.[key])
+          ? sample(a.durations, frame, ik, a.keys?.interpolation, false, activeCurves(a)?.ik?.[key])
           : (targets?.[frame % targets.length] ??
             (rest ? rounded(transform(t, [rest[0], rest[1]])) : undefined));
         if (!lock && !target) throw Error("Missing rest or targets for " + key);

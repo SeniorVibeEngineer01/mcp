@@ -140,6 +140,22 @@ test("Roll angles stay stepped in the pose sheet and follow the same interpolati
   assert.deepEqual(angles().slice(0, 5), [-20, -7, 5, 13, 20]);
   assert.equal(angles()[14], -5);
 });
+test("Revising a breakdown holds the new pose and restores channel easings when tweened again", () => {
+  const p = fixture();
+  posePlan(p, "loop", { stage: "block", main, frames: 16 });
+  posePlan(p, "loop", { stage: "tween" });
+  animate(p, "loop", {
+    keys: { curves: { bones: { chest: [{ ease: "linear" }, { frame: 4, ease: "step" }] } } },
+  });
+  const x = (frame: number) => joints(p, "loop", frame).bones.get("chest")!.origin[0];
+  assert.equal(x(1), 13);
+  posePlan(p, "loop", { stage: "breakdown", breakdowns: [{ frame: 2, pose: "back" }] });
+  assert.equal(x(1), 12);
+  assert.equal(x(3), 8);
+  posePlan(p, "loop", { stage: "tween", interpolation: "smooth" });
+  assert.equal(x(3), 12);
+  assert.equal(x(5), 16);
+});
 test("Many breakdowns leave a dedicated sheet containing all main poses", () => {
   const p = fixture();
   posePlan(p, "loop", { stage: "block", main, frames: 32 });

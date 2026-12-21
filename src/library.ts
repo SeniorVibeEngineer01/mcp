@@ -7,7 +7,7 @@ import {
   type SavedPose,
   type Limb,
 } from "./model.js";
-import { rad, sample, transform, type Transform } from "./bones.js";
+import { activeCurves, rad, sample, transform, type Transform } from "./bones.js";
 import { joints, track, type JointPose } from "./limbs.js";
 import { rolledFoot } from "./feet.js";
 import { motion } from "./motion.js";
@@ -31,9 +31,14 @@ export function capture(p: Project, key: string, frame: number, name: string, re
       if (l.foot) (pose.roll ??= {})[k] = l.foot.angle;
       const fk = a.keys?.fk?.[k];
       if (fk && l.fk) {
-        pose.fk[k] = sample(a.durations, frame, fk, a.keys?.interpolation, true, a.keys?.curves?.fk?.[k]).map(
-          Math.round,
-        );
+        pose.fk[k] = sample(
+          a.durations,
+          frame,
+          fk,
+          a.keys?.interpolation,
+          true,
+          activeCurves(a)?.fk?.[k],
+        ).map(Math.round);
         (pose.ends ??= {})[k] = endpoint(l);
       } else pose.ik[k] = endpoint(l);
     }
@@ -275,7 +280,7 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
     const to = opt.boneMap?.[from] ?? from;
     if (!dst.bones?.[to] || named.has(to)) throw Error("Missing or repeated destination bone " + to);
     named.add(to);
-    const segments = a.keys.curves?.bones?.[from];
+    const segments = activeCurves(a)?.bones?.[from];
     if (segments) {
       const shape = structuredClone(segments);
       for (const s of shape)
@@ -335,7 +340,7 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
     if (a.keys.fk?.[from]) {
       delete keys.ik![to];
       keys.fk![to] = structuredClone(a.keys.fk[from]);
-      const segments = a.keys.curves?.fk?.[from];
+      const segments = activeCurves(a)?.fk?.[from];
       if (segments) ((keys.curves ??= {}).fk ??= {})[to] = structuredClone(segments);
     } else
       keys.ik![to] =

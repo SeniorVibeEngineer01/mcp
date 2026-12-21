@@ -3,7 +3,7 @@ import { joinSubpixel } from "./subpixel.js";
 import { rolledFoot } from "./feet.js";
 import { animate, clip, index, name, type Animation, type Project, type Keys } from "./model.js";
 import { joints, soleOffset, track } from "./limbs.js";
-import { sample, shortest } from "./bones.js";
+import { activeCurves, sample, shortest } from "./bones.js";
 import { times, timing } from "./timing.js";
 
 export const transitionOptions = {
@@ -155,7 +155,7 @@ export function transition(p: Project, key: string, options: Options) {
             v.a.keys!.fk![k],
             v.a.keys!.interpolation,
             true,
-            v.a.keys?.curves?.fk?.[k],
+            activeCurves(v.a)?.fk?.[k],
           )
         : [...(joint.requested ?? joint.end), joint.angle];
     };

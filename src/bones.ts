@@ -33,6 +33,12 @@ function progress(t: number, ease: Segment["ease"]) {
   return cubic(0, y1, y2, 1, (lo + hi) / 2);
 }
 
+// Stepped pose planning temporarily suspends channel overrides. Keep the
+// original curves intact so a new tween restores the animator's timing.
+export function activeCurves(a: Animation) {
+  return a.posePlan && a.posePlan.stage !== "tween" ? undefined : a.keys?.curves;
+}
+
 // Spatial control points are independent of timing, including across the loop seam.
 export function sample(
   durations: number[],
@@ -95,7 +101,7 @@ export function skeletonPose(p: Project, a: Animation, frame: number) {
     visiting.add(k);
     const path = a.keys?.bones?.[k];
     const local = path
-      ? sample(a.durations, i, path, a.keys?.interpolation, false, a.keys?.curves?.bones?.[k])
+      ? sample(a.durations, i, path, a.keys?.interpolation, false, activeCurves(a)?.bones?.[k])
       : [0, 0, 0];
     const pivot = def.pivot;
     let origin: Point = [pivot[0] + local[0], pivot[1] + local[1]],
