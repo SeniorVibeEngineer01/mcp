@@ -153,3 +153,40 @@ Am 21. Dezember 2026 bestand `gpt-6.2-sol` mit Reasoning `medium` alle elf feste
 - **Technischer Auftrag.** Mit ausdrücklich vorgegebenen Werkzeugen animierte Sol den Laternenlotsen vom Winken zur Verbeugung und zurück. Beide Füße blieben in allen 32 Bildern am Steg. Am Schleifenübergang stimmte die Pose pixelgenau. Sol erstellte alle Grafiken, Korrekturen und in einer eigenen Sitzung die lokale Vergleichsseite `runs/sol-flow/vergleich.html` mit zehn Animationen.
 
 Die Kontrolle umfasste 43 neue Exporte mit 689 Bildern und die Offline-Player. Auch alle 1.106 Bilder der 58 älteren Exporte und ihre Bildzeiten stimmen mit der aktualisierten Engine überein. `review` dokumentiert die geprüfte Fassung. Ob die Bewegung natürlich aussieht, bleibt eine visuelle Beurteilung.
+
+## Gelenke, verknüpfte Clips und Blindvergleich
+
+Sol (`gpt-6.2-sol`, Reasoning `medium`) erstellte alle Grafiken, Animationen und Korrekturen selbst. Der steuernde Agent entwickelte die Werkzeuge, startete die Tests und prüfte die Ergebnisse. Die Zeitwerte summieren die einzelnen Codex-Sitzungen. Die Eingabe enthält die vom Cache abgedeckten Tokens.
+
+| Auftrag | Sekunden | MCP-Aufrufe | Davon Fehler | Eingabe | Ausgabe |
+|---|---:|---:|---:|---:|---:|
+| Elf feste Aufgaben zuvor | 1.072,1 | 206 | 4 | 3.316.384 | 41.454 |
+| Elf feste Aufgaben jetzt, erfolgreiche Versuche | 1.280,3 | 250 | 7 | 3.978.176 | 50.121 |
+| Elf feste Aufgaben jetzt, einschließlich Fehlversuch | 1.460,5 | 327 | 7 | 4.753.840 | 57.026 |
+| Vier Kurierinnen zuvor | 648,9 | 79 | 8 | 2.326.354 | 26.188 |
+| Vier Kurierinnen jetzt | 655,4 | 108 | 5 | 2.350.687 | 25.666 |
+| Hafen mit technischen Vorgaben | 123,7 | 33 | 1 | 355.453 | 4.676 |
+
+**Feste Aufgaben.** Zehn der elf Aufgaben bestanden im ersten Versuch. Bei Sprint und Sprung veränderte Sol nach mehreren `undo` den bestehenden Gang und meldete ihn irrtümlich als unverändert. Die unabhängige Prüfung fand 1.876 abweichende Pixel in elf Bildern. Der neue Versuch begann beim letzten geprüften Projekt ohne Korrekturhinweise. Die fünf Standardaufgaben, vier Gliedmaßenaufgaben und zwei Skelettaufgaben waren danach vollständig. Der zusätzliche Aufwand ist in der Tabelle sichtbar. Die später ergänzte Option `compare` mit `sessionStart: true` erkannte beim Nachstellen den gesamten Unterschied und bestätigte die Wiederherstellung. Diese Option stand Sol im ursprünglichen Test noch nicht zur Verfügung.
+
+**Blindvergleich.** Für den gleichen kurzen Kurierinnenauftrag entstanden acht Projekte mit leerem Speicher außerhalb des Repositories. Pro Serverstand (`c96e857` und `fde9781`) gab es zwei Sitzungen ohne und zwei mit der identischen `AGENTS.md` von `c96e857`. Ein Vorlauf von 144,4 s blieb separat unter `runs/blind-alt`, weil der Testtreiber die Aufrufvermittlung der CLI fälschlich als zusätzliches Werkzeug wertete. Nach Korrektur startete die Messreihe neu. Kein Ergebnis aus der Messreihe wurde ersetzt.
+
+Vier neue Sol-Sitzungen bewerteten jeweils ein anonymes Paar anhand von 20 Zeitstichproben je GIF. Die Reihenfolge war zufällig und innerhalb jeder Bedingung ausgeglichen. Der neue Stand gewann drei von vier Vergleichen. Sol hob besonders die erkennbaren Gliedmaßen und den Wechsel in den Sprint hervor. Beim vierten Paar überzeugten Kniehub und Schleifenanschluss der älteren Fassung. Die Urteile beziehen sich auf Bildfolgen und einen einzigen Auftrag. Sie belegen keinen allgemeinen Qualitätsgewinn. Die vier Urteile benötigten zusammen 59.052 Eingabe- und 869 Ausgabetokens.
+
+In den vier neuen Clips waren 178 aufeinanderfolgende Standkontakte prüfbar, ohne erkannten Fußversatz. Bei den älteren Clips waren es 54 in einem Clip. Aus fehlenden Messungen folgt kein fehlerfreier Gang. In einem der neuen Clips gab es neun Hinweise auf kurze Richtungswechsel. Sol nutzte in drei der vier neuen Aufträge `transition` und benötigte insgesamt mehr Werkzeugaufrufe.
+
+**Hafen.** Der gesonderte Auftrag ohne Repository-Hinweise verlangte eine Handvariante, einen Ebenenwechsel, `mix_clips`, einen verknüpften Übergang, eine Schlüsselkorrektur und eine Prüfung vor dem Hintergrund. Die gespeicherten Abhängigkeiten verbinden Winken, Gehen mit Winken und den Wechsel zum Lauf. Beim Winkarm gab es in 40 Bildern keine Kontrastwarnung. Sol benannte die Knieunruhe im Lauf und den sichtbaren Positionssprung beim Szenenneustart. Die Szene ist keine nahtlose Schleife.
+
+**Kontrolle.** Der Abgleich von 33 Exporten mit 905 Bildern umfasste die gerenderten Pixel, PNG-Folgen, GIFs samt Zeiten, Spritesheets und die eingebetteten Bilddaten und Zeiten der Player. Auch die 1.106 PNGs und Bildzeiten aus 58 früheren Exporten blieben identisch. Sol schrieb den lokalen HTML-Bericht `runs/autonomy-extra/bericht.html` in einer eigenen Sitzung anhand der Messwerte und vorhandenen Dateien. Im Blindvergleich `runs/blind-urteil/vergleich.html` laufen die vollständigen GIFs. Beide Seiten wurden in Chrome offline auf schmalen und breiten Bildschirmen geprüft. Die lokalen Dateien werden nicht eingecheckt.
+
+### Blindvergleich wiederholen
+
+Baue beide Serverstände getrennt und verwende für beide denselben Pfad zur gewünschten `AGENTS.md`. Ersetze die Platzhalter durch lokale Pfade und freie Laufnamen.
+
+```text
+npm run test:blind -- <lauf-alt> courier 2 <alter-server.js> <AGENTS.md>
+npm run test:blind -- <lauf-neu> courier 2 <neuer-server.js> <AGENTS.md>
+npm run test:judge -- <vergleich> <lauf-alt> <lauf-neu>
+```
+
+Wählbar sind `courier`, `ninja` und `knight` mit zwei bis zehn Wiederholungen je Bedingung. Bei mehreren Clips zählt der geprüfte Clip mit den meisten Bildern im letzten erfolgreichen Export. Fehlende Ergebnisse bleiben im Protokoll sichtbar. Die Dateien stehen unter `runs/<vergleich>/votes.json` und `runs/<vergleich>/vergleich.html`.
