@@ -27,6 +27,27 @@ export const index = z.int().min(0).max(179);
 export const duration = z.int().min(20).max(5000).multipleOf(10);
 const pose = z.union([z.array(coord).min(2).max(3), z.literal(false)]);
 export const tracks = z.record(name, z.array(pose).min(1).max(180));
+export const bones = z.record(
+  name,
+  z.strictObject({
+    pivot: point,
+    parent: name.optional(),
+    layers: z.array(name).max(64).optional(),
+    limit: point.optional(),
+    lag: z.int().min(0).max(179).optional(),
+    drag: z.number().min(-20).max(20).optional(),
+  }),
+);
+const curves = z.record(name, z.array(z.array(coord).min(3).max(4)).min(1).max(180));
+export const keys = z.strictObject({
+  bones: curves.optional(),
+  ik: curves.optional(),
+  fk: curves.optional(),
+  locks: z.record(name, z.array(z.strictObject({ start: index, end: index, x: coord })).max(90)).optional(),
+  interpolation: z.enum(["linear", "smooth", "step"]).optional(),
+});
+const channels = z.record(name, z.array(coord).min(2).max(3));
+const savedPose = z.strictObject({ bones: channels, ik: channels, fk: channels });
 export const limb = z.strictObject({
   parent: name,
   kind: z.enum(["arm", "leg"]),
@@ -43,6 +64,9 @@ export const limb = z.strictObject({
     .regex(/^[A-Za-z0-9.]+(\/[A-Za-z0-9.]+)*$/)
     .optional(),
   held: name.optional(),
+  socket: name.optional(),
+  swing: point.optional(),
+  flex: point.optional(),
 });
 export const rig = z.record(name, limb);
 export const targets = z.record(name, z.array(z.array(coord).min(2).max(3)).min(1).max(180));
@@ -74,6 +98,7 @@ const animation = z.strictObject({
   actors: z.array(actor).max(16).optional(),
   targets: targets.optional(),
   ground: ground.optional(),
+  keys: keys.optional(),
 });
 export const projectSchema = z.strictObject({
   version: z.literal(1),
@@ -83,6 +108,8 @@ export const projectSchema = z.strictObject({
   palette,
   layers: z.array(layer).max(64),
   rig: rig.optional(),
+  bones: bones.optional(),
+  poses: z.record(name, savedPose).optional(),
   animations: z.record(name, animation),
 });
 export type Project = z.infer<typeof projectSchema>;
@@ -90,6 +117,8 @@ export type Animation = z.infer<typeof animation>;
 export type Actor = z.infer<typeof actor>;
 export type Layer = z.infer<typeof layer>;
 export type Limb = z.infer<typeof limb>;
+export type Keys = z.infer<typeof keys>;
+export type SavedPose = z.infer<typeof savedPose>;
 
 export function newProject(
   input: Pick<Project, "id" | "width" | "height" | "palette"> & { layers?: Layer[] },
@@ -133,6 +162,14 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
   const actors = patch.actors ?? prev?.actors;
   const ground = patch.ground ?? prev?.ground;
   const targets = { ...prev?.targets, ...patch.targets };
+  const keyed = prev?.keys || patch.keys ? mergeKeys(prev?.keys, patch.keys) : undefined;
+  for (const k of Object.keys(patch.targets ?? {})) {
+    if (patch.keys?.ik?.[k] || patch.keys?.fk?.[k]) throw Error("Choose one of targets, ik or fk for " + k);
+    if (keyed?.ik) delete keyed.ik[k];
+    if (keyed?.fk) delete keyed.fk[k];
+  }
+  for (const k of [...Object.keys(patch.keys?.ik ?? {}), ...Object.keys(patch.keys?.fk ?? {})])
+    delete targets[k];
   const patches = { ...prev?.layerCels };
   for (const [layer, frames] of Object.entries(patch.layerCels ?? {})) {
     patches[layer] = { ...patches[layer], ...frames };
@@ -143,9 +180,104 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
     cels: { ...prev?.cels, ...patch.cels },
     ...(actors ? { actors } : {}),
     ...(ground ? { ground } : {}),
+    ...(keyed ? { keys: keyed } : {}),
     ...(Object.keys(targets).length ? { targets } : {}),
     ...(Object.keys(patches).length ? { layerCels: patches } : {}),
   };
+}
+
+// A channel update replaces its full curve. Other bones and limbs stay untouched.
+function mergeKeys(prev?: Keys, patch?: Keys): Keys {
+  const result: Keys = structuredClone({ ...prev, ...patch });
+  for (const channel of ["bones", "ik", "fk", "locks"] as const) {
+    if (prev?.[channel] && patch?.[channel])
+      Object.assign(result, { [channel]: { ...prev[channel], ...patch[channel] } });
+  }
+  for (const k of Object.keys(patch?.ik ?? {})) {
+    if (patch?.fk?.[k]) throw Error("Choose ik or fk for " + k);
+    if (result.fk) {
+      result.fk = { ...result.fk };
+      delete result.fk[k];
+    }
+  }
+  for (const k of Object.keys(patch?.fk ?? {}))
+    if (result.ik) {
+      result.ik = { ...result.ik };
+      delete result.ik[k];
+    }
+  return result;
+}
+
+function range(bounds: number[] | undefined, k: string, min = -180, max = 180) {
+  if (bounds && (bounds[0] > bounds[1] || bounds[0] < min || bounds[1] > max))
+    throw Error("Invalid angle range: " + k);
+}
+
+function validateBones(p: Project, names: Set<string>, driven: Set<string>) {
+  const bound = new Set<string>(),
+    bones = p.bones ?? {};
+  if (Object.keys(bones).length > 96) throw Error("At most 96 bones");
+  for (const [key, b] of Object.entries(bones)) {
+    const seen = new Set<string>();
+    for (let k: string | undefined = key; k; k = bones[k].parent) {
+      if (!Object.hasOwn(bones, k)) throw Error("Unknown bone " + k);
+      if (seen.has(k)) throw Error("Bone cycle at " + k);
+      seen.add(k);
+    }
+    if (b.pivot[0] < 0 || b.pivot[0] >= p.width || b.pivot[1] < 0 || b.pivot[1] >= p.height)
+      throw Error("Bone pivot outside canvas: " + key);
+    range(b.limit, key);
+    if ((b.drag || b.lag) && !b.parent) throw Error("Secondary motion requires parent: " + key);
+    for (const l of b.layers ?? []) {
+      if (!names.has(l) || driven.has(l) || bound.has(l))
+        throw Error("Bone layer must exist and have exactly one driver: " + l);
+      bound.add(l);
+    }
+  }
+  for (const [k, l] of Object.entries(p.rig ?? {})) {
+    range(l.swing, k);
+    range(l.flex, k, 0);
+    if (l.socket && !bones[l.socket]) throw Error("Unknown socket bone: " + l.socket);
+  }
+  if (Object.keys(p.poses ?? {}).length > 128) throw Error("At most 128 saved poses");
+  for (const pose of Object.values(p.poses ?? {}))
+    for (const group of ["bones", "ik", "fk"] as const)
+      for (const k of Object.keys(pose[group]))
+        if (!(group === "bones" ? p.bones : p.rig)?.[k]) throw Error("Unknown pose channel " + k);
+  return bound;
+}
+
+function validateKeys(p: Project, a: Animation, bound: Set<string>) {
+  const keys = a.keys;
+  if (!keys) return;
+  const n = a.durations.length;
+  for (const l of bound) if (a.tracks[l]) throw Error("Use bone keys instead of tracks on bound layer " + l);
+  for (const group of ["bones", "ik", "fk"] as const)
+    for (const [k, path] of Object.entries(keys[group] ?? {})) {
+      if (!(group === "bones" ? p.bones : p.rig)?.[k]) throw Error("Unknown " + group + " channel: " + k);
+      if (group !== "bones" && (a.targets?.[k] || (keys.ik?.[k] && keys.fk?.[k])))
+        throw Error("Multiple limb drivers: " + k);
+      let last = -1;
+      for (const [frame] of path) {
+        if (frame <= last || frame >= n) throw Error("Keyframes must increase within the clip: " + k);
+        last = frame;
+      }
+    }
+  for (const [k, locks] of Object.entries(keys.locks ?? {})) {
+    if (!locks.length) continue;
+    if (!a.ground || p.rig?.[k]?.kind !== "leg") throw Error("Foot locks require a leg and ground: " + k);
+    if (!a.targets?.[k] && !keys.ik?.[k] && !keys.fk?.[k] && !p.animations.base.targets?.[k])
+      throw Error("Foot locks require rest or targets: " + k);
+    const used = new Set<number>();
+    for (const lock of locks) {
+      if (lock.start >= n || lock.end >= n) throw Error("Foot lock outside clip: " + k);
+      for (let i = lock.start; ; i = (i + 1) % n) {
+        if (used.has(i)) throw Error("Overlapping foot locks: " + k);
+        used.add(i);
+        if (i === lock.end) break;
+      }
+    }
+  }
 }
 
 export function validate(p: Project, load: (id: string) => Project) {
@@ -173,11 +305,20 @@ export function validate(p: Project, load: (id: string) => Project) {
   }
   for (const def of Object.values(p.rig ?? {}))
     if (driven.has(def.parent)) throw Error("Parent must be an independent layer: " + def.parent);
+  const bound = validateBones(p, names, driven);
   for (const l of p.layers) paint(new Raster(p.width, p.height), p.palette, l.ops);
   for (const a of Object.values(p.animations)) {
     const n = a.durations.length;
     if (a.ground && a.ground.y >= p.height) throw Error("Ground must be inside the canvas");
-    for (const k of Object.keys(a.targets ?? {})) {
+    validateKeys(p, a, bound);
+    const active = new Set([
+      ...Object.keys(a.targets ?? {}),
+      ...Object.keys(a.keys?.ik ?? {}),
+      ...Object.keys(a.keys?.fk ?? {}),
+      ...Object.keys(a.keys?.locks ?? {}).filter((k) => a.keys!.locks![k].length),
+      ...(a.keys ? Object.keys(p.animations.base.targets ?? {}).filter((k) => !a.tracks[k]) : []),
+    ]);
+    for (const k of active) {
       const def = p.rig?.[k];
       if (!def) throw Error("Define the limb with rig before setting targets: " + k);
       if (a.tracks[k] || (def.held && a.tracks[def.held]))

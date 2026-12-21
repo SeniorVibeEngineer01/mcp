@@ -71,8 +71,13 @@ export class Renderer {
         patched.clipped = layer.clipped;
         layer = paint(patched, p.palette, ops);
       }
-      const pivot = l.pivot ?? [p.width >> 1, p.height >> 1];
-      const [x, y, angle] = held ? [held.end[0] - pivot[0], held.end[1] - pivot[1], held.angle] : pose;
+      const bone = rig.layers.get(l.name);
+      const pivot = bone?.pivot ?? l.pivot ?? [p.width >> 1, p.height >> 1];
+      const [x, y, angle] = held
+        ? [held.end[0] - pivot[0], held.end[1] - pivot[1], held.angle]
+        : bone
+          ? [Math.round(bone.origin[0]) - pivot[0], Math.round(bone.origin[1]) - pivot[1], bone.angle]
+          : pose;
       const before = img.clipped;
       if (owners) img.owner = id + 1;
       if (angle) img.blit(layer.rotated(angle, pivot, x, y), 0, 0);

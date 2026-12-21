@@ -2,12 +2,20 @@ import { joints, solve, tipPixels, type JointPose } from "./limbs.js";
 import { clip, included, type Limb, type Project } from "./model.js";
 import { paint, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
+import { rounded } from "./bones.js";
 
 export function skeleton(img: Raster, p: Project, key: string, i: number) {
   const a = clip(p, key);
   const commands: string[] = [];
   if (a.ground) commands.push("line G 0 " + a.ground.y + " " + (img.w - 1) + " " + a.ground.y);
-  for (const [k, pose] of joints(p, key, i).limbs)
+  const state = joints(p, key, i);
+  for (const [k, b] of state.bones) {
+    const parent = p.bones![k].parent;
+    const point = rounded(b.origin).join(" ");
+    if (parent) commands.push("line B " + rounded(state.bones.get(parent)!.origin).join(" ") + " " + point);
+    commands.push("dot " + (b.limited ? "R" : "W") + " " + point);
+  }
+  for (const [k, pose] of state.limbs)
     if (pose) {
       const { root, joint, end } = pose;
       const c = p.rig![k].kind === "leg" ? "L" : "A";
@@ -15,12 +23,22 @@ export function skeleton(img: Raster, p: Project, key: string, i: number) {
         "line " + c + " " + [...root, ...joint, ...end].join(" "),
         "dot W " + root.join(" "),
         "dot J " + joint.join(" "),
-        "dot " + (pose.miss ? "R" : "T") + " " + end.join(" "),
+        "dot " + (pose.miss || pose.limited ? "R" : pose.locked ? "Y" : "T") + " " + end.join(" "),
       );
     }
   return paint(
     img,
-    { A: "ffba49", L: "69cbff", W: "ffffff", J: "ff73d8", T: "43ffb0", G: "91af97", R: "ff3030" },
+    {
+      B: "b69aff",
+      Y: "ffff46",
+      A: "ffba49",
+      L: "69cbff",
+      W: "ffffff",
+      J: "ff73d8",
+      T: "43ffb0",
+      G: "91af97",
+      R: "ff3030",
+    },
     commands,
   );
 }
@@ -100,8 +118,8 @@ function nearby(
         ty = y + dy;
       if (tx < side || tx + side >= p.width || ty < pad || ty + down >= bottom) continue;
       if (Math.hypot(tx - pose.root[0], ty - pose.root[1]) < reach * 0.25) continue;
-      const candidate = solve(pose.root, [tx, ty, pose.angle], def);
-      if (candidate.miss) continue;
+      const candidate = solve(pose.root, [tx, ty, pose.angle], def, pose.parentAngle);
+      if (candidate.miss || candidate.limited) continue;
       const [jx, jy] = candidate.joint;
       if (jx < pad || jx + pad >= p.width || jy < pad || jy + pad >= bottom) continue;
       const rotation = Math.max(0, ...neighbors.map((q) => turn(q, candidate)));
@@ -117,12 +135,18 @@ function nearby(
 
 export function motion(renderer: Renderer, p: Project, key: string) {
   const a = clip(p, key);
-  if (!a.targets) return undefined;
-  const poses = a.durations.map((_, i) => joints(p, key, i).limbs);
+  if (!a.targets && !a.keys) return undefined;
+  const states = a.durations.map((_, i) => joints(p, key, i));
+  const poses = states.map((s) => s.limbs);
+  const boneLimits: Record<string, number[]> = {};
+  states.forEach((s, i) => {
+    for (const [k, b] of s.bones) if (b.limited) (boneLimits[k] ??= []).push(i);
+  });
   const owners = a.durations.map((_, i) => renderer.layerIds(p, key, i));
   const supported = new Set<number>();
   const suggestions: { limb: string; frame: number; target: number[] }[] = [];
-  const result = Object.entries(a.targets).map(([k, targets]) => {
+  const result = [...poses[0].keys()].map((k) => {
+    const targets = a.targets?.[k];
     const def = p.rig![k];
     const prop = p.layers.find((l) => l.name === def.held);
     const id = p.layers.findIndex((l) => l.name === k) + 1;
@@ -130,6 +154,8 @@ export function motion(renderer: Renderer, p: Project, key: string) {
     const reachDown = Math.max(Math.floor(def.width / 2), ...tip.map((c) => c.y));
     const reachSide = Math.max(Math.floor(def.width / 2), ...tip.map((c) => Math.abs(c.x)));
     const unreachable: number[] = [],
+      limited: number[] = [],
+      lockMiss: number[] = [],
       abrupt: number[] = [],
       folded: number[] = [],
       occluded: number[] = [],
@@ -147,6 +173,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
       }
       const layer = renderer.frame(p, key, i, k);
       const [x, y] = pose.end;
+      if (pose.limited) limited.push(i);
       let drawn = 0,
         visible = 0;
       for (const c of tip) {
@@ -182,6 +209,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
           supported.add(i);
         }
         if (sole > a.ground.y) below.push(i);
+        if (pose.locked && (!contact || pose.locked[0] !== x || pose.locked[1] !== y)) lockMiss.push(i);
       }
     }
     const advance = a.ground?.advanceX;
@@ -195,8 +223,9 @@ export function motion(renderer: Renderer, p: Project, key: string) {
     const floor = def.kind === "leg" && a.ground ? a.ground.y : p.height;
     for (const i of new Set([...unreachable, ...folded, ...abrupt])) {
       if (suggestions.length >= 8) break;
-      const current = path[i],
-        target = targets[i % targets.length];
+      const current = path[i];
+      if (!current || current.fk || current.locked) continue;
+      const target = targets?.[i % targets.length] ?? [...current.end, Math.round(current.angle)];
       if (!current || contacts.includes(i) || (floor < p.height && target[1] + reachDown >= floor)) continue;
       const prev = path[(i + path.length - 1) % path.length],
         next = path[(i + 1) % path.length];
@@ -209,12 +238,29 @@ export function motion(renderer: Renderer, p: Project, key: string) {
     }
     return [
       k,
-      { unreachable, detached, grip, contacts, below, slip, hidden, abrupt, folded, occluded },
+      {
+        unreachable,
+        detached,
+        grip,
+        contacts,
+        below,
+        slip,
+        hidden,
+        abrupt,
+        folded,
+        occluded,
+        limited,
+        lockMiss,
+      },
     ] as const;
   });
   return {
     limbs: Object.fromEntries(result),
+    boneLimits: a.keys ? boneLimits : undefined,
     suggestions: suggestions.length ? suggestions : undefined,
-    airborne: a.ground ? poses.flatMap((_, i) => (supported.has(i) ? [] : [i])) : undefined,
+    airborne:
+      a.ground && [...poses[0].keys()].some((k) => p.rig![k].kind === "leg")
+        ? poses.flatMap((_, i) => (supported.has(i) ? [] : [i]))
+        : undefined,
   };
 }

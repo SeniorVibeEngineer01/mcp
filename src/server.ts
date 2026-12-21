@@ -28,7 +28,7 @@ import {
 import { editHelp, penHelp } from "./pixels.js";
 import { analyze, pixels, Renderer } from "./render.js";
 import { exportClip, preview } from "./export.js";
-import { rig, targets, ground } from "./model.js";
+import { rig, targets, ground, bones, keys } from "./model.js";
 import { motion } from "./motion.js";
 import { joints } from "./limbs.js";
 
@@ -58,6 +58,8 @@ function summary(p: Project) {
     layers: p.layers.map((l) => l.name),
     clips: Object.fromEntries(Object.entries(p.animations).map(([k, a]) => [k, a.durations.length])),
     limbs: p.rig && Object.keys(p.rig),
+    boneNames: p.bones && Object.keys(p.bones),
+    poses: p.poses && Object.keys(p.poses),
   };
 }
 type Response = { data: unknown; images?: Buffer[] };
@@ -179,11 +181,26 @@ function createServer() {
   tool(
     "rig",
     "Bind arms/legs for inverse kinematics. limbs is keyed by existing whole-limb layer names. parent is the moving torso layer, root=[x,y] shoulder/hip on its base art. upper/lower are lengths in px. bend right puts knee right for a downward limb, left for elbow. width is thickness in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. Optional tip is a centered / separated pixel grid for glove/boot. Optional held is a prop layer with a grip pivot. Set onlyIn on that layer for clip-specific props. Set rest to a map of absolute [x,y] wrist/ankle positions for the static base pose. For each animated clip use animate with targets.",
-    { project: id, limbs: rig, rest: z.record(name, point).optional() },
+    {
+      project: id,
+      limbs: rig
+        .optional()
+        .describe(
+          "Optional swing [min,max] clockwise from down, flex [min,max] 0 straight to 180 folded. socket names a bone driving the limb root.",
+        ),
+      rest: z.record(name, point).optional(),
+      bones: bones
+        .optional()
+        .describe(
+          "Named FK bones with absolute bind pivot [x,y], optional parent bone, bound layers, local angle limit [min,max], lag in frames and drag degrees/px. Active for clips with keys. Supply whole changed definitions.",
+        ),
+    },
     (a) =>
       changed(
         store.change(a.project, (p) => {
-          p.rig = { ...p.rig, ...a.limbs };
+          if (!a.limbs && !a.rest && !a.bones) throw Error("Supply bones, limbs or rest");
+          if (a.limbs) p.rig = { ...p.rig, ...a.limbs };
+          if (a.bones) p.bones = { ...p.bones, ...a.bones };
           if (a.rest) {
             const base = clip(p, "base");
             base.targets = {
@@ -205,6 +222,11 @@ function createServer() {
       animation: name,
       ...timing,
       tracks: tracks.optional(),
+      keys: keys
+        .optional()
+        .describe(
+          "Activates bone hierarchy and rest limbs. Named sparse curves in ascending order: bones [frame,local dx,dy,deg], ik [frame,absolute x,y,held deg?], fk [frame,upper deg clockwise from down,positive bend deg,held deg?]. Choose one driver per limb. Replaces supplied curves. Locks per leg [{start,end,x}] inclusive, ankle x at start, tracks ground through frame zero. No tracks on bound layers.",
+        ),
       targets: targets.optional(),
       ground: ground.optional(),
       cels: cels.optional(),
@@ -220,6 +242,7 @@ function createServer() {
             {
               durations: times(a),
               tracks: a.tracks,
+              keys: a.keys,
               cels: a.cels,
               layerCels: a.layerCels,
               targets: a.targets,
@@ -268,6 +291,8 @@ function createServer() {
           ...summary(p),
           palette: p.palette,
           rig: p.rig,
+          bones: p.bones,
+          library: p.poses,
           pivots: p.layers.map((l) => l.pivot ?? null),
           source: a.allLayers ? p.layers : selected,
           timeline:
@@ -277,7 +302,9 @@ function createServer() {
                   frame,
                   ms: timeline.durations[frame],
                   joints:
-                    timeline.targets && Object.fromEntries(joints(p, a.animation ?? "base", frame).limbs),
+                    (timeline.targets || timeline.keys) &&
+                    Object.fromEntries(joints(p, a.animation ?? "base", frame).limbs),
+                  bones: timeline.keys && Object.fromEntries(joints(p, a.animation ?? "base", frame).bones),
                   poses: Object.fromEntries(
                     Object.entries(timeline.tracks).map(([k, t]) => [k, t[frame % t.length]]),
                   ),
@@ -295,7 +322,7 @@ function createServer() {
 
   tool(
     "preview",
-    "PNG contact sheets. Use animations for up to four clips in ONE call, or animation for one. Up to 16 frames. skeleton overlays rig (white roots, pink joints, green ends, red unreachable), onion shows neighboring silhouettes. Use layer or region to zoom in.",
+    "PNG contact sheets. Use animations for up to four clips in ONE call, or animation for one. Up to 16 frames. skeleton overlays rig (violet bones, white roots, pink joints, green ends, yellow locked feet, red unreachable or limited), onion shows neighboring silhouettes. Use layer or region to zoom in.",
     {
       project: id,
       ...selection,
