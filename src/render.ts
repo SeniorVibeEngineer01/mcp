@@ -35,14 +35,20 @@ export class Renderer {
   private cachedPixels = 0;
   constructor(private load: (key: string) => Project) {}
 
-  frame(p: Project, key = "base", i = 0, solo?: string, nested = false) {
+  layerIds(p: Project, key: string, i: number) {
+    const owners = new Uint8Array(p.width * p.height);
+    this.frame(p, key, i, undefined, false, owners);
+    return owners;
+  }
+
+  frame(p: Project, key = "base", i = 0, solo?: string, nested = false, owners?: Uint8Array) {
     const a = clip(p, key);
     if (!Number.isInteger(i) || i < 0 || i >= a.durations.length) throw Error("Frame out of bounds " + i);
     if (nested && a.actors?.length) throw Error("Nested scenes are not supported");
     if (solo && !p.layers.some((l) => l.name === solo)) throw Error("Unknown layer " + solo);
-    const img = new Raster(p.width, p.height);
+    const img = new Raster(p.width, p.height, owners);
     const rig = joints(p, key, i);
-    for (const l of p.layers) {
+    for (const [id, l] of p.layers.entries()) {
       if (!included(l, key) || (solo ? l.name !== solo : l.visible === false)) continue;
       const limb = rig.limbs.get(l.name),
         held = rig.props.get(l.name);
@@ -68,11 +74,13 @@ export class Renderer {
       const pivot = l.pivot ?? [p.width >> 1, p.height >> 1];
       const [x, y, angle] = held ? [held.end[0] - pivot[0], held.end[1] - pivot[1], held.angle] : pose;
       const before = img.clipped;
+      if (owners) img.owner = id + 1;
       if (angle) img.blit(layer.rotated(angle, pivot, x, y), 0, 0);
       else img.blit(layer, x, y);
       if (img.clipped > before) img.clippedSources.add(p.id + "/" + l.name);
     }
     if (solo) return img;
+    img.owner = 0;
     const time = a.durations.slice(0, i).reduce((x, y) => x + y, 0);
     for (const actor of a.actors ?? []) {
       const sprite = this.sprites.get(actor.project) ?? this.load(actor.project);

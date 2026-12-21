@@ -1,4 +1,4 @@
-import { joints, type JointPose } from "./limbs.js";
+import { joints, tipPixels, type JointPose } from "./limbs.js";
 import { clip, included, type Project } from "./model.js";
 import { paint, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
@@ -78,13 +78,19 @@ export function motion(renderer: Renderer, p: Project, key: string) {
   const a = clip(p, key);
   if (!a.targets) return undefined;
   const poses = a.durations.map((_, i) => joints(p, key, i).limbs);
+  const owners = a.durations.map((_, i) => renderer.layerIds(p, key, i));
   const supported = new Set<number>();
   const result = Object.entries(a.targets).map(([k]) => {
     const def = p.rig![k];
     const prop = p.layers.find((l) => l.name === def.held);
+    const id = p.layers.findIndex((l) => l.name === k) + 1;
+    const tip = tipPixels(def.tip ?? "X");
+    const reachDown = Math.max(Math.floor(def.width / 2), ...tip.map((c) => c.y));
+    const reachSide = Math.max(Math.floor(def.width / 2), ...tip.map((c) => Math.abs(c.x)));
     const unreachable: number[] = [],
       abrupt: number[] = [],
       folded: number[] = [],
+      occluded: number[] = [],
       detached: number[] = [],
       grip: number[] = [],
       contacts: number[] = [],
@@ -98,6 +104,17 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         continue;
       }
       const layer = renderer.frame(p, key, i, k);
+      const [x, y] = pose.end;
+      let drawn = 0,
+        visible = 0;
+      for (const c of tip) {
+        const tx = x + c.x,
+          ty = y + c.y;
+        if (!layer.get(tx, ty)) continue;
+        drawn++;
+        if (owners[i][ty * p.width + tx] === id) visible++;
+      }
+      if (drawn && visible * 4 < drawn) occluded.push(i);
       const prev = poses[(i + poses.length - 1) % poses.length].get(k);
       if (prev && reversed(prev, pose)) abrupt.push(i);
       // When the endpoint almost reaches the root, a single pixel may flip the entire pose.
@@ -114,7 +131,11 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         grip.push(i);
       if (a.ground && def.kind === "leg") {
         const sole = Math.floor(lastPixel(layer) / p.width);
-        if (sole === a.ground.y) {
+        // A low knee or a detached extra pixel cannot substitute for a planted foot.
+        let contact = false;
+        if (sole === a.ground.y && sole >= y && sole <= y + reachDown)
+          for (let dx = -reachSide; dx <= reachSide; dx++) if (layer.get(x + dx, sole)) contact = true;
+        if (contact) {
           contacts.push(i);
           supported.add(i);
         }
@@ -128,7 +149,10 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         if (contacts.includes(prev) && poses[i].get(k)!.end[0] + advance !== poses[prev].get(k)!.end[0])
           slip.push(i);
       }
-    return [k, { unreachable, detached, grip, contacts, below, slip, hidden, abrupt, folded }] as const;
+    return [
+      k,
+      { unreachable, detached, grip, contacts, below, slip, hidden, abrupt, folded, occluded },
+    ] as const;
   });
   return {
     limbs: Object.fromEntries(result),

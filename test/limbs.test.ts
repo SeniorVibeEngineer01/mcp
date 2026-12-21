@@ -219,6 +219,40 @@ test("abrupt rotation detects a reversing shin at the loop, ignores root transla
   assert.deepEqual(motion(new Renderer(() => p), p, "sprint")!.limbs.leg.abrupt, []);
 });
 
+test("overdraw with identical colors and final overlays can hide a glove without detaching it", () => {
+  const p = sprite();
+  p.layers.push({ name: "cover", ops: ["grid 18 5 CCC/CDC/CCC"] });
+  animate(p, "overlap", {
+    durations: [80, 80, 80],
+    targets: { arm: [[19, 6]] },
+    tracks: { cover: [[0, 0], false, false] },
+    cels: { "2": ["grid 18 5 CCC/CDC/CCC"] },
+  });
+  const r = new Renderer(() => p);
+  assert.deepEqual(r.frame(p, "overlap", 0).data, r.frame(p, "overlap", 1).data);
+  const arm = motion(r, p, "overlap")!.limbs.arm;
+  assert.deepEqual(arm.occluded, [0, 2]);
+  assert.deepEqual(arm.detached, []);
+});
+
+test("a loose pixel below a raised foot cannot create a false contact", () => {
+  const p = sprite();
+  animate(p, "step", {
+    durations: [80, 80],
+    ground: { y: 21 },
+    targets: {
+      leg: [
+        [12, 16],
+        [12, 20],
+      ],
+    },
+    layerCels: { leg: { "0": ["dot A 1 21 12 21"] } },
+  });
+  const result = motion(new Renderer(() => p), p, "step")!;
+  assert.deepEqual(result.airborne, [0]);
+  assert.deepEqual(result.limbs.leg.contacts, [1]);
+});
+
 test("lighting and frame edits do not create holes at extreme bends or mirrored poses", () => {
   for (const bend of ["right", "left"] as const)
     for (const width of [2, 3, 4, 5, 6]) {

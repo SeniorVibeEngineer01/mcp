@@ -62,6 +62,15 @@ export function joints(p: Project, animation: string, frame: number) {
   return { limbs, props };
 }
 
+export function tipPixels(tip: string) {
+  const rows = tip.split("/"),
+    x0 = Math.max(...rows.map((r) => r.length)) >> 1,
+    y0 = rows.length >> 1;
+  return rows.flatMap((row, j) =>
+    Array.from(row, (color, i) => ({ x: i - x0, y: j - y0, color })).filter((c) => c.color !== "."),
+  );
+}
+
 // Shade the union of the two segments, keeping one continuous contour at the joint.
 export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPose) {
   const colors = Array.from(def.colors, (c) => rgba(palette[c]));
@@ -93,13 +102,8 @@ export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPo
     const shade = d > radius - 0.8 && def.width > 2 ? 0 : light > 0.38 ? 3 : light < -0.15 ? 1 : 2;
     img.set(x, y, colors[shade]);
   }
-  if (def.tip) {
-    const rows = def.tip.split("/"),
-      x0 = pose.end[0] - (Math.max(...rows.map((r) => r.length)) >> 1),
-      y0 = pose.end[1] - (rows.length >> 1);
-    rows.forEach((row, j) => {
-      for (let i = 0; i < row.length; i++) if (row[i] !== ".") img.set(x0 + i, y0 + j, rgba(palette[row[i]]));
-    });
-  }
+  if (def.tip)
+    for (const { x, y, color } of tipPixels(def.tip))
+      img.set(pose.end[0] + x, pose.end[1] + y, rgba(palette[color]));
   return img;
 }

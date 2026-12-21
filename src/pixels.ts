@@ -15,9 +15,12 @@ export class Raster {
   readonly data: Uint32Array;
   readonly clippedSources = new Set<string>();
   clipped = 0;
+  // Optional per-pixel layer IDs for visibility checks, including identical colors.
+  owner = 0;
   constructor(
     readonly w: number,
     readonly h: number,
+    private readonly owners?: Uint8Array,
   ) {
     this.data = new Uint32Array(w * h);
   }
@@ -25,8 +28,11 @@ export class Raster {
     return x >= 0 && y >= 0 && x < this.w && y < this.h ? this.data[y * this.w + x] : 0;
   }
   set(x: number, y: number, c: number) {
-    if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.data[y * this.w + x] = c;
-    else if (c) this.clipped++;
+    if (x >= 0 && y >= 0 && x < this.w && y < this.h) {
+      const i = y * this.w + x;
+      this.data[i] = c;
+      if (this.owners) this.owners[i] = c ? this.owner : 0;
+    } else if (c) this.clipped++;
   }
   blit(src: Raster, dx: number, dy: number, flip = false) {
     for (let i = 0; i < src.data.length; i++) {
