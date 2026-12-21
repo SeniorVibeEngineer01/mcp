@@ -326,7 +326,7 @@ function createServer() {
 
   tool(
     "analyze",
-    "Report empty, clipped, duplicates, jumps, single-frame colors. For rigged clips check unreachable, detached, lost grip, ground contacts, below ground, slip and airborne. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; brief overlap may be intended). Smooth targets past the joint without crossing the hip or shoulder. Use animations for up to four clips.",
+    "Report empty, clipped, duplicates, jumps, single-frame colors. Check unreachable, detached, grip, contacts, below, slip and airborne. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; overlap may be intended). motion.suggestions are optional fixes for reach and sudden turns. Update the limb's full targets array via animate and recheck. Up to four clips.",
     { project: id, ...selection },
     (a) => {
       const p = store.load(a.project),

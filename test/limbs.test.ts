@@ -253,6 +253,56 @@ test("a loose pixel below a raised foot cannot create a false contact", () => {
   assert.deepEqual(result.limbs.leg.contacts, [1]);
 });
 
+test("target suggestions fix reach, reversal and folding without changing the source or grip angle", () => {
+  const p = sprite();
+  p.rig!.arm.root = [12, 10];
+  const r = new Renderer(() => p);
+  for (const path of [
+    [
+      [17, 8],
+      [13, 13, 35],
+      [9, 16],
+      [11, 18],
+      [15, 17],
+      [19, 12],
+    ],
+    [
+      [15, 20],
+      [27, 10, 20],
+      [19, 18],
+    ],
+    [
+      [15, 19],
+      [12, 10],
+      [14, 20],
+    ],
+  ]) {
+    animate(p, "swing", { durations: path.map(() => 80), targets: { arm: path } });
+    const snapshot = structuredClone(p);
+    const hint = motion(r, p, "swing")!.suggestions!;
+    assert.deepEqual(p, snapshot);
+    assert.equal(hint.length, 1);
+    const { limb, frame, target } = hint[0];
+    assert.equal(limb, "arm");
+    assert.equal(frame, 1);
+    assert.equal(target[2], path[1][2]);
+    animate(p, "swing", { targets: { arm: path.map((v, i) => (i === frame ? target : v)) } });
+    const result = motion(r, p, "swing")!;
+    for (const field of ["unreachable", "abrupt", "folded", "grip"] as const)
+      assert.deepEqual(result.limbs.arm[field], []);
+    assert.equal(result.suggestions, undefined);
+  }
+});
+
+test("suggestions leave feet locked on the ground even when the requested stance is unreachable", () => {
+  const p = sprite();
+  animate(p, "stand", { durations: [100], ground: { y: 23 }, targets: { leg: [[12, 27]] } });
+  const result = motion(new Renderer(() => p), p, "stand")!;
+  assert.deepEqual(result.limbs.leg.unreachable, [0]);
+  assert.deepEqual(result.limbs.leg.contacts, [0]);
+  assert.equal(result.suggestions, undefined);
+});
+
 test("lighting and frame edits do not create holes at extreme bends or mirrored poses", () => {
   for (const bend of ["right", "left"] as const)
     for (const width of [2, 3, 4, 5, 6]) {

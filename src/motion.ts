@@ -1,5 +1,5 @@
-import { joints, tipPixels, type JointPose } from "./limbs.js";
-import { clip, included, type Project } from "./model.js";
+import { joints, solve, tipPixels, type JointPose } from "./limbs.js";
+import { clip, included, type Limb, type Project } from "./model.js";
 import { paint, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
 
@@ -62,16 +62,57 @@ function lastPixel(layer: Raster) {
 
 // Check each segment in its own moving coordinate system. A torso translation
 // alone must not count as a limb reversing direction.
-function reversed(prev: JointPose, now: JointPose) {
+function turn(prev: JointPose, now: JointPose) {
+  let max = 0;
   for (const [a, b] of [
     ["root", "joint"],
     ["joint", "end"],
   ] as const) {
     const dx = prev[b][0] - prev[a][0],
       dy = prev[b][1] - prev[a][1];
-    if (dx * (now[b][0] - now[a][0]) + dy * (now[b][1] - now[a][1]) < 0) return true;
+    const x = now[b][0] - now[a][0],
+      y = now[b][1] - now[a][1];
+    max = Math.max(max, Math.atan2(Math.abs(dx * y - dy * x), dx * x + dy * y));
   }
-  return false;
+  return max;
+}
+
+// Bounded local search for an advisory replacement. Score both adjacent
+// transitions so that a fix does not just move a sudden turn to the next frame.
+function nearby(
+  p: Project,
+  def: Limb,
+  pose: JointPose,
+  neighbors: JointPose[],
+  bottom: number,
+  side: number,
+  down: number,
+) {
+  const [x, y] = pose.end;
+  const reach = def.upper + def.lower,
+    radius = Math.min(8, Math.ceil(reach / 2));
+  const pad = Math.floor(def.width / 2);
+  let score = Infinity,
+    best: JointPose | undefined;
+  for (let dx = -radius; dx <= radius; dx++)
+    for (let dy = -radius; dy <= radius; dy++) {
+      const tx = x + dx,
+        ty = y + dy;
+      if (tx < side || tx + side >= p.width || ty < pad || ty + down >= bottom) continue;
+      if (Math.hypot(tx - pose.root[0], ty - pose.root[1]) < reach * 0.25) continue;
+      const candidate = solve(pose.root, [tx, ty, pose.angle], def);
+      if (candidate.miss) continue;
+      const [jx, jy] = candidate.joint;
+      if (jx < pad || jx + pad >= p.width || jy < pad || jy + pad >= bottom) continue;
+      const rotation = Math.max(0, ...neighbors.map((q) => turn(q, candidate)));
+      if (rotation > Math.PI / 2) continue;
+      const cost = dx * dx + dy * dy + 9 * rotation * rotation;
+      if (cost < score) {
+        score = cost;
+        best = candidate;
+      }
+    }
+  return best;
 }
 
 export function motion(renderer: Renderer, p: Project, key: string) {
@@ -80,7 +121,8 @@ export function motion(renderer: Renderer, p: Project, key: string) {
   const poses = a.durations.map((_, i) => joints(p, key, i).limbs);
   const owners = a.durations.map((_, i) => renderer.layerIds(p, key, i));
   const supported = new Set<number>();
-  const result = Object.entries(a.targets).map(([k]) => {
+  const suggestions: { limb: string; frame: number; target: number[] }[] = [];
+  const result = Object.entries(a.targets).map(([k, targets]) => {
     const def = p.rig![k];
     const prop = p.layers.find((l) => l.name === def.held);
     const id = p.layers.findIndex((l) => l.name === k) + 1;
@@ -116,7 +158,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
       }
       if (drawn && visible * 4 < drawn) occluded.push(i);
       const prev = poses[(i + poses.length - 1) % poses.length].get(k);
-      if (prev && reversed(prev, pose)) abrupt.push(i);
+      if (prev && turn(prev, pose) > Math.PI / 2) abrupt.push(i);
       // When the endpoint almost reaches the root, a single pixel may flip the entire pose.
       if (Math.hypot(pose.end[0] - pose.root[0], pose.end[1] - pose.root[1]) < (def.upper + def.lower) * 0.2)
         folded.push(i);
@@ -149,6 +191,22 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         if (contacts.includes(prev) && poses[i].get(k)!.end[0] + advance !== poses[prev].get(k)!.end[0])
           slip.push(i);
       }
+    const path = poses.map((map) => map.get(k));
+    const floor = def.kind === "leg" && a.ground ? a.ground.y : p.height;
+    for (const i of new Set([...unreachable, ...folded, ...abrupt])) {
+      if (suggestions.length >= 8) break;
+      const current = path[i],
+        target = targets[i % targets.length];
+      if (!current || contacts.includes(i) || (floor < p.height && target[1] + reachDown >= floor)) continue;
+      const prev = path[(i + path.length - 1) % path.length],
+        next = path[(i + 1) % path.length];
+      if (!current.miss && !folded.includes(i) && prev && turn(prev, current) <= Math.PI / 2) continue;
+      const neighbors = [prev, next].filter((v): v is JointPose => !!v && v !== current);
+      const best = nearby(p, def, current, neighbors, floor, reachSide, reachDown);
+      if (!best) continue;
+      path[i] = best;
+      suggestions.push({ limb: k, frame: i, target: [...best.end, ...target.slice(2)] });
+    }
     return [
       k,
       { unreachable, detached, grip, contacts, below, slip, hidden, abrupt, folded, occluded },
@@ -156,6 +214,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
   });
   return {
     limbs: Object.fromEntries(result),
+    suggestions: suggestions.length ? suggestions : undefined,
     airborne: a.ground ? poses.flatMap((_, i) => (supported.has(i) ? [] : [i])) : undefined,
   };
 }
