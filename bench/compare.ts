@@ -42,6 +42,7 @@ const runs = ids.map((id) => {
       cached,
       input - cached,
       output,
+      metrics.cliToolEvents - metrics.calls,
     ];
     return { task, values, result, prompt: read(join(folder, "prompt.txt")) };
   });
@@ -55,11 +56,12 @@ const labels = [
   "Zeit in ms",
   "Vorschau, Analyse und Export in ms",
   "MCP-Aufrufe laut CLI",
-  "Fehler im Server",
-  "Eingabe",
+  "Fehler bei der Ausführung",
+  "Eingabetokens",
   "Davon aus dem Cache",
   "Eingabe ohne Cache",
-  "Ausgabe",
+  "Ausgabetokens",
+  "Aufrufe ohne Ausführung im Server",
 ];
 const diff = (a: number, b: number) => (a === 0 ? "–" : (b > a ? "+" : "") + num((100 * (b - a)) / a) + " %");
 const summary = labels.map((k, i) => ({

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,7 @@ test("stdio client negotiates the catalog and uses all ten tools", async (t) => 
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [entry, root] }));
   const tools = await client.listTools();
   assert.equal(tools.tools.length, 10);
+  for (const tool of tools.tools) assert.doesNotMatch(JSON.stringify(tool.inputSchema), /prefixItems/);
   const call = async (name: string, args: Record<string, unknown>, fail = false) => {
     const r = await client.callTool({ name, arguments: args });
     assert.equal(Boolean(r.isError), fail, JSON.stringify(r.content).slice(0, 500));
@@ -29,7 +30,7 @@ test("stdio client negotiates the catalog and uses all ten tools", async (t) => 
     size = { width: 10, height: 10 };
   await call("create_project", { ...sprite, ...size, palette: { A: "23aaf0" } });
   await call("create_project", { ...scene, ...size, palette: {} });
-  await call("draw", { ...sprite, layers: [{ name: "fin", ops: ["grid 1 1 A./AA"] }] });
+  await call("draw", { ...sprite, layers: [{ name: "fin", pivot: [1, 1], ops: ["grid 1 1 A./AA"] }] });
   await call("draw", { ...sprite, layers: [{ name: "fin", ops: ["dot B 1 2"] }] }, true);
   await call("edit", { ...sprite, layers: [{ name: "fin", ops: ["move 1 1 3 3 1 1"] }] });
   await call("undo", sprite);
@@ -52,6 +53,10 @@ test("stdio client negotiates the catalog and uses all ten tools", async (t) => 
     actors: [{ ...sprite, animation: "swim", x: 1, y: 2 }],
   });
   assert.equal((await call("inspect", sprite)).data.clips.swim, 3);
+  const pose = await call("inspect", { ...sprite, animation: "swim", frame: 2, region: [0, 0, 4, 4] });
+  assert.deepEqual(pose.data.timeline.poses.fin, [2, 1, 15]);
+  assert.equal(pose.data.timeline.tracks, undefined);
+  assert.equal(pose.data.pixels.rows.length, 4);
   assert.equal((await call("inspect", { ...sprite, allLayers: true })).data.source[0].name, "fin");
   assert.equal((await call("preview", { ...sprite, animations: ["base", "swim"] })).data.length, 2);
   assert.equal((await call("analyze", { ...sprite, animations: ["base", "swim"] })).data.swim.frames, 3);
@@ -60,4 +65,11 @@ test("stdio client negotiates the catalog and uses all ten tools", async (t) => 
   const result = await call("export", { ...scene, animations: ["lake"] });
   assert.ok(existsSync(join(result.data[0].path, "index.html")));
   await call("inspect", { project: "../outside" }, true);
+  const docs = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
+  const example = [...docs.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));
+  await call("create_project", example[0]);
+  await call("animate", example[1]);
+  const sample = await call("analyze", { project: "funke", animation: "schweben" });
+  assert.equal(sample.data.frames, 4);
+  assert.deepEqual(sample.data.clipped, []);
 });
