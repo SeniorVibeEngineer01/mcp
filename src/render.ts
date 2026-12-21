@@ -1,4 +1,4 @@
-import { clip, type Project, type Actor, type Layer } from "./model.js";
+import { clip, included, type Project, type Actor, type Layer } from "./model.js";
 import { hex, paint, Raster, type Rect } from "./pixels.js";
 import { drawLimb, joints, track } from "./limbs.js";
 
@@ -41,9 +41,9 @@ export class Renderer {
     if (nested && a.actors?.length) throw Error("Nested scenes are not supported");
     if (solo && !p.layers.some((l) => l.name === solo)) throw Error("Unknown layer " + solo);
     const img = new Raster(p.width, p.height);
-    const rig = joints(p, a, i);
+    const rig = joints(p, key, i);
     for (const l of p.layers) {
-      if (solo ? l.name !== solo : l.visible === false) continue;
+      if (!included(l, key) || (solo ? l.name !== solo : l.visible === false)) continue;
       const limb = rig.limbs.get(l.name),
         held = rig.props.get(l.name);
       if (limb === null || held === null) continue;

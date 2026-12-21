@@ -1,5 +1,5 @@
 import { joints, type JointPose } from "./limbs.js";
-import { clip, type Project } from "./model.js";
+import { clip, included, type Project } from "./model.js";
 import { paint, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
 
@@ -7,7 +7,7 @@ export function skeleton(img: Raster, p: Project, key: string, i: number) {
   const a = clip(p, key);
   const commands: string[] = [];
   if (a.ground) commands.push("line G 0 " + a.ground.y + " " + (img.w - 1) + " " + a.ground.y);
-  for (const [k, pose] of joints(p, a, i).limbs)
+  for (const [k, pose] of joints(p, key, i).limbs)
     if (pose) {
       const { root, joint, end } = pose;
       const c = p.rig![k].kind === "leg" ? "L" : "A";
@@ -63,10 +63,11 @@ function lastPixel(layer: Raster) {
 export function motion(renderer: Renderer, p: Project, key: string) {
   const a = clip(p, key);
   if (!a.targets) return undefined;
-  const poses = a.durations.map((_, i) => joints(p, a, i).limbs);
+  const poses = a.durations.map((_, i) => joints(p, key, i).limbs);
   const supported = new Set<number>();
   const result = Object.entries(a.targets).map(([k]) => {
     const def = p.rig![k];
+    const prop = p.layers.find((l) => l.name === def.held);
     const unreachable: number[] = [],
       detached: number[] = [],
       grip: number[] = [],
@@ -85,9 +86,9 @@ export function motion(renderer: Renderer, p: Project, key: string) {
       if (!connected(layer, pose) || !touches(renderer.frame(p, key, i, def.parent), pose.root))
         detached.push(i);
       if (
-        def.held &&
-        (p.layers.find((l) => l.name === def.held)?.visible === false ||
-          !touches(renderer.frame(p, key, i, def.held), pose.end))
+        prop &&
+        included(prop, key) &&
+        (prop.visible === false || !touches(renderer.frame(p, key, i, prop.name), pose.end))
       )
         grip.push(i);
       if (a.ground && def.kind === "leg") {

@@ -19,6 +19,7 @@ import {
   name,
   newProject,
   palette,
+  point,
   setLayers,
   size,
   tracks,
@@ -128,7 +129,7 @@ function createServer() {
 
   tool(
     "draw",
-    "Draw many layers in one call. New layers stack on top. Existing layers append ops unless replace=true. pivot=[x,y]. " +
+    "Draw many layers in one call. New layers stack on top. Existing layers append ops unless replace=true. pivot=[x,y]. Use onlyIn on a layer to show it only in listed clips (empty list resets). " +
       penHelp,
     { project: id, layers, replace: z.boolean().optional(), palette: palette.optional() },
     (a) =>
@@ -177,12 +178,19 @@ function createServer() {
 
   tool(
     "rig",
-    "Bind arms/legs for inverse kinematics. limbs is keyed by existing whole-limb layer names. parent is the moving torso layer, root=[x,y] shoulder/hip on its base art. upper/lower are lengths in px. bend right puts knee right for a downward limb, left for elbow. width is thickness in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. Optional tip is a centered / separated pixel grid for glove/boot. Optional held is a separate prop layer whose pivot is the grip. Only clips with animate targets use the rig. Other drawings remain intact.",
-    { project: id, limbs: rig },
+    "Bind arms/legs for inverse kinematics. limbs is keyed by existing whole-limb layer names. parent is the moving torso layer, root=[x,y] shoulder/hip on its base art. upper/lower are lengths in px. bend right puts knee right for a downward limb, left for elbow. width is thickness in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. Optional tip is a centered / separated pixel grid for glove/boot. Optional held is a prop layer with a grip pivot. Set onlyIn on that layer for clip-specific props. Set rest to a map of absolute [x,y] wrist/ankle positions for the static base pose. For each animated clip use animate with targets.",
+    { project: id, limbs: rig, rest: z.record(name, point).optional() },
     (a) =>
       changed(
         store.change(a.project, (p) => {
           p.rig = { ...p.rig, ...a.limbs };
+          if (a.rest) {
+            const base = clip(p, "base");
+            base.targets = {
+              ...base.targets,
+              ...Object.fromEntries(Object.entries(a.rest).map(([k, point]) => [k, [point]])),
+            };
+          }
         }),
       ),
   );
@@ -268,7 +276,8 @@ function createServer() {
               : {
                   frame,
                   ms: timeline.durations[frame],
-                  joints: timeline.targets && Object.fromEntries(joints(p, timeline, frame).limbs),
+                  joints:
+                    timeline.targets && Object.fromEntries(joints(p, a.animation ?? "base", frame).limbs),
                   poses: Object.fromEntries(
                     Object.entries(timeline.tracks).map(([k, t]) => [k, t[frame % t.length]]),
                   ),

@@ -20,6 +20,7 @@ export const layer = z.strictObject({
   pivot: point.optional(),
   ops: commands,
   visible: z.boolean().optional(),
+  onlyIn: z.array(name).max(32).optional(),
 });
 export const count = z.int().min(1).max(180);
 export const index = z.int().min(0).max(179);
@@ -107,6 +108,10 @@ export function clip(p: Project, key: string) {
   const a = p.animations[key];
   if (!a || !Object.hasOwn(p.animations, key)) throw Error("Unknown animation " + key + " in " + p.id);
   return a;
+}
+
+export function included(layer: Layer, key: string) {
+  return !layer.onlyIn?.length || layer.onlyIn.includes(key);
 }
 
 export function setLayers(p: Project, layers: Layer[], replace = false) {

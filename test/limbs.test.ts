@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { animate, clip, newProject, validate, type Limb } from "../src/model.js";
+import { animate, newProject, validate, type Limb } from "../src/model.js";
 import { joints, solve } from "../src/limbs.js";
 import { motion, skeleton } from "../src/motion.js";
 import { Renderer } from "../src/render.js";
@@ -84,7 +84,7 @@ test("root follows body rotation, attached prop follows wrist instead of orbitin
     },
   });
   const r = new Renderer(() => p);
-  assert.deepEqual(joints(p, clip(p, "reach"), 0).limbs.get("arm")!.root, [18, 12]);
+  assert.deepEqual(joints(p, "reach", 0).limbs.get("arm")!.root, [18, 12]);
   const pole = r.frame(p, "reach", 0, "pole");
   assert.equal(pole.get(17, 11), rgba(p.palette.D));
   assert.equal(pole.get(25, 11), rgba(p.palette.D));
@@ -95,6 +95,23 @@ test("root follows body rotation, attached prop follows wrist instead of orbitin
   assert.deepEqual(result.limbs.arm.detached, []);
   assert.equal(r.frame(p).get(2, 4), rgba(p.palette.B));
   assert.equal(motion(r, p, "base"), undefined);
+});
+
+test("a held prop can be limited to one clip without altering previous poses or raising false grip errors", () => {
+  const p = sprite();
+  for (const key of ["walk", "lift"]) animate(p, key, { durations: [90], targets: { arm: [[19, 8]] } });
+  const r = new Renderer(() => p);
+  const prop = p.layers.find((l) => l.name === "pole")!;
+  prop.onlyIn = ["lift"];
+  assert.deepEqual(motion(r, p, "walk")!.limbs.arm.grip, []);
+  assert.ok(!r.frame(p, "walk", 0, "pole").data.some(Boolean));
+  assert.ok(r.frame(p, "lift", 0, "pole").data.some(Boolean));
+  const walk = r.frame(p, "walk");
+  prop.onlyIn = [];
+  assert.notDeepEqual(r.frame(p, "walk").data, walk.data);
+  p.layers.splice(p.layers.indexOf(prop), 1);
+  delete p.rig!.arm.held;
+  assert.deepEqual(r.frame(p, "walk").data, walk.data);
 });
 
 test("stance checks wrap across the loop, account for forward speed and report penetration", () => {

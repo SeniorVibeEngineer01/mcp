@@ -75,6 +75,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   await call("draw", { project: "funke", layers: [{ name: "arm", ops: [] }] });
   await call("rig", {
     project: "funke",
+    rest: { arm: [9, 10] },
     limbs: {
       arm: {
         kind: "arm",
@@ -89,6 +90,10 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     },
   });
   const task = { project: "funke", animation: "reach" };
+  assert.deepEqual(
+    (await call("inspect", { project: "funke", frame: 0 })).data.timeline.joints.arm.end,
+    [9, 10],
+  );
   await call("animate", {
     ...task,
     frames: 2,

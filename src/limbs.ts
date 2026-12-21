@@ -1,4 +1,4 @@
-import type { Animation, Limb, Project } from "./model.js";
+import { clip, included, type Animation, type Limb, type Project } from "./model.js";
 import { Raster, rgba, type Palette } from "./pixels.js";
 
 type Point = [number, number];
@@ -25,7 +25,8 @@ export function solve(root: Point, target: number[], def: Pick<Limb, "upper" | "
   return { root, joint, end, angle, miss: Math.abs(reach - distance) };
 }
 
-export function joints(p: Project, a: Animation, frame: number) {
+export function joints(p: Project, animation: string, frame: number) {
+  const a = clip(p, animation);
   const limbs = new Map<string, JointPose | null>();
   const props = new Map<string, JointPose | null>();
   for (const [key, targets] of Object.entries(a.targets ?? {})) {
@@ -35,7 +36,15 @@ export function joints(p: Project, a: Animation, frame: number) {
     if (!parent) throw Error("Missing parent " + def.parent);
     const pose = track(a, parent.name, frame);
     let joint: JointPose | null = null;
-    if (pose && parent.visible !== false && p.layers.find((l) => l.name === key)?.visible !== false) {
+    const layer = p.layers.find((l) => l.name === key);
+    if (
+      pose &&
+      parent.visible !== false &&
+      included(parent, animation) &&
+      layer &&
+      layer.visible !== false &&
+      included(layer, animation)
+    ) {
       const [dx, dy, degrees = 0] = pose;
       const [px, py] = parent.pivot ?? [p.width >> 1, p.height >> 1];
       const x = def.root[0] - px,
