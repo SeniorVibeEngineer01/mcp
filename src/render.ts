@@ -1,19 +1,9 @@
-import {
-  appearance,
-  layerOrder,
-  clip,
-  included,
-  type Project,
-  type Actor,
-  type Animation,
-  type Layer,
-} from "./model.js";
+import { clip, included, type Project, type Actor, type Animation, type Layer } from "./model.js";
 import { hex, paint, Raster, type Rect } from "./pixels.js";
 import { drawLimb, joints, track, type Anchors } from "./limbs.js";
 import { playback } from "./scene.js";
 import { skeleton } from "./motion.js";
 
-export const actorBase = 65; // Layer IDs occupy 1..64. Zero is background or a final cel.
 // Caches only live for one request so external sprite edits appear on the next preview.
 export class Renderer {
   private layers = new Map<Layer, Raster>();
@@ -63,9 +53,9 @@ export class Renderer {
     return img;
   }
 
-  layerIds(p: Project, key: string, i: number, anchors?: Anchors) {
+  layerIds(p: Project, key: string, i: number) {
     const owners = new Uint8Array(p.width * p.height);
-    this.frame(p, key, i, undefined, false, owners, anchors);
+    this.frame(p, key, i, undefined, false, owners);
     return owners;
   }
 
@@ -84,8 +74,7 @@ export class Renderer {
     if (solo && !p.layers.some((l) => l.name === solo)) throw Error("Unknown layer " + solo);
     const img = new Raster(p.width, p.height, owners);
     const rig = joints(p, key, i, anchors);
-    for (const id of layerOrder(p, a, i)) {
-      const l = p.layers[id];
+    for (const [id, l] of p.layers.entries()) {
       if (!included(l, key, a, i) || (solo ? l.name !== solo : l.visible === false)) continue;
       const limb = rig.limbs.get(l.name),
         held = rig.props.get(l.name);
@@ -94,12 +83,7 @@ export class Renderer {
       if (pose === false) continue;
       let layer = this.layers.get(l);
       if (limb) {
-        layer = drawLimb(
-          new Raster(p.width, p.height),
-          p.palette,
-          appearance(p.rig![l.name], a, l.name, i),
-          limb,
-        );
+        layer = drawLimb(new Raster(p.width, p.height), p.palette, p.rig![l.name], limb);
       } else if (!layer) {
         layer = paint(new Raster(p.width, p.height), p.palette, l.ops);
         if (this.cachedPixels + layer.data.length <= 12_000_000) {
@@ -128,8 +112,7 @@ export class Renderer {
     }
     if (solo) return img;
     img.owner = 0;
-    for (const [actorId, actor] of (a.actors ?? []).entries()) {
-      if (owners) img.owner = actorBase + actorId;
+    for (const actor of a.actors ?? []) {
       const { sprite, samples } = this.playback(a, actor);
       const { frame: n, x, y, anchors: locks } = samples[i];
       const k = [sprite.id, actor.animation, n].join("/");
@@ -147,7 +130,6 @@ export class Renderer {
       if (img.clipped > before + frame.clipped) img.clippedSources.add("actor/" + actor.project);
     }
     const before = img.clipped;
-    img.owner = 0;
     paint(img, p.palette, a.cels[i] ?? []);
     if (img.clipped > before) img.clippedSources.add(p.id + "/@overlay");
     return img;

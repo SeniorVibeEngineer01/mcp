@@ -16,11 +16,10 @@ export function compareClips(
   oldKey: string,
   after: Project,
   key: string,
-  loadBefore = load,
 ) {
   const old = clip(before, oldKey).durations,
     current = clip(after, key).durations;
-  const r1 = new Renderer(loadBefore),
+  const r1 = new Renderer(load),
     r2 = new Renderer(load);
   const changes: {
     frame: number;

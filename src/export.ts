@@ -6,7 +6,6 @@ import { Raster, rgba, type Rect } from "./pixels.js";
 import { clip, name, type Project } from "./model.js";
 import { Renderer } from "./render.js";
 import { directory, type Store } from "./store.js";
-import { proofImage } from "./readability.js";
 import { player } from "./player.js";
 
 export function png(img: Raster) {
@@ -44,7 +43,6 @@ export function preview(
   options: {
     scale?: number;
     onion?: boolean;
-    view?: "gray" | "silhouette";
     region?: Rect;
     layer?: string;
     skeleton?: boolean;
@@ -62,9 +60,7 @@ export function preview(
   const checker = [rgba("494e60"), rgba("404556")];
   const ghosts = [rgba("c05977"), rgba("49aab3")];
   indices.forEach((index, k) => {
-    const image = options.view
-      ? proofImage(renderer, p, key, index, options.view)
-      : renderer.frame(p, key, index, options.layer);
+    const image = renderer.frame(p, key, index, options.layer);
     if (options.skeleton) renderer.overlay(image, p, key, index);
     const prev = options.onion && renderer.frame(p, key, (index + total - 1) % total, options.layer);
     const next = options.onion && renderer.frame(p, key, (index + 1) % total, options.layer);

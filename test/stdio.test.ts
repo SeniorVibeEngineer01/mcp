@@ -35,12 +35,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   await call("draw", { ...sprite, layers: [{ name: "fin", pivot: [1, 1], ops: ["grid 1 1 A./AA"] }] });
   await call("draw", { ...sprite, layers: [{ name: "fin", ops: ["dot B 1 2"] }] }, true);
   await call("edit", { ...sprite, layers: [{ name: "fin", ops: ["move 1 1 3 3 1 1"] }] });
-  assert.equal((await call("compare", { ...sprite, sessionStart: true })).data.identical, false);
-  await call("compare", { ...sprite, sessionStart: true, revisionsBack: 1 }, true);
-  assert.equal((await call("undo", sprite)).data.atSessionStart, false);
-  assert.equal((await call("undo", sprite)).data.atSessionStart, true);
-  assert.equal((await call("compare", { ...sprite, sessionStart: true })).data.identical, true);
-  await call("draw", { ...sprite, layers: [{ name: "fin", pivot: [1, 1], ops: ["grid 1 1 A./AA"] }] });
+  await call("undo", sprite);
   await call("animate", {
     ...sprite,
     animation: "swim",
@@ -60,24 +55,6 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     actors: [{ ...sprite, animation: "swim", x: 1, y: 2 }],
   });
   assert.equal((await call("inspect", sprite)).data.clips.swim, 3);
-  const local = {
-    ...sprite,
-    animation: "swim",
-    edits: [{ channel: "tracks", name: "fin", frame: 2, value: [3, 0] }],
-  };
-  const dry = await call("edit_keys", { ...local, dryRun: true });
-  assert.equal(dry.data.saved, false);
-  assert.equal(dry.data.comparison.firstDifference, 2);
-  assert.deepEqual(
-    (await call("inspect", { ...sprite, animation: "swim", frame: 2 })).data.timeline.poses.fin,
-    [2, 1, 15],
-  );
-  await call("edit_keys", local);
-  assert.deepEqual(
-    (await call("inspect", { ...sprite, animation: "swim", frame: 2 })).data.timeline.poses.fin,
-    [3, 0],
-  );
-  await call("undo", sprite);
   const pose = await call("inspect", { ...sprite, animation: "swim", frame: 2, region: [0, 0, 4, 4] });
   assert.deepEqual(pose.data.timeline.poses.fin, [2, 1, 15]);
   assert.equal(pose.data.timeline.tracks, undefined);
@@ -114,8 +91,6 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   await call("draw", { ...sprite, layers: [{ name: "fin", ops: ["dot A 3 2"] }] });
   assert.match((await call("export", lake, true)).data, /review.*lake/);
   await call("analyze", lake);
-  for (const view of ["gray", "silhouette"])
-    assert.equal((await call("preview", { ...lake, view })).image.type, "image");
   assert.match((await call("export", lake, true)).data, /preview/);
   const proof = await call("review", lake);
   assert.equal(proof.image.type, "image");
@@ -311,7 +286,6 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   const joined = await call("transition", {
     project: "bote",
     animation: "tempo",
-    linked: true,
     from: "gehen",
     to: "shortstep",
     frames: 4,
@@ -337,7 +311,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     true,
   );
   assert.equal((await call("inspect", scene)).data.clips.invalid, undefined);
-
+  assert.deepEqual([...catalog], []);
   const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
   const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));
   const actions = ["create_project", "rig", "gait", "animate", "save_pose", "save_pose", "animate"];
@@ -352,22 +326,6 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     ms: 70,
   });
   assert.ok(follow.data.transition.returnBlend > follow.data.transition.secondClip);
-  const combo = await call("mix_clips", {
-    project: "robo",
-    animation: "signal",
-    base: "walk",
-    overlay: "point",
-    limbs: ["nearArm"],
-    fade: 1,
-  });
-  assert.ok(combo.data.linked.includes("signal"));
-  assert.equal(
-    (await call("inspect", { project: "robo", animation: "signal" })).data.link.recipe.overlay,
-    "point",
-  );
-  await call("animate", { project: "robo", animation: "signal", frames: 12 }, true);
-  await call("edit", { project: "robo", animation: "signal", detach: true });
-  assert.deepEqual([...catalog], []);
   const robot = { project: "robo", animations: ["walk", "point", "hint"] };
   for (const skeleton of [false, true])
     assert.equal((await call("preview", { ...robot, skeleton })).image.type, "image");

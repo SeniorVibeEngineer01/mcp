@@ -3,7 +3,6 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { patchKeys, edits } from "./keyframes.js";
 import { Store } from "./store.js";
 import { compareClips } from "./compare.js";
 import {
@@ -17,16 +16,11 @@ import {
   index,
   layer,
   layerCels,
-  orders,
-  looks,
-  layerOrder,
-  heldValue,
   name,
   newProject,
   palette,
   point,
   setLayers,
-  validate,
   size,
   tracks,
   type Project,
@@ -35,11 +29,9 @@ import { editHelp, penHelp } from "./pixels.js";
 import { pixels, Renderer } from "./render.js";
 import { exportClip, preview } from "./export.js";
 import { rig, targets, ground, bones, keys } from "./model.js";
-import { inspectClip, Reviews, reviewFrames, detailFrames } from "./review.js";
+import { inspectClip, Reviews } from "./review.js";
 import { joints } from "./limbs.js";
 import { capture, compressTargets, insertPoses, transfer } from "./library.js";
-import { mixOptions, mixClips } from "./mix.js";
-import { rebuildLinks } from "./links.js";
 import { gait, gaitOptions } from "./gait.js";
 import { transition, transitionOptions } from "./transition.js";
 import { budget, frameChoice, planTiming, previewFrames, times, timing } from "./timing.js";
@@ -62,7 +54,6 @@ function summary(p: Project) {
     limbs: p.rig && Object.keys(p.rig),
     boneNames: p.bones && Object.keys(p.bones),
     poses: p.poses && Object.keys(p.poses),
-    linked: p.links && Object.keys(p.links),
   };
 }
 type Response = { data: unknown; images?: Buffer[] };
@@ -127,7 +118,7 @@ function createServer() {
 
   tool(
     "create_project",
-    "Create a sprite or scene with automatic base pose. Never animate base. For people and creatures use one layer per limb, rig, then gait or animate with keys. Use transition for consecutive actions and mix_clips for simultaneous gestures. Lowercase project ID, palette maps single letters/digits to RRGGBB. Supply all layers bottom to top. " +
+    "Create a sprite or scene with automatic base pose. Never animate base. For people and creatures use one layer per limb, rig, then gait or animate with keys. Join clips using transition. Lowercase project ID, palette maps single letters/digits to RRGGBB. Supply all layers bottom to top. " +
       penHelp,
     { project: id, width: size, height: size, palette, layers: layers.optional() },
     ({ project, ...props }) => changed(store.create(newProject({ id: project, ...props }))),
@@ -159,23 +150,13 @@ function createServer() {
       replace: z.boolean().optional(),
       palette: palette.optional(),
       order: z.array(name).max(64).optional(),
-      detach: z
-        .boolean()
-        .optional()
-        .describe("With animation, unlink a generated clip while keeping its current frames."),
       animation: name.optional(),
       cels: cels.optional(),
     },
     (a) =>
       changed(
         store.change(a.project, (p) => {
-          if (!a.layers && !a.palette && !a.cels && !a.order && !a.detach) throw Error("Provide an edit");
-          if (a.detach) {
-            if (!a.animation || !p.links?.[a.animation]) throw Error("Choose a linked animation to detach");
-            delete p.links[a.animation];
-          }
-          if (a.cels && p.links?.[a.animation ?? "base"])
-            throw Error("Detach the linked clip before painting its frames");
+          if (!a.layers && !a.palette && !a.cels && !a.order) throw Error("Provide an edit");
           Object.assign(p.palette, a.palette);
           setLayers(p, a.layers ?? [], a.replace);
           if (a.order) {
@@ -194,7 +175,7 @@ function createServer() {
 
   tool(
     "rig",
-    "Define a bone tree and/or limbs. limbs keyed by existing whole-limb layers. parent is torso layer, root=[x,y] shoulder/hip on base art. upper/lower lengths in px. bend right puts knee right for a downward limb, left for elbow. width in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. tip is a centered / separated pixel grid for glove/boot. Use upperArt/lowerArt and named variants with animate looks for changing sleeves, hands or boots. held names a prop layer with grip pivot. Use onlyIn on the prop for clip-specific visibility. rest maps limbs to absolute [x,y] wrist/ankle base positions. Use animate with keys for hierarchy or targets for simple clips.",
+    "Define a bone tree and/or limbs. limbs keyed by existing whole-limb layers. parent is torso layer, root=[x,y] shoulder/hip on base art. upper/lower lengths in px. bend right puts knee right for a downward limb, left for elbow. width in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. tip is a centered / separated pixel grid for glove/boot. held names a prop layer with grip pivot. Use onlyIn on the prop for clip-specific visibility. rest maps limbs to absolute [x,y] wrist/ankle base positions. Use animate with keys for hierarchy or targets for simple clips.",
     {
       project: id,
       limbs: rig
@@ -248,7 +229,7 @@ function createServer() {
   );
   tool(
     "animate",
-    "Create/update one clip (base reserved). Use transition to join existing clips with in-betweens. Use durationMs (+ optional fps), frames+ms or durations. Plan long clips with plan_timing. orders and looks key drawing order and limb variants per frame. tracks maps layers to repeating arrays of relative [dx,dy,optional clockwise degrees] about pivot or false to hide. Use rig then keys for bones and limbs. Simple clips may use targets. No tracks on driven layers. targets maps each limb to repeating ABSOLUTE [x,y,optional held angle] wrist/ankle points, replaces its base pixels with a bent two-bone limb. ground={y:sole row,advanceX:forward pixels/frame} checks stance slip. layerCels={cape:{'2':['line R 1 4 5 7']}} patches layer before pose or after drawing a limb. cels maps zero-based frames to final overlays. Only supplied tracks, targets and cels change. replace resets clip. " +
+    "Create/update one clip (base reserved). Use transition to join existing clips with in-betweens. Use durationMs (+ optional fps), frames+ms or durations. Plan long clips with plan_timing. tracks maps layers to repeating arrays of relative [dx,dy,optional clockwise degrees] about pivot or false to hide. Use rig then keys for bones and limbs. Simple clips may use targets. No tracks on driven layers. targets maps each limb to repeating ABSOLUTE [x,y,optional held angle] wrist/ankle points, replaces its base pixels with a bent two-bone limb. ground={y:sole row,advanceX:forward pixels/frame} checks stance slip. layerCels={cape:{'2':['line R 1 4 5 7']}} patches layer before pose or after drawing a limb. cels maps zero-based frames to final overlays. Only supplied tracks, targets and cels change. replace resets clip. " +
       penHelp +
       " " +
       editHelp,
@@ -272,8 +253,6 @@ function createServer() {
       ground: ground.optional(),
       cels: cels.optional(),
       layerCels: layerCels.optional(),
-      orders: orders.optional(),
-      looks: looks.optional(),
       replace: z.boolean().optional(),
     },
     (a) =>
@@ -288,8 +267,6 @@ function createServer() {
               keys: a.poses ? insertPoses(p, a.animation, a.poses, a.keys, a.replace) : a.keys,
               cels: a.cels,
               layerCels: a.layerCels,
-              orders: a.orders,
-              looks: a.looks,
               targets: a.targets,
               ground: a.ground,
             },
@@ -299,38 +276,6 @@ function createServer() {
       ),
   );
 
-  tool(
-    "edit_keys",
-    "Patch, insert or delete individual keys by frame. Use value without frame. Existing repeating targets/tracks are expanded. dryRun shows changed frames including interpolation and neighbors before saving. Use review after committing.",
-    { project: id, animation: name, edits, dryRun: z.boolean().optional() },
-    (a) => {
-      const before = store.load(a.project);
-      const change = (p: Project) => patchKeys(p, a.animation, a.edits);
-      const after = a.dryRun ? structuredClone(before) : store.change(a.project, change);
-      if (a.dryRun) {
-        change(after);
-        rebuildLinks(after);
-        validate(after, store.load);
-      }
-      const comparison = compareClips(store.load, before, a.animation, after, a.animation);
-      const n = comparison.frames;
-      const frames = [
-        ...new Set([
-          ...a.edits.map((e) => e.frame),
-          ...comparison.changes.map((c) => c.frame),
-          ...a.edits.flatMap((e) => [(e.frame + n - 1) % n, (e.frame + 1) % n]),
-        ]),
-      ]
-        .slice(0, 16)
-        .sort((a, b) => a - b);
-      return {
-        data: { saved: !a.dryRun, comparison, frames, images: ["before", "after"] },
-        images: [before, after].map(
-          (p) => preview(new Renderer(store.load), p, a.animation, frames, {}).image,
-        ),
-      };
-    },
-  );
   tool(
     "gait",
     "Generate an editable keyed idle, walk, run, jump or four-legged trot for a rigged character. Bind the torso layer to a bone under root first. Includes automatic planted feet, weight shift and FK arm swing. Check preview and analyze. Tune individual curves with animate.",
@@ -378,43 +323,28 @@ function createServer() {
   );
   tool(
     "compare",
-    "Compare up to 32 clips, pixels, timings and clipping. To prove existing clips stayed unchanged use sessionStart=true (before this session's first edit, including linked scene sprites, survives undo). Default: last revision (revisionsBack=1..20). Or use referenceProject / referenceAnimation for live comparisons. History uses current scene sprites.",
+    "Compare up to 32 clips pixel by pixel including timings and clipping. Default baseline is the previous saved project version (revisionsBack=1..20). Or set referenceProject / referenceAnimation for a live comparison. Linked scene sprites always use current versions. Missing frames count as full-frame changes.",
     {
       project: id,
       ...selection,
       animations: z.array(name).min(1).max(32).optional(),
       revisionsBack: z.int().min(1).max(20).optional(),
-      sessionStart: z.boolean().optional(),
       referenceProject: id.optional(),
       referenceAnimation: name.optional(),
     },
     (a) => {
-      if ([a.revisionsBack, a.referenceProject, a.sessionStart].filter(Boolean).length > 1)
-        throw Error("Choose sessionStart, history or a reference project");
+      if (a.revisionsBack && a.referenceProject) throw Error("Choose history or a reference project");
       const current = store.load(a.project),
         keys = selected(a);
       if (a.referenceAnimation && keys.length !== 1)
         throw Error("Choose one animation with referenceAnimation");
-      const ref = a.sessionStart
-        ? store.sessionStart(a.project)
-        : a.referenceProject
-          ? store.load(a.referenceProject)
-          : a.revisionsBack || !a.referenceAnimation
-            ? store.previous(a.project, a.revisionsBack)
-            : current;
+      const ref = a.referenceProject
+        ? store.load(a.referenceProject)
+        : a.revisionsBack || !a.referenceAnimation
+          ? store.previous(a.project, a.revisionsBack)
+          : current;
       const results = keys.map(
-        (k) =>
-          [
-            k,
-            compareClips(
-              store.load,
-              ref,
-              a.referenceAnimation ?? k,
-              current,
-              k,
-              a.sessionStart ? store.sessionStart : store.load,
-            ),
-          ] as const,
+        (k) => [k, compareClips(store.load, ref, a.referenceAnimation ?? k, current, k)] as const,
       );
       return { data: a.animations ? Object.fromEntries(results) : results[0][1] };
     },
@@ -437,15 +367,8 @@ function createServer() {
     (a) => changed(store.change(a.project, (p) => transfer(store.load(a.sourceProject), p, a))),
   );
   tool(
-    "mix_clips",
-    "Overlay selected arms or upper body bones on a walk without changing leg poses or timing. Same sprite project. Overlay fits the inclusive base start..end range. Optional fade, linked by default. Choose arms only if the torso drives legs.",
-    { project: id, animation: name, ...mixOptions },
-    ({ project, animation, ...options }) =>
-      changed(store.change(project, (p) => mixClips(p, animation, options))),
-  );
-  tool(
     "transition",
-    "Join two sprite clips from the same project in a new editable animation. Use linked=true to keep both source clips live, including through later edits. Automatically align moving foot phases and interpolate speed if both clips have ground and advanceX or stepsX. Repeat whole clips with fromRepeats/toRepeats. frames+ms or durationMs apply to each bridge (default 4 in-betweens). Includes a return bridge unless loop=false. Use bridgeOnly for just the endpoint poses and blend. Review before export.",
+    "Join two sprite clips from the same project in a new editable animation. Blends tracks, bone angles, limbs and steps, not pixels. frames+ms or durationMs apply to each bridge (default 4 in-betweens). Includes a return bridge unless loop=false. Use bridgeOnly for just the endpoint poses and blend. Review before export.",
     { project: id, animation: name, ...transitionOptions },
     ({ project, animation, ...options }) => {
       let spans;
@@ -499,7 +422,6 @@ function createServer() {
           rig: p.rig,
           bones: p.bones,
           library: p.poses,
-          link: a.animation ? p.links?.[a.animation] : undefined,
           pivots: p.layers.map((l) => l.pivot ?? null),
           source: a.allLayers ? p.layers : selected,
           timeline:
@@ -508,13 +430,6 @@ function createServer() {
               : {
                   frame,
                   ms: timeline.durations[frame],
-                  order: layerOrder(p, timeline, frame).map((i) => p.layers[i].name),
-                  looks: Object.fromEntries(
-                    Object.entries(timeline.looks ?? {}).map(([k, v]) => [
-                      k,
-                      heldValue(v, frame) ?? "default",
-                    ]),
-                  ),
                   joints:
                     (timeline.targets || timeline.keys) &&
                     Object.fromEntries(joints(p, a.animation ?? "base", frame).limbs),
@@ -536,7 +451,7 @@ function createServer() {
 
   tool(
     "preview",
-    "PNG contact sheets. Long clips prioritize diagnostic frames unless frames are specified. Use animations for up to four clips in ONE call, or animation for one. Up to 16 frames. skeleton overlays rig (violet bones, white roots, pink joints, green ends, yellow locked feet, red unreachable or limited), onion shows neighboring silhouettes. Use layer or region to zoom in.",
+    "PNG contact sheets. Use animations for up to four clips in ONE call, or animation for one. Up to 16 frames. skeleton overlays rig (violet bones, white roots, pink joints, green ends, yellow locked feet, red unreachable or limited), onion shows neighboring silhouettes. Use layer or region to zoom in.",
     {
       project: id,
       ...selection,
@@ -550,10 +465,6 @@ function createServer() {
         ),
       scale: z.int().min(1).max(16).optional(),
       onion: z.boolean().optional(),
-      view: z
-        .enum(["gray", "silhouette"])
-        .optional()
-        .describe("Inspect scene contrast or visible actor silhouettes. Use scale=1 for native size."),
       skeleton: z.boolean().optional(),
       layer: name.optional(),
       region: area.optional(),
@@ -564,23 +475,17 @@ function createServer() {
         images: Buffer[] = [];
       const checked: ReturnType<typeof inspectClip>[] = [];
       const data = selected(a).map((key) => {
-        if (a.view && (a.layer || a.skeleton || a.onion))
-          throw Error("Choose view separately from layer, skeleton or onion");
         const n = clip(p, key).durations.length;
-        const smart = n > 16 && !a.frames ? inspectClip(renderer, p, key) : undefined;
-        const selection = smart
-          ? reviewFrames(smart.data!, clip(p, key).cuts)
-          : previewFrames(key, n, a.frames, (a.animations?.length ?? 0) > 1);
+        const selection = previewFrames(key, n, a.frames, (a.animations?.length ?? 0) > 1);
         const { image, ...layout } = preview(renderer, p, key, selection.frames, a);
         if (
-          !a.view &&
           !a.layer &&
           !a.region &&
           !a.onion &&
           selection.frames.includes(0) &&
           selection.frames.includes(n - 1)
         )
-          checked.push(smart ?? inspectClip(renderer, p, key, false));
+          checked.push(inspectClip(renderer, p, key, false));
         images.push(image);
         return { animation: key, ...selection, ...layout };
       });
@@ -592,7 +497,7 @@ function createServer() {
 
   tool(
     "analyze",
-    "Use checks.* for actual coverage (unknown is not a pass). jitter flags short segment reversals, readability shows occlusion and weak scene edges including focus layers. Check scene actors for foot slips, missed locks and changes on loop reset. Report empty, clipped, duplicates, jumps, single-frame colors. Check unreachable, detached, grip, contacts, below, slip, airborne, limited (limb angles), boneLimits and lockMiss. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; overlap may be intended). motion.suggestions are optional fixes for reach and sudden turns. Use edit_keys for local corrections, then review. Up to four clips.",
+    "Check scene actors for foot slips, missed locks and changes on loop reset. Report empty, clipped, duplicates, jumps, single-frame colors. Check unreachable, detached, grip, contacts, below, slip, airborne, limited (limb angles), boneLimits and lockMiss. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; overlap may be intended). motion.suggestions are optional fixes for reach and sudden turns. Update the full keys.ik curve or targets array via animate and recheck. Up to four clips.",
     { project: id, ...selection },
     (a) => {
       const p = store.load(a.project),
@@ -610,7 +515,7 @@ function createServer() {
 
   tool(
     "review",
-    "Final check before export. Prioritizes warnings, contact changes and cuts. Returns analysis, normal contact sheet and, when available, a skeleton sheet per clip including scene actors. Look at images and loop, fix issues, repeat review after edits. Up to four clips.",
+    "Final check before export. Returns analysis, normal contact sheet and, when available, a skeleton sheet per clip including scene actors. Look at images and loop, fix issues, repeat review after edits. Up to four clips.",
     { project: id, ...selection, scale: z.int().min(1).max(16).optional() },
     (a) => {
       const p = store.load(a.project),
@@ -618,15 +523,10 @@ function createServer() {
         images: Buffer[] = [];
       const checked = selected(a).map((key) => {
         const inspection = inspectClip(r, p, key);
-        const { frames, focus } = reviewFrames(inspection.data!, clip(p, key).cuts);
+        const { frames } = previewFrames(key, clip(p, key).durations.length);
         const sheets = inspection.signatures.skeleton ? [false, true] : [false];
         for (const skeleton of sheets)
           images.push(preview(r, p, key, frames, { scale: a.scale, skeleton }).image);
-        const views = inspection.data!.scene ? (["gray", "silhouette"] as const) : [];
-        for (const view of views) images.push(preview(r, p, key, frames, { view, scale: 1 }).image);
-        const details = detailFrames(p, key, focus);
-        for (const d of details)
-          images.push(preview(r, p, key, d.frames, { region: d.region, scale: 7 }).image);
         return {
           key,
           inspection,
@@ -634,13 +534,7 @@ function createServer() {
             animation: key,
             ...inspection.data,
             previewFrames: frames,
-            focus,
-            details,
-            images: [
-              ...sheets.map((s) => (s ? "skeleton" : "normal")),
-              ...views,
-              ...details.map((d) => d.reason),
-            ],
+            images: sheets.map((s) => (s ? "skeleton" : "normal")),
           },
         };
       });
@@ -653,14 +547,8 @@ function createServer() {
     true,
   );
 
-  tool(
-    "undo",
-    "Undo the last successful project edit, including across restarts. Stop at atSessionStart=true to preserve earlier work. Verify preserved clips with compare sessionStart=true.",
-    { project: id },
-    (a) => {
-      const p = store.undo(a.project);
-      return { data: { ...summary(p), atSessionStart: store.atSessionStart(p) } };
-    },
+  tool("undo", "Undo the last successful project edit, including across restarts.", { project: id }, (a) =>
+    changed(store.undo(a.project)),
   );
 
   tool(
