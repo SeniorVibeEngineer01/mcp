@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { GifReader } from "omggif";
 import { PNG } from "pngjs";
+import { verifyFiles } from "../bench/files.js";
 import { Store } from "../src/store.js";
 import { animate, newProject } from "../src/model.js";
 import { Renderer } from "../src/render.js";
@@ -54,4 +55,16 @@ test("lossless RGBA frames, sheet offsets, GIF timings, onion preview, self-cont
   );
   assert.equal(im.data.readUInt32BE(0), 0xc05977ff);
   assert.equal(im.data.readUInt32BE(8), 0x49aab3ff);
+  const verify = () =>
+    verifyFiles(path, new Renderer(store.load).all(p, "blink"), p.animations.blink.durations);
+  verify();
+  const original = read("index.html");
+  writeFileSync(
+    join(path, "index.html"),
+    original.toString().replace("times=[50,150,100]", "times=[50,100,150]"),
+  );
+  assert.throws(verify, /timing/);
+  writeFileSync(join(path, "index.html"), original);
+  writeFileSync(join(path, "frames", "002.png"), read("frames/001.png"));
+  assert.throws(verify, /mismatch at frame 2/);
 });

@@ -6,7 +6,7 @@ import { model, effort, execute } from "./sol.js";
 import { Store } from "../src/store.js";
 import { Renderer } from "../src/render.js";
 import { inspectClip } from "../src/review.js";
-import { GifReader } from "omggif";
+import { verifyFiles } from "./files.js";
 
 const tasks = {
   courier:
@@ -26,22 +26,8 @@ export function checkExport(store: Store, project: string, animation: string, pa
   const p = store.load(project),
     r = new Renderer(store.load),
     a = p.animations[animation];
-  const gif = new GifReader(readFileSync(join(path, "animation.gif")));
-  if (
-    !a ||
-    gif.numFrames() !== a.durations.length ||
-    a.durations.length < 2 ||
-    p.width !== gif.width ||
-    p.height !== gif.height
-  )
-    throw Error("Wrong GIF dimensions or frame count");
-  const buf = Buffer.alloc(p.width * p.height * 4);
-  for (const [i, t] of a.durations.entries()) {
-    buf.fill(0);
-    gif.decodeAndBlitFrameRGBA(i, buf);
-    if (gif.frameInfo(i).delay * 10 !== t || !buf.equals(Buffer.from(r.frame(p, animation, i).data.buffer)))
-      throw Error("Stale export at frame " + i);
-  }
+  if (!a || a.durations.length < 2) throw Error("Missing or single-frame animation");
+  verifyFiles(path, r.all(p, animation), a.durations);
   const data = inspectClip(r, p, animation).data!;
   if (data.empty.length || data.duplicates.length === a.durations.length)
     throw Error("Empty frame or static result");

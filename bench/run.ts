@@ -2,8 +2,7 @@ import { execute, model, effort } from "./sol.js";
 import { resolve, join } from "node:path";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
 import { strict as check } from "node:assert";
-import { GifReader } from "omggif";
-import { PNG } from "pngjs";
+import { verifyFiles } from "./files.js";
 import { Store } from "../src/store.js";
 import { analyze, Renderer } from "../src/render.js";
 import { clip } from "../src/model.js";
@@ -130,33 +129,7 @@ function verify(i: number, log: Call[], out: string) {
     const analysis = analyze(frames);
     check.equal(analysis.empty.length, 0);
     check.ok(n === 1 || analysis.duplicates.length < n, "Static animation");
-    const gif = new GifReader(readFileSync(join(path, "animation.gif")));
-    check.equal(gif.numFrames(), n);
-    const sheet = PNG.sync.read(readFileSync(join(path, "sheet.png")));
-    const meta = JSON.parse(readFileSync(join(path, "sheet.json"), "utf8"));
-    check.equal(meta.frames.length, n);
-    check.ok(readFileSync(join(path, "index.html"), "utf8").includes("data:image/png;base64,"));
-    for (const [j, f] of frames.entries()) {
-      const m = meta.frames[j];
-      const img = PNG.sync.read(readFileSync(join(path, "frames", m.file)));
-      check.equal(img.width, f.w);
-      check.equal(img.height, f.h);
-      const decoded = Buffer.alloc(img.data.length);
-      gif.decodeAndBlitFrameRGBA(j, decoded);
-      check.deepEqual(decoded, img.data);
-      check.equal(gif.frameInfo(j).delay * 10, info.durations[j]);
-      for (let y = 0; y < f.h; y++) {
-        const start = ((m.y + y) * sheet.width + m.x) * 4;
-        check.ok(
-          sheet.data
-            .subarray(start, start + f.w * 4)
-            .equals(img.data.subarray(y * f.w * 4, (y + 1) * f.w * 4)),
-          "sheet mismatch",
-        );
-      }
-      for (let j = 0; j < f.data.length; j++)
-        if (img.data.readUInt32LE(j * 4) !== f.data[j]) throw Error("Outdated export");
-    }
+    verifyFiles(path, frames, info.durations);
     const motion = boneSuite
       ? verifyBones(renderer, p, key)
       : limbSuite
