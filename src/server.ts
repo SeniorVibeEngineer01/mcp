@@ -378,28 +378,43 @@ function createServer() {
   );
   tool(
     "compare",
-    "Compare up to 32 clips pixel by pixel including timings and clipping. Default baseline is the previous saved project version (revisionsBack=1..20). Or set referenceProject / referenceAnimation for a live comparison. Linked scene sprites always use current versions. Missing frames count as full-frame changes.",
+    "Compare up to 32 clips, pixels, timings and clipping. To prove existing clips stayed unchanged use sessionStart=true (before this session's first edit, including linked scene sprites, survives undo). Default: last revision (revisionsBack=1..20). Or use referenceProject / referenceAnimation for live comparisons. History uses current scene sprites.",
     {
       project: id,
       ...selection,
       animations: z.array(name).min(1).max(32).optional(),
       revisionsBack: z.int().min(1).max(20).optional(),
+      sessionStart: z.boolean().optional(),
       referenceProject: id.optional(),
       referenceAnimation: name.optional(),
     },
     (a) => {
-      if (a.revisionsBack && a.referenceProject) throw Error("Choose history or a reference project");
+      if ([a.revisionsBack, a.referenceProject, a.sessionStart].filter(Boolean).length > 1)
+        throw Error("Choose sessionStart, history or a reference project");
       const current = store.load(a.project),
         keys = selected(a);
       if (a.referenceAnimation && keys.length !== 1)
         throw Error("Choose one animation with referenceAnimation");
-      const ref = a.referenceProject
-        ? store.load(a.referenceProject)
-        : a.revisionsBack || !a.referenceAnimation
-          ? store.previous(a.project, a.revisionsBack)
-          : current;
+      const ref = a.sessionStart
+        ? store.sessionStart(a.project)
+        : a.referenceProject
+          ? store.load(a.referenceProject)
+          : a.revisionsBack || !a.referenceAnimation
+            ? store.previous(a.project, a.revisionsBack)
+            : current;
       const results = keys.map(
-        (k) => [k, compareClips(store.load, ref, a.referenceAnimation ?? k, current, k)] as const,
+        (k) =>
+          [
+            k,
+            compareClips(
+              store.load,
+              ref,
+              a.referenceAnimation ?? k,
+              current,
+              k,
+              a.sessionStart ? store.sessionStart : store.load,
+            ),
+          ] as const,
       );
       return { data: a.animations ? Object.fromEntries(results) : results[0][1] };
     },
@@ -638,8 +653,14 @@ function createServer() {
     true,
   );
 
-  tool("undo", "Undo the last successful project edit, including across restarts.", { project: id }, (a) =>
-    changed(store.undo(a.project)),
+  tool(
+    "undo",
+    "Undo the last successful project edit, including across restarts. Stop at atSessionStart=true to preserve earlier work. Verify preserved clips with compare sessionStart=true.",
+    { project: id },
+    (a) => {
+      const p = store.undo(a.project);
+      return { data: { ...summary(p), atSessionStart: store.atSessionStart(p) } };
+    },
   );
 
   tool(

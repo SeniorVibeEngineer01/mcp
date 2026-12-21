@@ -29,6 +29,9 @@ function read(path: string) {
 
 export class Store {
   readonly root: string;
+  // Only projects edited by this MCP session need a copy. History can be
+  // exhausted, or consumed by undo, without losing the comparison baseline.
+  private readonly originals = new Map<string, string>();
   constructor(path: string) {
     this.root = resolve(path);
     mkdirSync(this.root, { recursive: true });
@@ -49,6 +52,17 @@ export class Store {
     if (p.id !== key) throw Error("Inconsistent project id");
     return p;
   };
+  sessionStart = (key: string): Project => {
+    const saved = this.originals.get(key);
+    return saved === undefined ? this.load(key) : JSON.parse(saved);
+  };
+  atSessionStart(p: Project) {
+    const saved = this.originals.get(p.id);
+    return saved === undefined || saved === JSON.stringify(p);
+  }
+  private remember(p: Project) {
+    if (!this.originals.has(p.id)) this.originals.set(p.id, JSON.stringify(p));
+  }
   private history(key: string) {
     const dir = directory(directory(this.root, ".undo"), id.parse(key));
     const files = readdirSync(dir)
@@ -79,6 +93,7 @@ export class Store {
     if (!undo) {
       const prev = this.load(p.id);
       if (JSON.stringify(prev) === JSON.stringify(p)) return;
+      this.remember(prev);
       const { dir, files } = this.history(p.id);
       const next = files.length ? Number(files.at(-1)!.slice(-15, -5)) + 1 : 1;
       writeFileSync(join(dir, String(next).padStart(10, "0") + ".json"), JSON.stringify(prev), {
@@ -106,6 +121,7 @@ export class Store {
     if (!f) throw Error("No earlier revision");
     const previous = read(f);
     if (previous.id !== key) throw Error("Invalid revision");
+    this.remember(this.load(key));
     this.persist(previous, false, true);
     unlinkSync(f);
     return previous;

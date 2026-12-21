@@ -35,7 +35,12 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   await call("draw", { ...sprite, layers: [{ name: "fin", pivot: [1, 1], ops: ["grid 1 1 A./AA"] }] });
   await call("draw", { ...sprite, layers: [{ name: "fin", ops: ["dot B 1 2"] }] }, true);
   await call("edit", { ...sprite, layers: [{ name: "fin", ops: ["move 1 1 3 3 1 1"] }] });
-  await call("undo", sprite);
+  assert.equal((await call("compare", { ...sprite, sessionStart: true })).data.identical, false);
+  await call("compare", { ...sprite, sessionStart: true, revisionsBack: 1 }, true);
+  assert.equal((await call("undo", sprite)).data.atSessionStart, false);
+  assert.equal((await call("undo", sprite)).data.atSessionStart, true);
+  assert.equal((await call("compare", { ...sprite, sessionStart: true })).data.identical, true);
+  await call("draw", { ...sprite, layers: [{ name: "fin", pivot: [1, 1], ops: ["grid 1 1 A./AA"] }] });
   await call("animate", {
     ...sprite,
     animation: "swim",
@@ -109,6 +114,8 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   await call("draw", { ...sprite, layers: [{ name: "fin", ops: ["dot A 3 2"] }] });
   assert.match((await call("export", lake, true)).data, /review.*lake/);
   await call("analyze", lake);
+  for (const view of ["gray", "silhouette"])
+    assert.equal((await call("preview", { ...lake, view })).image.type, "image");
   assert.match((await call("export", lake, true)).data, /preview/);
   const proof = await call("review", lake);
   assert.equal(proof.image.type, "image");

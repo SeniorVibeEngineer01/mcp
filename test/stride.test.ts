@@ -6,6 +6,8 @@ import { transition } from "../src/transition.js";
 import { Renderer } from "../src/render.js";
 import { motion } from "../src/motion.js";
 import { distance } from "../src/timing.js";
+import { joints } from "../src/limbs.js";
+import { matchPhase } from "../src/stride.js";
 
 export function runner() {
   const p = newProject({
@@ -74,4 +76,23 @@ test("A missing input speed remains unknown after joining", () => {
   const joined = transition(p, "mix", { from: "walk", to: "sprint", frames: 2 });
   assert.equal(joined.phase!.speedKnown, false);
   assert.equal(p.animations.mix.ground!.stepsX, undefined);
+});
+
+test("phase selection follows the same physical pose under every cyclic shift of the destination", () => {
+  const p = runner();
+  const poses = (key: string) => {
+    const a = p.animations[key];
+    return a.durations.map((_, i) => ({ key, a, i, state: joints(p, key, i) }));
+  };
+  const from = poses("walk"),
+    to = poses("sprint");
+  const bridge = [50, 70, 100];
+  for (const loop of [true, false]) {
+    const expected = matchPhase(p, from, to, bridge, loop);
+    for (let shift = 1; shift < to.length; shift++) {
+      const rotated = to.slice(shift).concat(to.slice(0, shift));
+      const start = matchPhase(p, from, rotated, bridge, loop);
+      assert.equal(rotated[start].i, expected);
+    }
+  }
 });

@@ -7,6 +7,7 @@ import { Store } from "../src/store.js";
 import { animate, newProject, setLayers } from "../src/model.js";
 import { Raster, rgba } from "../src/pixels.js";
 import { Renderer, analyze, pixels } from "../src/render.js";
+import { compareClips } from "../src/compare.js";
 
 test("linked sprites, poses, variable durations, overlay edits and persistent undo", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pixel-test-"));
@@ -43,7 +44,12 @@ test("linked sprites, poses, variable durations, overlay edits and persistent un
   assert.deepEqual(pixels(frames[0], [0, 1, 2, 1]).rows, ["A."]);
   store.change("sprite", (p) => animate(p, "wave", { cels: { "0": ["dot - 0 1"] } }));
   assert.deepEqual(analyze(new Renderer(store.load).all(scene, "loop")).empty, [0, 2]);
-  assert.deepEqual(new Store(dir).undo("sprite"), a);
+  const next = new Store(dir);
+  const opening = next.load("sprite");
+  assert.deepEqual(next.undo("sprite"), a);
+  assert.deepEqual(next.sessionStart("sprite"), opening);
+  assert.equal(next.atSessionStart(a), false);
+  assert.equal(compareClips(next.load, scene, "loop", scene, "loop", next.sessionStart).changedFrames, 2);
   assert.throws(() => store.undo("sprite"), /earlier/);
   assert.throws(
     () =>
@@ -55,6 +61,22 @@ test("linked sprites, poses, variable durations, overlay edits and persistent un
       ),
     /separate/,
   );
+});
+
+test("the session reference survives history rotation, undo, and edits to retrieved copies", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pixel-reference-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = new Store(dir);
+  const p = store.create(newProject({ id: "actor", width: 4, height: 4, palette: { r: "dd2233" } }));
+  for (let i = 0; i < 24; i++)
+    store.change("actor", (q) => {
+      q.palette.r = String(345600 + i);
+    });
+  assert.throws(() => store.previous("actor", 21));
+  store.sessionStart("actor").palette.r = "ffffff";
+  store.undo("actor");
+  assert.deepEqual(store.sessionStart("actor"), p);
+  assert.equal(store.atSessionStart(store.load("actor")), false);
 });
 
 test("per-frame layer edits respect occlusion and do not mutate reused artwork", () => {
