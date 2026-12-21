@@ -10,8 +10,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/server.js",
-    "test": "npm run build && node --test",
-    "test:codex": "npm run build && node dist/bench/run.js"
+    "test": "npm run build && cd dist && node --test",
+    "format:check": "prettier --check src test bench",
+    "test:codex": "npm run build && node dist/bench/run.js",
+    "compare": "npm run build && node dist/bench/compare.js"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.6.0",
@@ -26,6 +28,7 @@
     "@types/pngjs": "^6.0.5",
     "omggif": "^1.0.10",
     "playwright-core": "^1.59.1",
+    "prettier": "^3.10.3",
     "typescript": "~5.9.3"
   }
 }

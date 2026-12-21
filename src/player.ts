@@ -1,5 +1,13 @@
 // Self-contained viewer. Only validated IDs, numeric metadata and base64 PNG enter this template.
-export function player(id:string, animation:string, w:number, h:number, durations:number[], columns:number, sheet:Buffer) {
+export function player(
+  id: string,
+  animation: string,
+  w: number,
+  h: number,
+  durations: number[],
+  columns: number,
+  sheet: Buffer,
+) {
   return `<!doctype html>
 <html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${id} · ${animation} | Pixelart</title>
@@ -32,14 +40,14 @@ nav canvas{height:52px;width:auto;max-width:120px;object-fit:contain;margin-bott
 footer{color:var(--soft);font-size:13px;margin:12px 0}
 </style>
 <main><header><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 0h5v1h1v4H6v1H3v2H1zm2 2v2h2V2z" fill-rule="evenodd"/></svg>
-<h1>${id}</h1><code>${animation}</code><div class="spacer"></div><span>${w} × ${h} px　·　${durations.length} Bilder　·　${durations.reduce((a,b)=>a+b)/1000} s</span></header>
+<h1>${id}</h1><code>${animation}</code><div class="spacer"></div><span>${w} × ${h} px　·　${durations.length} Bilder　·　${durations.reduce((a, b) => a + b) / 1000} s</span></header>
 <article><div id="stage" class="check"><canvas id="screen" width="${w}" height="${h}"></canvas></div>
-<section class="timeline"><input id="seek" type="range" min="0" max="${durations.length-1}" value="0" aria-label="Einzelbild"><output id="number"></output></section>
+<section class="timeline"><input id="seek" type="range" min="0" max="${durations.length - 1}" value="0" aria-label="Einzelbild"><output id="number"></output></section>
 <section style="border:0"><div class="tools"><button id="prev" aria-label="Zurück">◀</button><button id="play">Pause</button><button id="next" aria-label="Weiter">▶</button></div>
 <span id="timing"></span><div class="spacer"></div>
 <div class="tools"><button id="bg" title="Transparenzraster umschalten" aria-label="Raster">▧</button>
 <select id="speed" aria-label="Geschwindigkeit"><option value=".25">0,25×</option><option value=".5">0,5×</option><option selected value="1">1×</option><option value="2">2×</option></select>
-<select id="zoom" aria-label="Zoom"><option value="0">Einpassen</option>${[1,2,3,4,6,8,12,16].map(z=>'<option value="'+z+'">'+z*100+' %</option>').join("")}</select></div></section></article>
+<select id="zoom" aria-label="Zoom"><option value="0">Einpassen</option>${[1, 2, 3, 4, 6, 8, 12, 16].map((z) => '<option value="' + z + '">' + z * 100 + " %</option>").join("")}</select></div></section></article>
 <nav aria-label="Einzelbilder" id="frames"></nav>
 <footer>Leertaste für Start und Pause　 ·　 ← → für Einzelbilder</footer></main>
 <script>
@@ -78,6 +86,6 @@ sheet.onload=()=>{
   };
   resize();show(0);toggle(running);last=performance.now();requestAnimationFrame(tick)
 };
-sheet.src="data:image/png;base64,${sheet.toString('base64')}";
+sheet.src="data:image/png;base64,${sheet.toString("base64")}";
 </script></html>`;
 }
