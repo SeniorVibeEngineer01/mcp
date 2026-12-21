@@ -86,3 +86,35 @@ Der separate Nachtest `suggest` nutzte einen frühen Zwischenstand der zweiten A
 Die automatisierten Tests decken unter anderem 21.624 Zielpositionen und 720 gerenderte Posen, fehlerhafte Verbindungen, verdeckte Gliedmaßen, Rutschen über das Schleifenende, Requisiten und beide Offline-Player ab. Die Winkelschwellen sind Prüfhilfen. Eine natürliche Bewegung hängt auch von Silhouette, Timing und Perspektive ab. Die Gelenkprüfung benötigt ein eingerichtetes Rig mit Zielspuren. Freihändig gezeichnete Clips behalten die allgemeinen Bildprüfungen.
 
 Die lokale Datei `runs/limbs4/bewegung.html` enthält die sieben Clips und drei direkte Vergleiche. `runs/limbs4/Pixelart.zip` bündelt die Galerie, die bearbeitbaren Projekte und ihre Exporte. Neue Testläufe erzeugen ihre eigene Galerie mit den sieben Testclips. Testdaten und Grafiken bleiben lokal und sind von Git ausgenommen.
+
+## 2D-Skelett, Vorlagen und Bewegungsübertragung
+
+Die folgenden Messungen stammen aus sechs neuen Codex-CLI-Sitzungen mit `gpt-6.2-sol` und Reasoning `medium`. Der bestehende Test `--limbs` prüft die bisherigen Zielspuren. Der neue Test `--bones` prüft die Hierarchie und die Übertragung auf eine zweite Figur. Die lokalen Laufnamen sind `bones-regression` und `bones1`.
+
+| Aufgabe | Sekunden | MCP-Aufrufe | Korrekturen | Eingabe ohne Cache | Ausgabe |
+|---|---:|---:|---:|---:|---:|
+| Botin mit Ruhepose und Gang | 89,180 | 15 | 2 | 14.647 | 3.550 |
+| Sprint und Sprung | 116,930 | 28 | 6 | 20.438 | 4.387 |
+| Laterne am Handgelenk | 81,737 | 22 | 3 | 15.070 | 2.857 |
+| Luchs im Trab und Sprung | 105,975 | 20 | 3 | 14.660 | 4.345 |
+| **Bisheriger Bewegungstest** | **393,822** | **85** | **14** | **64.815** | **15.139** |
+| Pilotin mit Gang und Winken | 110,356 | 22 | 3 | 16.448 | 4.397 |
+| Waldläufer mit übertragenem Gang | 73,110 | 18 | 1 | 14.182 | 2.621 |
+| **Neuer Skeletttest** | **183,466** | **40** | **4** | **30.630** | **7.018** |
+
+Der Bewegungstest hatte 1.175.849 Eingabetokens, davon 1.111.034 aus dem Cache. Die Werkzeughandler benötigten 7,848 s, davon 7,357 s für Vorschauen, Analyse und Export. Sol kombinierte in einem Aufruf zwei unvereinbare Zeitangaben und korrigierte die Eingabe. Der frühere Durchlauf derselben vier Aufgaben benötigte 457,660 s, 128 Aufrufe und 92.936 Eingabetokens ohne Cache. Einzelne Läufe variieren. Die ältere Aufgabenreihe verwendet weiterhin explizite Zielspuren. Der Vergleich isoliert daher keinen Geschwindigkeitsgewinn durch das Skelett.
+
+Der Skeletttest hatte 631.864 Eingabetokens, davon 601.234 aus dem Cache. Die Werkzeughandler benötigten 2,623 s, davon 2,134 s für Vorschauen, Analyse und Export. Ein erster `inspect`-Aufruf suchte die Pilotin vor der Projekterstellung und meldete das fehlende Projekt. Alle weiteren Aufrufe in diesem Test waren erfolgreich. Beide Tests zählen auch fehlgeschlagene Aufrufe. Die Zahl der Korrekturen erfasst Bearbeitungen nach einer Bildvorschau je Clip.
+
+### Beobachtungen
+
+- **Pilotin, 64 × 64 Pixel.** Die Wirbelsäule trägt Kopf und Schal über zwei weitere Knochen. Der Schal folgt mit zwei Bildern Verzögerung. Im Gang wechseln die Beine nach sechs Standbildern. Beim Winken steht der Handschuh zuerst zwölf Pixel unter der Schulter und erreicht bis zu neun Pixel darüber. Die beiden Sohlen bleiben in allen zwölf Bildern auf Zeile 55. Die hintere Hand ist im Profil beim Gehen in neun Bildern weitgehend verdeckt.
+- **Waldläufer, 48 × 48 Pixel.** Die zwölf Bildzeiten von je 90 ms bleiben erhalten. Die Schritte mit kürzeren Beinen gleichen einen Pixel Vorschub je Bild aus. Die Sohlen treffen Zeile 41. Das Ursprungsprojekt blieb unverändert. Die hintere Hand ist in sieben Bildern weitgehend verdeckt.
+- **Prüfung der gespeicherten Ergebnisse.** Alle 110 Bilder der sechs Sitzungen wurden mit dem fertigen Renderer und den Bewegungstests erneut geprüft. Die PNGs stimmen pixelgenau überein. Alle drei Skelettclips erfüllen die Kontakt- und Winkelprüfungen. Auch die zusätzliche Prüfung der sichtbaren Handbewegung über Schulterhöhe ist erfüllt. Die Verdeckungen bleiben in der Galerie mit „Gelenke“ nachvollziehbar.
+- **Bestehende Projekte.** 90 Bilder aus den früheren Exporten von Botin, Luchs und Walddrache stimmen weiterhin pixelgenau mit ihren gespeicherten Projekten überein. Auf Kopien im Arbeitsspeicher reduzierte `compress` die 264 Zielangaben von sieben Clips auf 197 Schlüsselbilder. Der Vergleich prüfte jedes gerenderte Bild. Die früheren Projektdateien blieben unverändert.
+
+### Galerie mit vier bearbeitbaren Figuren
+
+Die lokale Datei `runs/bone-demo/bewegung.html` zeigt zehn Clips. Für Gang, Sprint und Trab laufen die bisherigen und die neuen Animationen mit gleichem Timing nebeneinander. Die rechte Seite verwendet die bearbeitbaren Vorlagen. Beim Sprung des Luchses heben die Vorderpfoten ein Bild früher ab und setzen ein Bild früher auf. Nach einer Korrektur der hinteren Pfote meldet die Sprungfolge keine weitgehend verdeckte Pfote mehr. Das Laternensignal der Botin kombiniert eine gespeicherte Grundhaltung und eine Handposition aus der Sprungpose. Alle zwölf Griffe und Standphasen halten.
+
+Die Galerie enthält die drei Clips aus dem Skeletttest und sieben separat über MCP erstellte Beispiele mit den bestehenden Zeichnungen. Sie umfasst 112 Bilder. Für jedes Bild stimmen GIF, PNG, Spritesheet, Renderer und die gespeicherte GIF-Dauer überein. In Chrome wurden offline bei allen zehn Clips die Gelenkansicht und der Wechsel über das Schleifenende geprüft. Die Ansicht passte auch auf eine Fensterbreite von 385 Pixeln. `runs/bone-demo/Pixelart-Bones.zip` bündelt die Galerie, die vier Projektdateien, die Anleitung und die zehn Exporte. Grafiken und Messprotokolle bleiben lokal. Die Skelettprüfung lässt sich mit `npm run test:codex -- neuer-lauf --bones` wiederholen.
