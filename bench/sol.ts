@@ -43,7 +43,7 @@ export async function execute(
     answer = "",
     errors: string[] = [],
     tools = 0,
-    unexpected = false;
+    unexpected = new Set<string>();
   let usage: Record<string, number> | undefined;
   proc.stderr.on("data", (b) => {
     diagnostics = (diagnostics + b.toString()).slice(-3000);
@@ -57,7 +57,8 @@ export async function execute(
     if (ev.type === "item.completed") {
       const item = ev.item;
       if (item.type === "agent_message") answer = item.text;
-      if (item.type === "mcp_tool_call" && (!server || item.server !== "pixelart")) unexpected = true;
+      if (item.type === "mcp_tool_call" && (!server || item.server !== "pixelart"))
+        unexpected.add(item.server);
       if (item.type === "mcp_tool_call" && item.server === "pixelart") {
         toolNames.push(item.tool);
         tools++;
@@ -65,18 +66,23 @@ export async function execute(
         if (item.status === "failed" || item.result?.isError || message.startsWith("Input validation error"))
           toolErrors.push({ tool: item.tool, message: message.slice(0, 320) });
       }
-      if (
-        ["file_change", "web_search", "command_execution", "tool_call", "collab_tool_call"].includes(
-          item.type,
-        )
-      )
-        unexpected = true;
+      if (["file_change", "web_search", "command_execution", "collab_tool_call"].includes(item.type))
+        unexpected.add(item.type);
+      // The CLI emits "exec" for its JS dispatcher in addition to the MCP events it wraps.
+      if (item.type === "tool_call" && item.tool !== "exec") unexpected.add(item.tool);
     }
   }
   const code = await done;
-  if (code !== 0 || !usage || unexpected)
+  if (code !== 0 || !usage || unexpected.size)
     throw Error(
-      "Codex exit " + code + " unexpected tool=" + unexpected + " " + errors.join(" ") + " " + diagnostics,
+      "Codex exit " +
+        code +
+        " unexpected tool=" +
+        [...unexpected].join(",") +
+        " " +
+        errors.join(" ") +
+        " " +
+        diagnostics,
     );
   return { usage, answer, cliToolEvents: tools, toolErrors, toolNames };
 }
