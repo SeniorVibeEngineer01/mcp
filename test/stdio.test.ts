@@ -311,6 +311,55 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     true,
   );
   assert.equal((await call("inspect", scene)).data.clips.invalid, undefined);
+  const staged = { project: "bote", animation: "keys" };
+  for (const [i, pose] of ["start", "down", "pass", "lift", "between"].entries())
+    await call("save_pose", { project: "bote", animation: "gehen", pose, frame: [0, 3, 6, 9, 2][i] });
+  const main = ["start", "down", "pass", "lift"].map((pose, i) => ({ frame: i * 3, pose }));
+  const block = await call("pose_plan", { ...staged, stage: "block", main, frames: 12 });
+  assert.equal(block.image.type, "image");
+  assert.deepEqual(block.data.main, main);
+  await call(
+    "pose_plan",
+    { ...staged, stage: "breakdown", breakdowns: [{ frame: 3, pose: "between" }] },
+    true,
+  );
+  await call("pose_plan", { ...staged, stage: "breakdown", breakdowns: [{ frame: 2, pose: "between" }] });
+  const filled = await call("pose_plan", { ...staged, stage: "tween" });
+  assert.equal(filled.data.stage, "tween");
+  assert.equal((await call("pose_plan", { ...staged, stage: "preview" })).data.breakdowns.length, 1);
+  await call("animate", {
+    ...staged,
+    keys: {
+      curves: {
+        ik: {
+          bein: [
+            {
+              frame: 0,
+              via: [
+                [14, 23],
+                [16, 23],
+              ],
+              ease: [0.5, 0, 1, 1],
+            },
+          ],
+        },
+      },
+    },
+    layerCels: { bein: { "1": ["dot A 14 22"] } },
+  });
+  const trail = await call("motion_trails", {
+    ...staged,
+    limbs: ["bein"],
+    points: ["joint", "end"],
+    space: "torso",
+    torso: "body",
+  });
+  assert.equal(trail.image.type, "image");
+  assert.equal(trail.data.trails[0].xy.length, 12);
+  await call("export", { project: "bote", animations: ["keys"] }, true);
+  await call("review", staged);
+  const clip = (await call("export", { project: "bote", animations: ["keys"] })).data[0];
+  assert.ok(clip.reviewed);
   assert.deepEqual([...catalog], []);
   const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
   const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));

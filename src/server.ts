@@ -3,6 +3,9 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
+import { posePlanOptions, posePlan, poseSheet } from "./poseplan.js";
+import { trailOptions, motionTrails } from "./trails.js";
+import { subpixel } from "./subpixel.js";
 import { Store } from "./store.js";
 import { compareClips } from "./compare.js";
 import {
@@ -118,7 +121,7 @@ function createServer() {
 
   tool(
     "create_project",
-    "Create a sprite or scene with automatic base pose. Never animate base. For people and creatures use one layer per limb, rig, then gait or animate with keys. Join clips using transition. Lowercase project ID, palette maps single letters/digits to RRGGBB. Supply all layers bottom to top. " +
+    "Create a sprite or scene with automatic base pose. Never animate base. For people and creatures use one layer per limb, rig, then gait or animate with keys. Join clips using transition. On rotating layers rotation=stable optionally preserves pixel details. Lowercase project ID, palette maps single letters/digits to RRGGBB. Supply all layers bottom to top. " +
       penHelp,
     { project: id, width: size, height: size, palette, layers: layers.optional() },
     ({ project, ...props }) => changed(store.create(newProject({ id: project, ...props }))),
@@ -175,7 +178,7 @@ function createServer() {
 
   tool(
     "rig",
-    "Define a bone tree and/or limbs. limbs keyed by existing whole-limb layers. parent is torso layer, root=[x,y] shoulder/hip on base art. upper/lower lengths in px. bend right puts knee right for a downward limb, left for elbow. width in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. tip is a centered / separated pixel grid for glove/boot. held names a prop layer with grip pivot. Use onlyIn on the prop for clip-specific visibility. rest maps limbs to absolute [x,y] wrist/ankle base positions. Use animate with keys for hierarchy or targets for simple clips.",
+    "Define a bone tree and/or limbs. limbs keyed by existing whole-limb layers. parent is torso layer, root=[x,y] shoulder/hip on base art. upper/lower lengths in px. bend right puts knee right for a downward limb, left for elbow. width in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. tip is a centered / separated pixel grid for glove/boot. held names a prop layer with grip pivot. Use onlyIn on the prop for clip-specific visibility. rest maps limbs to absolute [x,y] wrist/ankle base positions. Optional softness for free IK, correctives for pose-dependent drawings. Use animate with keys for hierarchy or targets for simple clips.",
     {
       project: id,
       limbs: rig
@@ -229,7 +232,7 @@ function createServer() {
   );
   tool(
     "animate",
-    "Create/update one clip (base reserved). Use transition to join existing clips with in-betweens. Use durationMs (+ optional fps), frames+ms or durations. Plan long clips with plan_timing. tracks maps layers to repeating arrays of relative [dx,dy,optional clockwise degrees] about pivot or false to hide. Use rig then keys for bones and limbs. Simple clips may use targets. No tracks on driven layers. targets maps each limb to repeating ABSOLUTE [x,y,optional held angle] wrist/ankle points, replaces its base pixels with a bent two-bone limb. ground={y:sole row,advanceX:forward pixels/frame} checks stance slip. layerCels={cape:{'2':['line R 1 4 5 7']}} patches layer before pose or after drawing a limb. cels maps zero-based frames to final overlays. Only supplied tracks, targets and cels change. replace resets clip. " +
+    "Create/update one clip (base reserved). Use pose_plan for silhouettes and breakdowns or transition for successive actions. Optional keys.curves sets per-channel timing and spatial Bezier paths. subpixel changes shading without moving a layer. Use durationMs (+ optional fps), frames+ms or durations. Plan long clips with plan_timing. tracks maps layers to repeating arrays of relative [dx,dy,optional clockwise degrees] about pivot or false to hide. Use rig then keys for bones and limbs. Simple clips may use targets. No tracks on driven layers. targets maps each limb to repeating ABSOLUTE [x,y,optional held angle] wrist/ankle points, replaces its base pixels with a bent two-bone limb. ground={y:sole row,advanceX:forward pixels/frame} checks stance slip. layerCels={cape:{'2':['line R 1 4 5 7']}} patches layer before pose or after drawing a limb. cels maps zero-based frames to final overlays. Only supplied tracks, targets and cels change. replace resets clip. " +
       penHelp +
       " " +
       editHelp,
@@ -253,39 +256,59 @@ function createServer() {
       ground: ground.optional(),
       cels: cels.optional(),
       layerCels: layerCels.optional(),
+      subpixel: subpixel.optional(),
       replace: z.boolean().optional(),
     },
     (a) =>
       changed(
-        store.change(a.project, (p) =>
+        store.change(a.project, (p) => {
+          const durations = times(a, p);
           animate(
             p,
             a.animation,
             {
-              durations: times(a, p),
+              durations,
               tracks: a.tracks,
-              keys: a.poses ? insertPoses(p, a.animation, a.poses, a.keys, a.replace) : a.keys,
+              subpixel: a.subpixel,
+              keys: a.poses ? insertPoses(p, a.animation, a.poses, a.keys, a.replace, durations) : a.keys,
               cels: a.cels,
               layerCels: a.layerCels,
               targets: a.targets,
               ground: a.ground,
             },
             a.replace,
-          ),
-        ),
+          );
+        }),
       ),
   );
 
   tool(
+    "pose_plan",
+    "Pose-to-pose sprite animation with a silhouette sheet. Save distinct poses with save_pose, block 4 to 6 main poses, add breakdowns, then tween. Use animate with layerCels for pixel touchups. Preview the stored plan anytime. Run review before export.",
+    { project: id, animation: name, ...posePlanOptions },
+    ({ project, animation, ...options }) => {
+      const p = store.change(project, (p) => posePlan(p, animation, options));
+      return poseSheet(new Renderer(store.load), p, animation);
+    },
+  );
+  tool(
+    "motion_trails",
+    "Plot the entire motion of hands, elbows, feet or bones in a sprite or a scene, relative to the canvas, torso or parent joint. Read the paths alongside preview. This is diagnostic only.",
+    { project: id, animation: name, ...trailOptions },
+    ({ project, animation, ...options }) =>
+      motionTrails(new Renderer(store.load), store.load(project), animation, options),
+    true,
+  );
+  tool(
     "gait",
-    "Generate an editable keyed idle, walk, run, jump or four-legged trot for a rigged character. Bind the torso layer to a bone under root first. Includes automatic planted feet, weight shift and FK arm swing. Check preview and analyze. Tune individual curves with animate.",
+    "Generate an editable keyed idle, walk, run, jump or four-legged trot for a rigged character. Bind the torso layer to a bone under root first. Includes automatic planted feet, weight shift and FK arm swing. Optional footRoll adds heel, ball and toe pivots for walk/run. Check preview, motion_trails and analyze. Tune individual curves with animate.",
     { project: id, animation: name, ...gaitOptions },
     ({ project, animation, ...options }) =>
       changed(store.change(project, (p) => gait(p, animation, options))),
   );
   tool(
     "save_pose",
-    "Save bone and limb controls from a keyed frame or base to this project's pose library. Use animate poses to insert snapshots.",
+    "Save bone and limb controls from a keyed frame or base to this project's pose library. Use pose_plan for staged silhouettes and tweening, or animate poses to insert snapshots.",
     {
       project: id,
       pose: name,
