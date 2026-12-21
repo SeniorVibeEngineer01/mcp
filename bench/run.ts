@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
+import { execute, model, effort } from "./sol.js";
 import { resolve, join } from "node:path";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
 import { strict as check } from "node:assert";
@@ -20,8 +19,6 @@ const articulated = limbSuite || boneSuite;
 const tasks = boneSuite ? boneTasks : limbSuite ? limbTasks : standardTasks;
 const [runName, sourceRun] = process.argv.slice(2).filter((s) => s !== "--limbs" && s !== "--bones");
 
-const model = "gpt-6.2-sol",
-  effort = "medium";
 const runId = runName ?? new Date().toISOString().replace(/[:.]/g, "-");
 const runDir = (s: string) => {
   if (!/^[A-Za-z0-9_-]+$/.test(s)) throw Error("Invalid run ID");
@@ -32,30 +29,7 @@ if (existsSync(dir))
   throw Error("Choose a fresh run ID. To resume, supply a new ID followed by the incomplete ID.");
 const store = new Store(join(dir, "artwork"));
 const callsPath = join(store.root, "calls.jsonl");
-const settings = { command: process.execPath, args: [resolve("dist/src/server.js"), store.root, "--trace"] };
-const toml =
-  "{command=" +
-  JSON.stringify(settings.command) +
-  ",args=" +
-  JSON.stringify(settings.args) +
-  ',required=true,default_tools_approval_mode="approve",startup_timeout_sec=30}';
-const args = [
-  "exec",
-  "--model",
-  model,
-  "-c",
-  "model_reasoning_effort=" + effort,
-  "--ignore-user-config",
-  "-c",
-  "mcp_servers.pixelart=" + toml,
-  "--sandbox",
-  "read-only",
-  "--no-subagents",
-  "--ephemeral",
-  "--json",
-  "-",
-];
-
+const server = resolve("dist/src/server.js");
 type Call = {
   tool: string;
   project?: string;
@@ -77,48 +51,6 @@ function calls(): Call[] {
     : [];
 }
 const json = (path: string, v: unknown) => writeFileSync(path, JSON.stringify(v, null, 2) + "\n");
-
-async function execute(prompt: string) {
-  const proc = spawn("codex", args, { windowsHide: true, stdio: "pipe", timeout: 900_000 });
-  const done = new Promise<number | null>((resolve, reject) => {
-    proc.on("error", reject);
-    proc.on("close", resolve);
-  });
-  const toolErrors: { tool: string; message: string }[] = [];
-  let diagnostics = "",
-    answer = "",
-    errors: string[] = [],
-    tools = 0,
-    unexpected = false;
-  let usage: Record<string, number> | undefined;
-  proc.stderr.on("data", (b) => {
-    diagnostics = (diagnostics + b.toString()).slice(-3000);
-  });
-  proc.stdin.on("error", () => {});
-  proc.stdin.end(prompt);
-  for await (const line of createInterface({ input: proc.stdout })) {
-    const ev = JSON.parse(line);
-    if (ev.type === "turn.completed") usage = ev.usage;
-    if (ev.type === "error" || ev.type === "turn.failed") errors.push(ev.message ?? ev.error?.message);
-    if (ev.type === "item.completed") {
-      const item = ev.item;
-      if (item.type === "agent_message") answer = item.text;
-      if (item.type === "mcp_tool_call" && item.server === "pixelart") {
-        tools++;
-        const message = item.error?.message ?? item.result?.content?.[0]?.text ?? "";
-        if (item.status === "failed" || item.result?.isError || message.startsWith("Input validation error"))
-          toolErrors.push({ tool: item.tool, message: message.slice(0, 320) });
-      }
-      if (["file_change", "web_search", "command_execution"].includes(item.type)) unexpected = true;
-    }
-  }
-  const code = await done;
-  if (code !== 0 || !usage || unexpected)
-    throw Error(
-      "Codex exit " + code + " unexpected tool=" + unexpected + " " + errors.join(" ") + " " + diagnostics,
-    );
-  return { usage, answer, cliToolEvents: tools, toolErrors };
-}
 
 function verify(i: number, log: Call[], out: string) {
   const task = tasks[i],
@@ -307,7 +239,7 @@ for (const [i, task] of tasks.entries()) {
   const start = performance.now(),
     first = calls().length;
   console.log("Starting", i + 1, task.project, Object.keys(task.clips));
-  const result = await execute(prompt);
+  const result = await execute(prompt, { server, artwork: store.root });
   const elapsedMs = Math.round(performance.now() - start);
   const log = calls().slice(first);
   const sum = (types?: string[]) =>

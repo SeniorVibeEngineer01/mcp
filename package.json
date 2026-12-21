@@ -13,6 +13,8 @@
     "test": "npm run build && cd dist && node --test",
     "format:check": "prettier --check src test bench",
     "test:codex": "npm run build && node dist/bench/run.js",
+    "test:blind": "npm run build && node dist/bench/collect.js",
+    "test:judge": "npm run build && node dist/bench/judge.js",
     "compare": "npm run build && node dist/bench/compare.js"
   },
   "dependencies": {
