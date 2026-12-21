@@ -65,7 +65,7 @@ type Call = {
   error: boolean;
   image: boolean;
   skeleton?: boolean;
-  result?: { path: string; animation: string }[];
+  result?: { path: string; animation: string; reviewed: boolean }[];
 };
 function calls(): Call[] {
   return existsSync(callsPath)
@@ -169,14 +169,16 @@ function verify(i: number, log: Call[], out: string) {
       c.animations ? c.animations.includes(key) : (c.animation ?? "base") === key,
     );
     check.ok(
-      checks.some((c) => c.tool === "preview" && c.image),
+      checks.some((c) => (c.tool === "preview" || c.tool === "review") && c.image),
       "Missing preview " + key,
     );
     check.ok(
-      checks.some((c) => c.tool === "analyze"),
+      checks.some((c) => c.tool === "analyze" || c.tool === "review"),
       "Missing analysis " + key,
     );
-    const path = exports.filter((c) => c.animation === key).at(-1)?.path;
+    const lastExport = exports.filter((c) => c.animation === key).at(-1);
+    check.ok(lastExport?.reviewed, "Missing final review " + key);
+    const path = lastExport.path;
     check.ok(path, "Missing export " + key);
     const renderer = new Renderer(store.load);
     const frames = renderer.all(p, key);
@@ -217,7 +219,7 @@ function verify(i: number, log: Call[], out: string) {
         : undefined;
     if (articulated) {
       check.ok(
-        checks.some((c) => c.image && c.skeleton),
+        checks.some((c) => c.image && (c.skeleton || c.tool === "review")),
         "No skeleton check on " + key,
       );
       check.ok(
@@ -314,7 +316,7 @@ for (const [i, task] of tasks.entries()) {
     effort,
     elapsedMs,
     serverMs: sum(),
-    renderMs: sum(["analyze", "preview", "export"]),
+    renderMs: sum(["analyze", "preview", "review", "export"]),
     calls: log.length,
     failures: log.filter((c) => c.error).length,
     corrections,

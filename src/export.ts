@@ -82,9 +82,8 @@ export function preview(
   return { image: png(out), scale, cols };
 }
 
-export function exportClip(store: Store, p: Project, key: string) {
+export function exportClip(store: Store, p: Project, key: string, renderer = new Renderer(store.load)) {
   const { durations } = clip(p, name.parse(key));
-  const renderer = new Renderer(store.load);
   const frames = renderer.all(p, key);
   const columns = Math.ceil(Math.sqrt(frames.length));
   const sheet = new Raster(p.width * columns, p.height * Math.ceil(frames.length / columns));

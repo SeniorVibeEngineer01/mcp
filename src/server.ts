@@ -26,11 +26,10 @@ import {
   type Project,
 } from "./model.js";
 import { editHelp, penHelp } from "./pixels.js";
-import { analyze, pixels, Renderer } from "./render.js";
+import { pixels, Renderer } from "./render.js";
 import { exportClip, preview } from "./export.js";
 import { rig, targets, ground, bones, keys } from "./model.js";
-import { motion } from "./motion.js";
-import { sceneAnalysis } from "./scene.js";
+import { inspectClip, Reviews } from "./review.js";
 import { joints } from "./limbs.js";
 import { capture, compressTargets, insertPoses, transfer } from "./library.js";
 import { gait, gaitOptions } from "./gait.js";
@@ -65,6 +64,7 @@ function selected(a: { animation?: string; animations?: string[] }) {
 }
 
 function createServer() {
+  const reviews = new Reviews();
   const server = new McpServer({ name: "pixelart", version: "0.1.0" });
   function tool<S extends z.ZodRawShape>(
     key: string,
@@ -454,13 +454,23 @@ function createServer() {
       const p = store.load(a.project),
         renderer = new Renderer(store.load),
         images: Buffer[] = [];
+      const checked: ReturnType<typeof inspectClip>[] = [];
       const data = selected(a).map((key) => {
         const n = clip(p, key).durations.length;
         const selection = previewFrames(key, n, a.frames, (a.animations?.length ?? 0) > 1);
         const { image, ...layout } = preview(renderer, p, key, selection.frames, a);
+        if (
+          !a.layer &&
+          !a.region &&
+          !a.onion &&
+          selection.frames.includes(0) &&
+          selection.frames.includes(n - 1)
+        )
+          checked.push(inspectClip(renderer, p, key, false));
         images.push(image);
         return { animation: key, ...selection, ...layout };
       });
+      for (const check of checked) reviews.record(check, a.skeleton ? "skeleton" : "preview");
       return { images, data: a.animations ? data : data[0] };
     },
     true,
@@ -473,18 +483,47 @@ function createServer() {
     (a) => {
       const p = store.load(a.project),
         renderer = new Renderer(store.load);
-      const results = selected(a).map(
-        (key) =>
-          [
-            key,
-            {
-              ...analyze(renderer.all(p, key)),
-              motion: motion(renderer, p, key),
-              scene: sceneAnalysis(renderer, p, key),
-            },
-          ] as const,
-      );
-      return { data: a.animations ? Object.fromEntries(results) : results[0][1] };
+      const results = selected(a).map((key) => [key, inspectClip(renderer, p, key)] as const);
+      for (const [, item] of results) reviews.record(item, "analysis");
+      return {
+        data: a.animations
+          ? Object.fromEntries(results.map(([k, item]) => [k, item.data]))
+          : results[0][1].data,
+      };
+    },
+    true,
+  );
+
+  tool(
+    "review",
+    "Final check before export. Returns analysis, normal contact sheet and, when available, a skeleton sheet per clip including scene actors. Look at images and loop, fix issues, repeat review after edits. Up to four clips.",
+    { project: id, ...selection, scale: z.int().min(1).max(16).optional() },
+    (a) => {
+      const p = store.load(a.project),
+        r = new Renderer(store.load),
+        images: Buffer[] = [];
+      const checked = selected(a).map((key) => {
+        const inspection = inspectClip(r, p, key);
+        const { frames } = previewFrames(key, clip(p, key).durations.length);
+        const sheets = inspection.signatures.skeleton ? [false, true] : [false];
+        for (const skeleton of sheets)
+          images.push(preview(r, p, key, frames, { scale: a.scale, skeleton }).image);
+        return {
+          key,
+          inspection,
+          result: {
+            animation: key,
+            ...inspection.data,
+            previewFrames: frames,
+            images: sheets.map((s) => (s ? "skeleton" : "normal")),
+          },
+        };
+      });
+      for (const { inspection } of checked) reviews.record(inspection);
+      return {
+        data: a.animations ? Object.fromEntries(checked.map((c) => [c.key, c.result])) : checked[0].result,
+        images,
+      };
     },
     true,
   );
@@ -495,13 +534,31 @@ function createServer() {
 
   tool(
     "export",
-    "Write a self-contained HTML player, animation.gif, transparent PNG frames and sheet.png + sheet.json per clip. Omit animations for all.",
-    { project: id, animations: z.array(name).min(1).max(32).optional() },
+    "Run review first on the final version in this session. Exports HTML player, GIF, PNG frames and sheet.png + sheet.json per clip. Omit animations for all including base. Set requireReview=false only for explicitly unchecked drafts.",
+    {
+      project: id,
+      animations: z.array(name).min(1).max(32).optional(),
+      requireReview: z.boolean().optional(),
+    },
     (a) => {
       const p = store.load(a.project);
       const keys = a.animations ?? Object.keys(p.animations);
-      for (const key of keys) clip(p, key);
-      return { data: keys.map((key) => exportClip(store, p, key)) };
+      // Cache the same dependency snapshots for preflight and rendering.
+      const r = new Renderer(store.load);
+      const checks = keys.map((key) => ({ key, missing: reviews.missing(inspectClip(r, p, key)) }));
+      const pending = checks.filter((c) => c.missing.length);
+      if (a.requireReview !== false && pending.length)
+        throw Error(
+          "Run review on the final clips (up to 4 at once), then export again. Missing or stale: " +
+            pending.map((c) => c.key + " (" + c.missing.join(", ") + ")").join("; "),
+        );
+      return {
+        data: checks.map(({ key, missing }) => ({
+          ...exportClip(store, p, key, r),
+          reviewed: !missing.length,
+          ...(missing.length ? { missing } : {}),
+        })),
+      };
     },
   );
   return server;

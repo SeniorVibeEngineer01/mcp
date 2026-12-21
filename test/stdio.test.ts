@@ -86,6 +86,23 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.deepEqual((await call("analyze", { ...scene, animation: "lake" })).data.empty, []);
   const result = await call("export", { ...scene, animations: ["lake"] });
   assert.ok(existsSync(join(result.data[0].path, "index.html")));
+  assert.equal(result.data[0].reviewed, true);
+  const lake = { ...scene, animations: ["lake"] };
+  await call("draw", { ...sprite, layers: [{ name: "fin", ops: ["dot A 3 2"] }] });
+  assert.match((await call("export", lake, true)).data, /review.*lake/);
+  await call("analyze", lake);
+  assert.match((await call("export", lake, true)).data, /preview/);
+  const proof = await call("review", lake);
+  assert.equal(proof.image.type, "image");
+  assert.equal(proof.data.lake.scene[0].loop.differingPixels, 0);
+  await call("draw", { ...sprite, layers: [{ name: "fin", ops: ["dot A 3 2"] }] });
+  assert.equal((await call("export", lake)).data[0].reviewed, true);
+  await call("animate", { ...scene, animation: "lake", frames: 3, ms: 110 });
+  await call("export", lake, true);
+  assert.equal((await call("export", { ...lake, requireReview: false })).data[0].reviewed, false);
+  await call("preview", { ...scene, animation: "lake", region: [0, 0, 3, 3] });
+  await call("analyze", lake);
+  await call("export", lake, true);
   await call("inspect", { project: "../outside" }, true);
   await call("create_project", {
     project: "funke",
@@ -260,6 +277,12 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     assert.deepEqual(leg.slip, []);
     assert.deepEqual(leg.lockMiss, []);
   }
+  const final = { project: "bote", animations: ["gehen", "shortstep"] };
+  const both = await call("review", final);
+  assert.deepEqual(both.data.gehen.images, ["normal", "skeleton"]);
+  const batchResult = await call("export", final);
+  assert.equal(batchResult.data.length, 2);
+  assert.ok(batchResult.data.every((c: { reviewed: boolean }) => c.reviewed));
   assert.deepEqual([...catalog], []);
   const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
   const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));
