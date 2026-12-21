@@ -17,7 +17,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   const entry = fileURLToPath(new URL("../src/server.js", import.meta.url));
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [entry, root] }));
   const tools = await client.listTools();
-  assert.equal(tools.tools.length, 14);
+  assert.equal(tools.tools.length, 15);
   for (const tool of tools.tools) assert.doesNotMatch(JSON.stringify(tool.inputSchema), /prefixItems/);
   const call = async (name: string, args: Record<string, unknown>, fail = false) => {
     const r = await client.callTool({ name, arguments: args });
@@ -142,5 +142,28 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.deepEqual(
     (await call("inspect", { project: "bote", animation: "copy", frame: 0 })).data.timeline.joints.bein.end,
     [13, 26],
+  );
+  await call("draw", { project: "bote", layers: [{ name: "hinten", ops: [] }] });
+  await call("rig", {
+    project: "bote",
+    limbs: { hinten: example[2].limbs.bein },
+    bones: { hips: { pivot: [13, 15] }, body: { pivot: [13, 15], layers: ["rumpf"], parent: "hips" } },
+  });
+  await call("gait", {
+    project: "bote",
+    animation: "gehen",
+    action: "walk",
+    root: "hips",
+    legs: ["bein", "hinten"],
+    advanceX: 1,
+    groundY: 27,
+  });
+  const walk = await call("analyze", { project: "bote", animation: "gehen" });
+  assert.deepEqual(walk.data.motion.airborne, []);
+  assert.deepEqual(walk.data.motion.limbs.hinten.lockMiss, []);
+  assert.deepEqual(
+    (await call("inspect", { project: "bote", animation: "gehen", frame: 0 })).data.timeline.bones.body
+      .origin,
+    [13, 15],
   );
 });

@@ -7,6 +7,7 @@ import { Renderer } from "../src/render.js";
 import { animate, newProject, validate, type Project } from "../src/model.js";
 import { rgba } from "../src/pixels.js";
 import { capture, compact, compressTargets, insertPoses, transfer } from "../src/library.js";
+import { gait } from "../src/gait.js";
 
 function puppet(): Project {
   const p = newProject({
@@ -331,4 +332,50 @@ test("compression preserves cyclic timing, late first keys, angles and rendered 
   animate(p, "unsafe", { durations: [90], targets: { foot: [[20, 30]] } });
   assert.throws(() => compressTargets(p, "unsafe"), /change pixels/);
   assert.equal(p.animations.unsafe.keys, undefined);
+});
+
+test("editable two- and four-leg presets keep planted feet in both directions", () => {
+  const p = puppet(),
+    legs = ["foot", "far", "back", "backFar"];
+  for (const name of legs.slice(1)) {
+    p.layers.push({ name, ops: [] });
+    p.rig![name] = structuredClone(p.rig!.foot);
+    if (name.startsWith("back")) p.rig![name].bend = "left";
+  }
+  const opts = { root: "root", torso: "chest", groundY: 33, legs: legs.slice(0, 2), arms: ["hand"] };
+  for (const action of ["walk", "run", "trot", "jump", "idle"] as const) {
+    for (const direction of [1, -1]) {
+      const four = action === "trot";
+      const names = four ? legs : legs.slice(0, 2);
+      gait(p, action, {
+        ...opts,
+        replace: true,
+        action,
+        legs: names,
+        advanceX: ["idle", "jump"].includes(action) ? 0 : direction,
+        frames: 12,
+      });
+      validate(p, () => p);
+      const report = motion(new Renderer(() => p), p, action)!;
+      for (const name of names) {
+        const stats = report.limbs[name];
+        assert.deepEqual(stats.lockMiss, [], action + " " + name);
+        assert.deepEqual(stats.unreachable, [], action + " " + name);
+        assert.deepEqual(stats.slip, []);
+        assert.deepEqual(stats.below, []);
+        assert.equal(
+          stats.contacts.length,
+          action === "run" ? 4 : action === "idle" ? 12 : action === "jump" ? 7 : 6,
+        );
+      }
+      if (four) assert.deepEqual(report.limbs.foot.contacts, report.limbs.backFar.contacts);
+      if (action === "run") assert.deepEqual(report.airborne, [4, 5, 10, 11]);
+      else if (action === "jump") assert.deepEqual(report.airborne, [4, 5, 6, 7, 8]);
+      else assert.deepEqual(report.airborne, []);
+    }
+  }
+  assert.throws(() => gait(p, "error", { ...opts, action: "walk", frames: 7 }), /even/);
+  assert.throws(() => gait(p, "error", { ...opts, action: "walk", advanceX: 8 }), /Stride/);
+  assert.throws(() => gait(p, "error", { ...opts, action: "trot" }), /four legs/);
+  assert.throws(() => gait(p, "error", { ...opts, action: "walk", legs: ["foot", "foot"] }), /Duplicate/);
 });

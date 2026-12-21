@@ -32,6 +32,7 @@ import { rig, targets, ground, bones, keys } from "./model.js";
 import { motion } from "./motion.js";
 import { joints } from "./limbs.js";
 import { capture, compressTargets, insertPoses, transfer } from "./library.js";
+import { gait, gaitOptions } from "./gait.js";
 
 const store = new Store(process.argv[2] ?? "artwork");
 const trace = process.argv[3] === "--trace";
@@ -261,6 +262,13 @@ function createServer() {
       ),
   );
 
+  tool(
+    "gait",
+    "Generate an editable keyed idle, walk, run, jump or four-legged trot for a rigged character. Bind the torso layer to a bone under root first. Includes automatic planted feet, weight shift and FK arm swing. Check preview and analyze. Tune individual curves with animate.",
+    { project: id, animation: name, ...gaitOptions },
+    ({ project, animation, ...options }) =>
+      changed(store.change(project, (p) => gait(p, animation, options))),
+  );
   tool(
     "save_pose",
     "Save bone and limb controls from a keyed frame or base to this project's pose library. Use animate poses to insert snapshots.",
