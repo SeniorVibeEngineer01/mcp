@@ -3,6 +3,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
+import { patchKeys, edits } from "./keyframes.js";
 import { Store } from "./store.js";
 import { compareClips } from "./compare.js";
 import {
@@ -25,6 +26,7 @@ import {
   palette,
   point,
   setLayers,
+  validate,
   size,
   tracks,
   type Project,
@@ -285,6 +287,37 @@ function createServer() {
   );
 
   tool(
+    "edit_keys",
+    "Patch, insert or delete individual keys by frame. Use value without frame. Existing repeating targets/tracks are expanded. dryRun shows changed frames including interpolation and neighbors before saving. Use review after committing.",
+    { project: id, animation: name, edits, dryRun: z.boolean().optional() },
+    (a) => {
+      const before = store.load(a.project);
+      const change = (p: Project) => patchKeys(p, a.animation, a.edits);
+      const after = a.dryRun ? structuredClone(before) : store.change(a.project, change);
+      if (a.dryRun) {
+        change(after);
+        validate(after, store.load);
+      }
+      const comparison = compareClips(store.load, before, a.animation, after, a.animation);
+      const n = comparison.frames;
+      const frames = [
+        ...new Set([
+          ...a.edits.map((e) => e.frame),
+          ...comparison.changes.map((c) => c.frame),
+          ...a.edits.flatMap((e) => [(e.frame + n - 1) % n, (e.frame + 1) % n]),
+        ]),
+      ]
+        .slice(0, 16)
+        .sort((a, b) => a - b);
+      return {
+        data: { saved: !a.dryRun, comparison, frames, images: ["before", "after"] },
+        images: [before, after].map(
+          (p) => preview(new Renderer(store.load), p, a.animation, frames, {}).image,
+        ),
+      };
+    },
+  );
+  tool(
     "gait",
     "Generate an editable keyed idle, walk, run, jump or four-legged trot for a rigged character. Bind the torso layer to a bone under root first. Includes automatic planted feet, weight shift and FK arm swing. Check preview and analyze. Tune individual curves with animate.",
     { project: id, animation: name, ...gaitOptions },
@@ -519,7 +552,7 @@ function createServer() {
 
   tool(
     "analyze",
-    "Use checks.* for actual coverage (unknown is not a pass). jitter flags short segment reversals, readability shows occlusion and weak scene edges including focus layers. Check scene actors for foot slips, missed locks and changes on loop reset. Report empty, clipped, duplicates, jumps, single-frame colors. Check unreachable, detached, grip, contacts, below, slip, airborne, limited (limb angles), boneLimits and lockMiss. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; overlap may be intended). motion.suggestions are optional fixes for reach and sudden turns. Update the full keys.ik curve or targets array via animate and recheck. Up to four clips.",
+    "Use checks.* for actual coverage (unknown is not a pass). jitter flags short segment reversals, readability shows occlusion and weak scene edges including focus layers. Check scene actors for foot slips, missed locks and changes on loop reset. Report empty, clipped, duplicates, jumps, single-frame colors. Check unreachable, detached, grip, contacts, below, slip, airborne, limited (limb angles), boneLimits and lockMiss. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; overlap may be intended). motion.suggestions are optional fixes for reach and sudden turns. Use edit_keys for local corrections, then review. Up to four clips.",
     { project: id, ...selection },
     (a) => {
       const p = store.load(a.project),

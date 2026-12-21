@@ -72,6 +72,7 @@ function verify(i: number, log: Call[], out: string) {
         "draw",
         "animate",
         "compose_scene",
+        "edit_keys",
         "transition",
         "gait",
         "retarget",
@@ -250,7 +251,10 @@ for (const [i, task] of tasks.entries()) {
     if (c.error || c.project !== task.project) continue;
     for (const key of c.animations ?? [c.animation ?? "base"]) {
       if (c.image) reviewed.add(key);
-      if (["animate", "edit", "draw", "undo", "compose_scene"].includes(c.tool) && reviewed.delete(key))
+      if (
+        ["animate", "edit_keys", "edit", "draw", "undo", "compose_scene"].includes(c.tool) &&
+        reviewed.delete(key)
+      )
         corrections++;
     }
   }

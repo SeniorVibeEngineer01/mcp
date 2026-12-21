@@ -55,6 +55,24 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     actors: [{ ...sprite, animation: "swim", x: 1, y: 2 }],
   });
   assert.equal((await call("inspect", sprite)).data.clips.swim, 3);
+  const local = {
+    ...sprite,
+    animation: "swim",
+    edits: [{ channel: "tracks", name: "fin", frame: 2, value: [3, 0] }],
+  };
+  const dry = await call("edit_keys", { ...local, dryRun: true });
+  assert.equal(dry.data.saved, false);
+  assert.equal(dry.data.comparison.firstDifference, 2);
+  assert.deepEqual(
+    (await call("inspect", { ...sprite, animation: "swim", frame: 2 })).data.timeline.poses.fin,
+    [2, 1, 15],
+  );
+  await call("edit_keys", local);
+  assert.deepEqual(
+    (await call("inspect", { ...sprite, animation: "swim", frame: 2 })).data.timeline.poses.fin,
+    [3, 0],
+  );
+  await call("undo", sprite);
   const pose = await call("inspect", { ...sprite, animation: "swim", frame: 2, region: [0, 0, 4, 4] });
   assert.deepEqual(pose.data.timeline.poses.fin, [2, 1, 15]);
   assert.equal(pose.data.timeline.tracks, undefined);
