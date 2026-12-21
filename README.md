@@ -40,7 +40,7 @@ Die Projekte liegen unter `artwork/<projekt>.json`. Ein neuer Export erzeugt ein
 
 | Datei | Verwendung |
 |---|---|
-| `index.html` | Offline-Player mit Zoom, Geschwindigkeit, Pause und Bildleiste. Leertaste startet und pausiert, Pfeiltasten wechseln das Einzelbild. |
+| `index.html` | Offline-Player mit Zoom, Geschwindigkeit, Pause und Bildleiste. Bei animierten Skeletten schaltet „Gelenke“ die Hilfslinien ein. Leertaste startet und pausiert, Pfeiltasten wechseln das Einzelbild. |
 | `animation.gif` | Direkt abspielbare Schleife mit Transparenz |
 | `frames/000.png` usw. | Verlustfreie Einzelbilder in Originalgröße |
 | `sheet.png` und `sheet.json` | Spritesheet mit Position, Größe und Dauer jedes Bildes |
@@ -54,8 +54,12 @@ Der Player enthält die Bilddaten und lässt sich einzeln weitergeben. Szenen re
 | `create_project` | Größe, Palette und Ebenen von hinten nach vorne anlegen. Die Grundpose `base` entsteht automatisch. |
 | `draw` | Viele Zeichenbefehle und Ebenen bündeln. `replace` ersetzt die Zeichenbefehle der genannten Ebenen. |
 | `edit` | Bereiche kopieren, verschieben, spiegeln, umfärben, Ebenen sortieren oder Einzelbilder korrigieren |
-| `rig` | Arme und Beine mit dem Rumpf verbinden, Grundpose, Handschuhe, Schuhe und gehaltene Gegenstände definieren |
-| `animate` | Benannte Clips mit Posen, Einzelbilddetails und Timing anlegen oder ändern |
+| `rig` | Knochenhierarchie, Drehpunkte, Gliedmaßen, Winkelgrenzen, Grundpose und Requisiten einrichten |
+| `gait` | Bearbeitbare Vorlagen für Ruhe, Gehen, Sprint, Sprung und vierbeinigen Trab erzeugen |
+| `animate` | Clips mit Schlüsselbildern, Gelenkwinkeln, Hand- und Fußzielen, Standphasen und Einzelbilddetails bearbeiten |
+| `save_pose` | Eine Pose aus einem Clip oder der Grundzeichnung zur späteren Verwendung speichern |
+| `retarget` | Eine Bewegung auf ein kompatibles Skelett mit anderen Proportionen übertragen |
+| `compress` | Zielspuren in Schlüsselbilder umwandeln und alle Pixel vor dem Speichern vergleichen |
 | `compose_scene` | Vorhandene Clips im Hintergrundprojekt platzieren. `path` enthält aufsteigende absolute Schlüsselpositionen `[Bild,x,y]`. |
 | `inspect` | Projekte auflisten, Ebenen mit `allLayers` gemeinsam lesen oder eine Pose mit `frame` eingrenzen |
 | `preview` | Bis zu vier Clips über `animations` abrufen. `onion` zeigt die Nachbarbilder, `skeleton` die Gelenke und den Boden. |
@@ -64,6 +68,12 @@ Der Player enthält die Bilddaten und lässt sich einzeln weitergeben. Szenen re
 | `export` | Die angegebenen `animations` oder alle Clips exportieren |
 
 Bildnummern und Koordinaten beginnen bei 0, der Ursprung liegt links oben. Die Palette ordnet einzelnen Buchstaben oder Ziffern RGB-Hexfarben zu. Die Leinwand ist anfangs transparent. Alle Pixel sind voll deckend oder transparent. Die Engine arbeitet mit ganzzahligen Positionen und skaliert ohne Weichzeichnung.
+
+### Eine Figur mit Skelett animieren
+
+> Nutze pixelart für eine 48 × 48 Pixel große Figur mit Schal. Lege mit rig Becken, Wirbelsäule und Kopf als Kette an. Binde den Schal an den Kopf und lass ihn zwei Bilder nachschwingen. Erzeuge mit gait einen Gang mit zwölf Bildern. Zeige mir den Gang mit und ohne Gelenke. Prüfe mit analyze, dass beide Schuhe in ihrer Standphase fest stehen. Speichere die Schrittpose und exportiere den Gang.
+
+Die [Anleitung zum 2D-Skelett](BONES.md) enthält ein vollständiges Beispiel mit den MCP-Argumenten. Ein Clip verwendet die Hierarchie, sobald er `keys` hat. Vorhandene Animationen mit `tracks` und `targets` lassen sich weiterhin direkt abspielen. Die HTML-Ansicht zeigt die Bewegung. Änderungen an Posen, Timing oder Gelenken erfolgen über Codex im gespeicherten Projekt.
 
 ### Beispiel für zwei MCP-Aufrufe
 
@@ -154,11 +164,13 @@ Der folgende Aufruf von `animate` zeigt einen einzelnen Beinzyklus. Das zweite B
 
 ### Bewegungen prüfen
 
-Vergleiche `preview` mit und ohne `skeleton: true`. Die Gelenkansicht markiert Ansätze weiß, Knie und Ellenbogen rosa und die Endpunkte grün. Rot zeigt eine unerreichbare Position. `inspect` mit `animation` und `frame` liefert die berechneten Koordinaten unter `timeline.joints`.
+Vergleiche `preview` mit und ohne `skeleton: true`. Die Gelenkansicht markiert die Hierarchie violett, Ansätze weiß, Knie und Ellenbogen rosa, freie Endpunkte grün und fixierte Füße gelb. Rot zeigt unerreichbare Positionen oder Winkelgrenzen. `inspect` mit `animation` und `frame` liefert die berechneten Koordinaten unter `timeline.joints` und `timeline.bones`.
 
 | Feld in `analyze` unter `motion` | Bedeutung |
 |---|---|
 | `limbs.<name>.unreachable` | Ziel außerhalb der Reichweite. Die Engine begrenzt die Länge und rundet aufs Pixelraster. |
+| `boneLimits`, `limbs.<name>.limited` | Bilder, in denen eine Winkelgrenze die gewünschte Haltung einschränkt |
+| `limbs.<name>.lockMiss` | Der Fuß erreicht die fixierte Position oder den Bodenkontakt nicht. Ansatz, Schrittlänge und Winkelgrenzen prüfen. |
 | `detached`, `grip`, `hidden` | Lücke im gezeichneten Glied oder am Rumpf, fehlender Griffkontakt oder ausgeblendete Gliedmaße |
 | `contacts`, `below`, `slip` | Standbilder, Pixel unter dem Boden oder eine Verschiebung entgegen dem erwarteten Stand. Bild 0 wird mit dem letzten Bild verglichen. |
 | `airborne` | Bilder ohne abstützenden Fuß. Bei Sprüngen und im Sprint ist das erwünscht. |
@@ -204,3 +216,11 @@ npm run test:codex -- bewegung --limbs
 ```
 
 Vier neue Sol-Sitzungen bearbeiten die [Bewegungsaufgaben](bench/limbs.ts). Sie erzeugen Botin und Luchs mit sieben Clips. Der Test prüft auch die Schritte, den Griff der Laterne, die diagonalen Beinpaare im Trab und die Unverändertheit früherer Posen. `runs/bewegung/bewegung.html` spielt die Bilder offline mit Zeitlupe, Gelenkansicht und Kontaktanzeige ab. Für einen weiteren Test einen neuen Laufnamen wählen. Bei einer Unterbrechung setzt `npm run test:codex -- weiter bewegung --limbs` die Arbeit ab der ersten ungeprüften Aufgabe fort.
+
+### Skelett und Bewegungsübertragung mit Codex
+
+```powershell
+npm run test:codex -- skelett --bones
+```
+
+Zwei Sol-Sitzungen bearbeiten die [Skelettaufgaben](bench/bones.ts). Die erste zeichnet eine Pilotin, erzeugt einen Gang, speichert eine Pose und animiert ein Winken. Die zweite zeichnet einen kleineren Waldläufer und überträgt den Gang. Der Test prüft unter anderem die Werkzeugaufrufe, Hierarchie, Gelenke, Standphasen, identischen Bildzeiten und exportierten Pixel. Die Vorschau liegt unter `runs/skelett/bewegung.html`. Auch hier lässt sich der Lauf mit einem neuen Namen und dem bisherigen Laufnamen vor `--bones` fortsetzen.

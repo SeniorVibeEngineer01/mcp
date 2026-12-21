@@ -166,4 +166,32 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
       .origin,
     [13, 15],
   );
+  const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
+  const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));
+  const actions = ["create_project", "rig", "gait", "animate", "save_pose", "save_pose", "animate"];
+  assert.equal(steps.length, actions.length);
+  for (const [i, action] of actions.entries()) await call(action, steps[i]);
+  const robot = { project: "robo", animations: ["walk", "point", "hint"] };
+  for (const skeleton of [false, true])
+    assert.equal((await call("preview", { ...robot, skeleton })).image.type, "image");
+  const reports = (await call("analyze", robot)).data;
+  for (const k of robot.animations) {
+    const report = reports[k];
+    assert.deepEqual(report.clipped, []);
+    assert.deepEqual(report.motion.airborne, []);
+    assert.deepEqual(report.motion.boneLimits, {});
+    for (const limb of Object.keys(report.motion.limbs)) {
+      for (const field of [
+        "lockMiss",
+        "slip",
+        "below",
+        "detached",
+        "limited",
+        "unreachable",
+        "folded",
+        "abrupt",
+      ])
+        assert.deepEqual(report.motion.limbs[limb][field], [], k + " " + limb + " " + field);
+    }
+  }
 });
