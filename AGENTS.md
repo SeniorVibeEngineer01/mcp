@@ -1,5 +1,15 @@
 # Zusammenarbeit in diesem Repository
 
+## Ziel der Eigenständigkeit
+
+Der ausführende Agent soll einen gewöhnlichen Nutzerauftrag vollständig ohne Mithilfe des steuernden Agenten erledigen können. Er wählt selbst die Werkzeuge, zeichnet Figuren und Hintergründe, animiert die Szene, erkennt und korrigiert Fehler und liefert die gewünschten Projekte, Exporte und HTML-Berichte. Prüfe nach der letzten Änderung die betroffenen Clips und Szenen erneut mit Vorschau und Analyse, bei Figuren mit Gelenken auch in der Skelettansicht.
+
+- Starte einen Eigenständigkeitstest mit dem kurzen Nutzerauftrag und bei Neuanfertigungen mit leerem Projektspeicher. Dokumentiere vorgegebene Ausgangsdaten bei Änderungsaufträgen.
+- Der steuernde Agent darf den Test starten, protokollieren, Messwerte bereitstellen und die Ergebnisse unabhängig prüfen. Er liefert keine Lösungshinweise, Vorlagen, Posen, Fehlerdiagnosen oder Nachbesserungen. Auch die Auswahl der Korrekturen und die Erstellung des Berichts bleiben beim getesteten Agenten.
+- Halte den ersten Versuch fest. Weise Hilfestellungen, Wiederholungen und gesonderte Folgeaufträge separat aus. Unterscheide Tests mit technischen Vorgaben von freien Aufträgen und vermerke, ob dem Agenten diese `AGENTS.md` zur Verfügung stand.
+
+## Arbeitsweise
+
 - Verwende die im Repository konfigurierte Git-Identität. Jeder von Codex erstellte Commit enthält genau einmal den Trailer `Co-authored-by: Codex <noreply@openai.com>`.
 - Erstelle regelmäßig kleine, aussagekräftige lokale Commits nach abgeschlossenen und geprüften Arbeitsschritten. Nimm nur die eigenen Änderungen auf. Lasse fremde Änderungen unangetastet.
 - Prüfe Änderungen an der Zeichen- und Animationsengine mit `npm test`. Decke neue Funktionen und Fehlerfälle durch automatisierte Tests ab.
