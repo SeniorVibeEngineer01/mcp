@@ -1,0 +1,157 @@
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { resolve,join } from "node:path";
+import { existsSync,readFileSync,writeFileSync,mkdirSync,copyFileSync } from "node:fs";
+import { strict as check } from "node:assert";
+import { GifReader } from "omggif";
+import { PNG } from "pngjs";
+import { Store } from "../src/store.js";
+import { analyze,Renderer } from "../src/render.js";
+import { clip } from "../src/model.js";
+import { preview } from "../src/export.js";
+import { instructions,tasks } from "./tasks.js";
+
+const model="gpt-6.2-sol",effort="medium";
+const runId=process.argv[2] ?? new Date().toISOString().replace(/[:.]/g,"-");
+const runDir=(s:string)=>{
+  if(!/^[A-Za-z0-9_-]+$/.test(s)) throw Error("Invalid run ID");
+  return resolve("runs",s);
+};
+const dir=runDir(runId);
+if(existsSync(dir)) throw Error("Choose a fresh run ID. To resume, supply a new ID followed by the incomplete ID.");
+const store=new Store(join(dir,"artwork"));
+const callsPath=join(store.root,"calls.jsonl");
+const settings={command:process.execPath,args:[resolve("dist/src/server.js"),store.root,"--trace"]};
+const toml = "{command="+JSON.stringify(settings.command)+",args="+JSON.stringify(settings.args)+
+  ',required=true,default_tools_approval_mode="approve",startup_timeout_sec=30}';
+const args=["exec","--model",model,"-c","model_reasoning_effort="+effort,"--ignore-user-config",
+  "-c","mcp_servers.pixelart="+toml,"--sandbox","read-only","--no-subagents","--ephemeral","--json","-"];
+
+type Call={tool:string;project?:string;animation?:string;elapsedMs:number;error:boolean;image:boolean;
+  result?:{path:string;animation:string}[]};
+function calls():Call[]{
+  return existsSync(callsPath) ? readFileSync(callsPath,"utf8").trim().split(/\r?\n/).filter(Boolean).map(s=>JSON.parse(s)) : [];
+}
+const json=(path:string,v:unknown)=>writeFileSync(path,JSON.stringify(v,null,2)+"\n");
+
+async function execute(prompt:string) {
+  const proc=spawn("codex",args,{windowsHide:true,stdio:"pipe",timeout:900_000});
+  const done=new Promise<number|null>((resolve,reject)=>{
+    proc.on("error",reject);
+    proc.on("close",resolve);
+  });
+  let diagnostics="",answer="",errors:string[]=[],tools=0,unexpected=false;
+  let usage:Record<string,number>|undefined;
+  proc.stderr.on("data",b=>{diagnostics=(diagnostics+b.toString()).slice(-3000);});
+  proc.stdin.on("error",()=>{});
+  proc.stdin.end(prompt);
+  for await (const line of createInterface({input:proc.stdout})) {
+    const ev=JSON.parse(line);
+    if(ev.type==="turn.completed") usage=ev.usage;
+    if(ev.type==="error" || ev.type==="turn.failed") errors.push(ev.message ?? ev.error?.message);
+    if(ev.type==="item.completed") {
+      const item=ev.item;
+      if(item.type==="agent_message") answer=item.text;
+      if(item.type==="mcp_tool_call" && item.server==="pixelart") tools++;
+      if(["file_change","web_search","command_execution"].includes(item.type)) unexpected=true;
+    }
+  }
+  const code=await done;
+  if(code!==0 || !usage || unexpected) throw Error("Codex exit "+code+" unexpected tool="+unexpected+" "+errors.join(" ")+" "+diagnostics);
+  return {usage,answer,cliToolEvents:tools};
+}
+
+function verify(i:number,log:Call[],out:string) {
+  const task=tasks[i], p=store.load(task.project);
+  check.equal(p.width,task.width); check.equal(p.height,task.height);
+  const successful=log.filter(c=>!c.error && c.project===task.project);
+  check.ok(successful.some(c=>["create_project","edit","draw","animate","compose_scene"].includes(c.tool)),"No MCP changes");
+  const exports=successful.filter(c=>c.tool==="export").flatMap(c=>c.result ?? []);
+  const report:Record<string,unknown>={};
+  if(i===3) {
+    const original=JSON.parse(readFileSync(join(dir,"2","project.json"),"utf8"));
+    check.notDeepEqual(p.animations.walk,original.animations.walk);
+    original.animations.walk=p.animations.walk;
+    check.deepEqual(p,original,"Unrelated layers or clips changed during correction");
+  }
+  for(const [key,n] of Object.entries(task.clips)){
+    const info=clip(p,key);
+    check.equal(info.durations.length,n);
+    if(i===4) {
+      check.ok(info.durations.every(d=>d===100));
+      check.deepEqual(new Set(info.actors?.map(a=>a.project)),new Set(["knight","creature"]));
+    }
+    const checks=successful.filter(c=>(c.animation ?? "base")===key);
+    check.ok(checks.some(c=>c.tool==="preview" && c.image),"Missing preview "+key);
+    check.ok(checks.some(c=>c.tool==="analyze"),"Missing analysis "+key);
+    const path=exports.filter(c=>c.animation===key).at(-1)?.path;
+    check.ok(path,"Missing export "+key);
+    const frames=new Renderer(store.load).all(p,key);
+    const analysis=analyze(frames);
+    check.equal(analysis.empty.length,0);
+    check.ok(n===1 || analysis.duplicates.length<n,"Static animation");
+    const gif=new GifReader(readFileSync(join(path,"animation.gif")));
+    check.equal(gif.numFrames(),n);
+    const sheet=PNG.sync.read(readFileSync(join(path,"sheet.png")));
+    const meta=JSON.parse(readFileSync(join(path,"sheet.json"),"utf8"));
+    check.equal(meta.frames.length,n);
+    check.ok(readFileSync(join(path,"index.html"),"utf8").includes("data:image/png;base64,"));
+    for (const [j,f] of frames.entries()) {
+      const m=meta.frames[j];
+      const img=PNG.sync.read(readFileSync(join(path,"frames",m.file)));
+      check.equal(img.width,f.w);check.equal(img.height,f.h);
+      const decoded=Buffer.alloc(img.data.length);
+      gif.decodeAndBlitFrameRGBA(j,decoded);
+      check.deepEqual(decoded,img.data);
+      check.equal(gif.frameInfo(j).delay*10,info.durations[j]);
+      for(let y=0;y<f.h;y++){
+        const start=((m.y+y)*sheet.width+m.x)*4;
+        check.ok(sheet.data.subarray(start,start+f.w*4).equals(img.data.subarray(y*f.w*4,(y+1)*f.w*4)),"sheet mismatch");
+      }
+      for(let j=0;j<f.data.length;j++) if(img.data.readUInt32LE(j*4)!==f.data[j]) throw Error("Outdated export");
+    }
+    report[key]={path,...analysis};
+    const indices=Array.from({length:Math.min(n,8)},(_,j)=>n<=8?j:Math.round((n-1)*j/7));
+    writeFileSync(join(out,key+".png"),preview(new Renderer(store.load),p,key,indices,{scale:6}).image);
+  }
+  json(join(out,"project.json"),p);
+  return report;
+}
+
+console.log("Codex",model,effort,"→",dir);
+json(join(dir,"run.json"),{model,effort,resumedFrom:process.argv[3],started:new Date()});
+// Reuse only fully verified snapshots. Never overwrite the earlier attempt or its exports.
+let resume=Boolean(process.argv[3]);
+for(const [i,task] of tasks.entries()){
+  const out=join(dir,String(i+1));
+  mkdirSync(out);
+  const prompt=instructions+task.prompt;
+  writeFileSync(join(out,"prompt.txt"),prompt);
+  if(resume){
+    const previous=join(runDir(process.argv[3]),String(i+1));
+    if(existsSync(join(previous,"verified.json"))){
+      check.equal(readFileSync(join(previous,"prompt.txt"),"utf8"),prompt,"Prompt changed, start a clean run");
+      for(const f of ["project.json","metrics.json","verified.json",...Object.keys(task.clips).map(k=>k+".png")])
+        copyFileSync(join(previous,f),join(out,f));
+      copyFileSync(join(out,"project.json"),join(store.root,task.project+".json"));
+      continue;
+    }
+    resume=false;
+  }
+  const start=performance.now(), first=calls().length;
+  console.log("Starting",i+1,task.project,Object.keys(task.clips));
+  const result=await execute(prompt);
+  const elapsedMs=Math.round(performance.now()-start);
+  const log=calls().slice(first);
+  const sum=(types?:string[])=>Math.round(log.filter(c=>!types || types.includes(c.tool)).reduce((n,c)=>n+c.elapsedMs,0));
+  const firstPreview=log.findIndex(c=>c.image);
+  const corrections=log.slice(firstPreview+1).filter(c=>!c.error && ["animate","edit","draw","undo","compose_scene"].includes(c.tool)).length;
+  const stats={model,effort,elapsedMs,serverMs:sum(),renderMs:sum(["analyze","preview","export"]),
+    calls:log.length,failures:log.filter(c=>c.error).length,corrections,...result};
+  json(join(out,"metrics.json"),stats);
+  console.log(elapsedMs+" ms",log.length+" tool calls",stats.usage);
+  check.ok(result.cliToolEvents>0,"No pixelart tool calls in Codex JSONL");
+  const report=verify(i,log,out);
+  json(join(out,"verified.json"),report);
+  console.log("Verified",Object.keys(report));
+}
