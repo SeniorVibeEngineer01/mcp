@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { rebuildLinks } from "./links.js";
 import { id, projectSchema, validate, type Project } from "./model.js";
 
 export function directory(root: string, child: string) {
@@ -96,6 +97,7 @@ export class Store {
   change(key: string, update: (p: Project) => void) {
     const p = this.load(key);
     update(p);
+    rebuildLinks(p);
     this.persist(p, false);
     return p;
   }

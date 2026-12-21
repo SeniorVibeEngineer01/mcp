@@ -74,6 +74,7 @@ function verify(i: number, log: Call[], out: string) {
         "compose_scene",
         "edit_keys",
         "transition",
+        "mix_clips",
         "gait",
         "retarget",
       ].includes(c.tool),

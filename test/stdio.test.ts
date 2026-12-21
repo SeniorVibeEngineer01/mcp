@@ -304,6 +304,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   const joined = await call("transition", {
     project: "bote",
     animation: "tempo",
+    linked: true,
     from: "gehen",
     to: "shortstep",
     frames: 4,
@@ -329,7 +330,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     true,
   );
   assert.equal((await call("inspect", scene)).data.clips.invalid, undefined);
-  assert.deepEqual([...catalog], []);
+
   const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
   const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));
   const actions = ["create_project", "rig", "gait", "animate", "save_pose", "save_pose", "animate"];
@@ -344,6 +345,22 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     ms: 70,
   });
   assert.ok(follow.data.transition.returnBlend > follow.data.transition.secondClip);
+  const combo = await call("mix_clips", {
+    project: "robo",
+    animation: "signal",
+    base: "walk",
+    overlay: "point",
+    limbs: ["nearArm"],
+    fade: 1,
+  });
+  assert.ok(combo.data.linked.includes("signal"));
+  assert.equal(
+    (await call("inspect", { project: "robo", animation: "signal" })).data.link.recipe.overlay,
+    "point",
+  );
+  await call("animate", { project: "robo", animation: "signal", frames: 12 }, true);
+  await call("edit", { project: "robo", animation: "signal", detach: true });
+  assert.deepEqual([...catalog], []);
   const robot = { project: "robo", animations: ["walk", "point", "hint"] };
   for (const skeleton of [false, true])
     assert.equal((await call("preview", { ...robot, skeleton })).image.type, "image");

@@ -38,6 +38,8 @@ import { rig, targets, ground, bones, keys } from "./model.js";
 import { inspectClip, Reviews, reviewFrames } from "./review.js";
 import { joints } from "./limbs.js";
 import { capture, compressTargets, insertPoses, transfer } from "./library.js";
+import { mixOptions, mixClips } from "./mix.js";
+import { rebuildLinks } from "./links.js";
 import { gait, gaitOptions } from "./gait.js";
 import { transition, transitionOptions } from "./transition.js";
 import { budget, frameChoice, planTiming, previewFrames, times, timing } from "./timing.js";
@@ -60,6 +62,7 @@ function summary(p: Project) {
     limbs: p.rig && Object.keys(p.rig),
     boneNames: p.bones && Object.keys(p.bones),
     poses: p.poses && Object.keys(p.poses),
+    linked: p.links && Object.keys(p.links),
   };
 }
 type Response = { data: unknown; images?: Buffer[] };
@@ -124,7 +127,7 @@ function createServer() {
 
   tool(
     "create_project",
-    "Create a sprite or scene with automatic base pose. Never animate base. For people and creatures use one layer per limb, rig, then gait or animate with keys. Join clips using transition. Lowercase project ID, palette maps single letters/digits to RRGGBB. Supply all layers bottom to top. " +
+    "Create a sprite or scene with automatic base pose. Never animate base. For people and creatures use one layer per limb, rig, then gait or animate with keys. Use transition for consecutive actions and mix_clips for simultaneous gestures. Lowercase project ID, palette maps single letters/digits to RRGGBB. Supply all layers bottom to top. " +
       penHelp,
     { project: id, width: size, height: size, palette, layers: layers.optional() },
     ({ project, ...props }) => changed(store.create(newProject({ id: project, ...props }))),
@@ -156,13 +159,23 @@ function createServer() {
       replace: z.boolean().optional(),
       palette: palette.optional(),
       order: z.array(name).max(64).optional(),
+      detach: z
+        .boolean()
+        .optional()
+        .describe("With animation, unlink a generated clip while keeping its current frames."),
       animation: name.optional(),
       cels: cels.optional(),
     },
     (a) =>
       changed(
         store.change(a.project, (p) => {
-          if (!a.layers && !a.palette && !a.cels && !a.order) throw Error("Provide an edit");
+          if (!a.layers && !a.palette && !a.cels && !a.order && !a.detach) throw Error("Provide an edit");
+          if (a.detach) {
+            if (!a.animation || !p.links?.[a.animation]) throw Error("Choose a linked animation to detach");
+            delete p.links[a.animation];
+          }
+          if (a.cels && p.links?.[a.animation ?? "base"])
+            throw Error("Detach the linked clip before painting its frames");
           Object.assign(p.palette, a.palette);
           setLayers(p, a.layers ?? [], a.replace);
           if (a.order) {
@@ -296,6 +309,7 @@ function createServer() {
       const after = a.dryRun ? structuredClone(before) : store.change(a.project, change);
       if (a.dryRun) {
         change(after);
+        rebuildLinks(after);
         validate(after, store.load);
       }
       const comparison = compareClips(store.load, before, a.animation, after, a.animation);
@@ -408,8 +422,15 @@ function createServer() {
     (a) => changed(store.change(a.project, (p) => transfer(store.load(a.sourceProject), p, a))),
   );
   tool(
+    "mix_clips",
+    "Overlay selected arms or upper body bones on a walk without changing leg poses or timing. Same sprite project. Overlay fits the inclusive base start..end range. Optional fade, linked by default. Choose arms only if the torso drives legs.",
+    { project: id, animation: name, ...mixOptions },
+    ({ project, animation, ...options }) =>
+      changed(store.change(project, (p) => mixClips(p, animation, options))),
+  );
+  tool(
     "transition",
-    "Join two sprite clips from the same project in a new editable animation. Automatically align moving foot phases and interpolate speed if both clips have ground and advanceX or stepsX. Repeat whole clips with fromRepeats/toRepeats. frames+ms or durationMs apply to each bridge (default 4 in-betweens). Includes a return bridge unless loop=false. Use bridgeOnly for just the endpoint poses and blend. Review before export.",
+    "Join two sprite clips from the same project in a new editable animation. Use linked=true to keep both source clips live, including through later edits. Automatically align moving foot phases and interpolate speed if both clips have ground and advanceX or stepsX. Repeat whole clips with fromRepeats/toRepeats. frames+ms or durationMs apply to each bridge (default 4 in-betweens). Includes a return bridge unless loop=false. Use bridgeOnly for just the endpoint poses and blend. Review before export.",
     { project: id, animation: name, ...transitionOptions },
     ({ project, animation, ...options }) => {
       let spans;
@@ -463,6 +484,7 @@ function createServer() {
           rig: p.rig,
           bones: p.bones,
           library: p.poses,
+          link: a.animation ? p.links?.[a.animation] : undefined,
           pivots: p.layers.map((l) => l.pivot ?? null),
           source: a.allLayers ? p.layers : selected,
           timeline:

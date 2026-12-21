@@ -1,17 +1,11 @@
 import { z } from "zod";
-import { clip, coord, index, name, type Project } from "./model.js";
-export const keyEdit = z.strictObject({
-  channel: z.enum(["bones", "ik", "fk", "targets", "tracks"]),
-  name,
-  frame: index,
-  value: z
-    .union([z.array(coord).min(2).max(3), z.literal(false), z.null()])
-    .describe("Values without frame. null deletes a sparse key, false hides a tracked layer."),
-});
+import { clip, keyEdit, type Project } from "./model.js";
 export type KeyEdit = z.infer<typeof keyEdit>;
 export const edits = z.array(keyEdit).min(1).max(540);
 export function patchKeys(p: Project, key: string, changes: KeyEdit[]) {
   if (key === "base") throw Error("Edit base via rig or draw");
+  const link = p.links?.[key];
+  if (link) (link.edits ??= []).push(...structuredClone(changes));
   const a = clip(p, key),
     n = a.durations.length;
   for (const { channel, name, frame, value } of changes) {

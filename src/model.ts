@@ -148,7 +148,60 @@ export const actor = z.strictObject({
     .max(180)
     .optional(),
 });
+export const keyEdit = z.strictObject({
+  channel: z.enum(["bones", "ik", "fk", "targets", "tracks"]),
+  name,
+  frame: index,
+  value: z
+    .union([z.array(coord).min(2).max(3), z.literal(false), z.null()])
+    .describe("Values without frame. null deletes a sparse key, false hides a tracked layer."),
+});
+
+export const joinFields = {
+  from: name,
+  to: name,
+  fromFrame: index.optional().describe("Last frame used from the first clip (default last)"),
+  toFrame: index.optional().describe("First frame used from the second clip (default 0)"),
+  syncPhase: z
+    .boolean()
+    .optional()
+    .describe(
+      "For moving cycles rotate the second full clip to match feet, default true. Explicit toFrame overrides.",
+    ),
+  fromRepeats: z.int().min(1).max(16).optional(),
+  toRepeats: z.int().min(1).max(16).optional(),
+  loop: z.boolean().optional().describe("Also bridge back to the start, default true for joined clips"),
+  bridgeOnly: z.boolean().optional().describe("Only the two cut poses and their in-betweens"),
+  easing: z.enum(["linear", "smooth"]).optional(),
+};
+export const mixFields = {
+  base: name,
+  overlay: name,
+  bones: z
+    .array(name)
+    .max(96)
+    .optional()
+    .describe("Explicit local bone channels to copy. Unlisted bones keep their own curves."),
+  limbs: z
+    .array(name)
+    .max(64)
+    .optional()
+    .describe("Limb channels to overlay, e.g. both arms. Unselected legs retain stance and timing."),
+  start: index.optional(),
+  end: index.optional(),
+  fade: z.int().min(0).max(90).optional().describe("Frames to fade in and out inside the selected range."),
+};
+const recipe = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("transition"),
+    ...joinFields,
+    durations: z.array(duration).min(1).max(180),
+  }),
+  z.strictObject({ type: z.literal("mix"), ...mixFields }),
+]);
+const link = z.strictObject({ recipe, edits: z.array(keyEdit).max(2048).optional(), length: count });
 const animation = z.strictObject({
+  sourceByLayer: z.record(name, z.array(name).min(1).max(180)).optional(),
   durations: z.array(duration).min(1).max(180),
   orders: orders.optional(),
   looks: looks.optional(),
@@ -173,6 +226,7 @@ export const projectSchema = z.strictObject({
   bones: bones.optional(),
   poses: z.record(name, savedPose).optional(),
   animations: z.record(name, animation),
+  links: z.record(name, link).optional(),
 });
 export type Project = z.infer<typeof projectSchema>;
 export type Animation = z.infer<typeof animation>;
@@ -203,7 +257,9 @@ export function clip(p: Project, key: string) {
 
 export function included(layer: Layer, key: string, a?: Animation, i = 0) {
   return (
-    !layer.onlyIn?.length || layer.onlyIn.includes(key) || layer.onlyIn.includes(a?.layerSources?.[i] ?? key)
+    !layer.onlyIn?.length ||
+    layer.onlyIn.includes(key) ||
+    layer.onlyIn.includes(a?.sourceByLayer?.[layer.name]?.[i] ?? a?.layerSources?.[i] ?? key)
   );
 }
 
@@ -239,12 +295,18 @@ export function setLayers(p: Project, layers: Layer[], replace = false) {
 
 export function animate(p: Project, key: string, patch: Partial<Animation>, replace = false) {
   if (key === "base") throw Error("base is reserved for the unanimated drawing");
+  if (p.links?.[key]) {
+    if (!replace)
+      throw Error("Linked clip. Edit its sources or use edit_keys. Detach with edit first for free edits.");
+    delete p.links[key];
+  }
   const prev = replace ? undefined : p.animations[key];
   const durations = patch.durations ?? prev?.durations;
   if (!durations) throw Error("Set frame count or durations for a new animation");
   const cuts = patch.cuts ?? prev?.cuts;
   const actors = patch.actors ?? prev?.actors;
   const layerSources = patch.layerSources ?? prev?.layerSources;
+  const sourceByLayer = patch.sourceByLayer ?? prev?.sourceByLayer;
   const ground = patch.ground ?? prev?.ground;
   const targets = { ...prev?.targets, ...patch.targets };
   const keyed = prev?.keys || patch.keys ? mergeKeys(prev?.keys, patch.keys) : undefined;
@@ -270,6 +332,7 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
     ...(actors ? { actors } : {}),
     ...(cuts ? { cuts } : {}),
     ...(layerSources ? { layerSources } : {}),
+    ...(sourceByLayer ? { sourceByLayer } : {}),
     ...(ground ? { ground } : {}),
     ...(keyed ? { keys: keyed } : {}),
     ...(Object.keys(targets).length ? { targets } : {}),
@@ -426,6 +489,8 @@ export function validate(p: Project, load: (id: string) => Project) {
   for (const l of p.layers) paint(new Raster(p.width, p.height), p.palette, l.ops);
   for (const a of Object.values(p.animations)) {
     const n = a.durations.length;
+    for (const [k, v] of Object.entries(a.sourceByLayer ?? {}))
+      if (!names.has(k) || v.length !== n) throw Error("Invalid per-layer clip source: " + k);
     if (a.cuts?.some((i) => i >= n)) throw Error("Keep the transition length or regenerate it");
     if (a.layerSources && a.layerSources.length !== n)
       throw Error("Keep the transition length or regenerate it");

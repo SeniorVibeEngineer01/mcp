@@ -4,8 +4,7 @@ import {
   heldValue,
   animate,
   clip,
-  index,
-  name,
+  joinFields,
   type Animation,
   type Project,
   type Keys,
@@ -16,22 +15,9 @@ import { times, timing } from "./timing.js";
 import { fitSwing, matchPhase, travelCurve, bridgeLeg, type Moment } from "./stride.js";
 
 export const transitionOptions = {
-  from: name,
-  to: name,
-  fromFrame: index.optional().describe("Last frame used from the first clip (default last)"),
-  toFrame: index.optional().describe("First frame used from the second clip (default 0)"),
+  ...joinFields,
   ...timing,
-  syncPhase: z
-    .boolean()
-    .optional()
-    .describe(
-      "For moving cycles rotate the second full clip to match feet, default true. Explicit toFrame overrides.",
-    ),
-  fromRepeats: z.int().min(1).max(16).optional(),
-  toRepeats: z.int().min(1).max(16).optional(),
-  loop: z.boolean().optional().describe("Also bridge back to the start, default true for joined clips"),
-  bridgeOnly: z.boolean().optional().describe("Only the two cut poses and their in-betweens"),
-  easing: z.enum(["linear", "smooth"]).optional(),
+  linked: z.boolean().optional(),
   replace: z.boolean().optional(),
 };
 const schema = z.strictObject(transitionOptions);
@@ -140,6 +126,15 @@ export function transition(p: Project, key: string, options: Options) {
       const v = nearest(m);
       return v.a.layerSources?.[v.i] ?? v.key;
     });
+  for (const k of new Set([
+    ...Object.keys(from.sourceByLayer ?? {}),
+    ...Object.keys(to.sourceByLayer ?? {}),
+  ])) {
+    (out.sourceByLayer ??= {})[k] = timeline.map((m) => {
+      const v = nearest(m);
+      return v.a.sourceByLayer?.[k]?.[v.i] ?? v.a.layerSources?.[v.i] ?? v.key;
+    });
+  }
   for (const [i, m] of timeline.entries()) {
     const v = nearest(m);
     if (from.orders || to.orders) {
@@ -236,6 +231,10 @@ export function transition(p: Project, key: string, options: Options) {
   }
   const adjusted = moving && out.ground?.stepsX ? fitSwing(p, key, out, timeline, legs) : [];
   animate(p, key, out, true);
+  if (opts.linked) {
+    const fields = z.object(joinFields).parse(opts);
+    (p.links ??= {})[key] = { length, recipe: { type: "transition", ...fields, durations: bridge } };
+  }
   return {
     frames: timeline.length,
     ...(moving ? { phase: { secondStart: b[0].i, adjusted, speedKnown: !!out.ground?.stepsX } } : {}),
