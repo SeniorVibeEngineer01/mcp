@@ -9,11 +9,16 @@ import { Store } from "../src/store.js";
 import { analyze, Renderer } from "../src/render.js";
 import { clip } from "../src/model.js";
 import { preview } from "../src/export.js";
-import { instructions, tasks } from "./tasks.js";
+import { instructions as standardInstructions, tasks as standardTasks } from "./tasks.js";
+import { limbPrompt, limbTasks, verifyMotion } from "./limbs.js";
+import { writeGallery } from "./gallery.js";
+const limbSuite = process.argv.includes("--limbs");
+const tasks = limbSuite ? limbTasks : standardTasks;
+const [runName, sourceRun] = process.argv.slice(2).filter((s) => s !== "--limbs");
 
 const model = "gpt-6.2-sol",
   effort = "medium";
-const runId = process.argv[2] ?? new Date().toISOString().replace(/[:.]/g, "-");
+const runId = runName ?? new Date().toISOString().replace(/[:.]/g, "-");
 const runDir = (s: string) => {
   if (!/^[A-Za-z0-9_-]+$/.test(s)) throw Error("Invalid run ID");
   return resolve("runs", s);
@@ -55,6 +60,7 @@ type Call = {
   elapsedMs: number;
   error: boolean;
   image: boolean;
+  skeleton?: boolean;
   result?: { path: string; animation: string }[];
 };
 function calls(): Call[] {
@@ -122,7 +128,21 @@ function verify(i: number, log: Call[], out: string) {
   );
   const exports = successful.filter((c) => c.tool === "export").flatMap((c) => c.result ?? []);
   const report: Record<string, unknown> = {};
-  if (i === 3) {
+  if (limbSuite && (i === 1 || i === 2)) {
+    const previous = JSON.parse(readFileSync(join(dir, String(i), "project.json"), "utf8"));
+    const r = new Renderer(store.load);
+    for (const key of Object.keys(previous.animations)) {
+      check.deepEqual(clip(p, key).durations, clip(previous, key).durations, "Changed timings on " + key);
+      const old = r.all(previous, key);
+      r.all(p, key).forEach((frame, j) =>
+        check.ok(
+          frame.data.every((c, n) => c === old[j].data[n]),
+          "Changed earlier pose: " + key + " " + j,
+        ),
+      );
+    }
+  }
+  if (!limbSuite && i === 3) {
     const original = JSON.parse(readFileSync(join(dir, "2", "project.json"), "utf8"));
     check.notDeepEqual(p.animations.walk, original.animations.walk);
     original.animations.walk = p.animations.walk;
@@ -148,7 +168,8 @@ function verify(i: number, log: Call[], out: string) {
     );
     const path = exports.filter((c) => c.animation === key).at(-1)?.path;
     check.ok(path, "Missing export " + key);
-    const frames = new Renderer(store.load).all(p, key);
+    const renderer = new Renderer(store.load);
+    const frames = renderer.all(p, key);
     const analysis = analyze(frames);
     check.equal(analysis.empty.length, 0);
     check.ok(n === 1 || analysis.duplicates.length < n, "Static animation");
@@ -179,9 +200,31 @@ function verify(i: number, log: Call[], out: string) {
       for (let j = 0; j < f.data.length; j++)
         if (img.data.readUInt32LE(j * 4) !== f.data[j]) throw Error("Outdated export");
     }
-    report[key] = { path, ...analysis };
-    const indices = Array.from({ length: Math.min(n, 8) }, (_, j) =>
-      n <= 8 ? j : Math.round(((n - 1) * j) / 7),
+    const motion = limbSuite ? verifyMotion(renderer, p, key) : undefined;
+    if (limbSuite) {
+      check.ok(
+        checks.some((c) => c.image && c.skeleton),
+        "No skeleton check on " + key,
+      );
+      check.ok(
+        checks.some((c) => c.image && !c.skeleton),
+        "No clean preview on " + key,
+      );
+      check.deepEqual(analysis.clipped, [], key + " clipped: " + analysis.clippedSources);
+      writeFileSync(
+        join(out, key + "-joints.png"),
+        preview(
+          renderer,
+          p,
+          key,
+          frames.map((_, j) => j),
+          { skeleton: true, scale: 4 },
+        ).image,
+      );
+    }
+    report[key] = { path, ...analysis, motion };
+    const indices = Array.from({ length: Math.min(n, limbSuite ? 16 : 8) }, (_, j) =>
+      n <= 8 || limbSuite ? j : Math.round(((n - 1) * j) / 7),
     );
     writeFileSync(
       join(out, key + ".png"),
@@ -193,16 +236,16 @@ function verify(i: number, log: Call[], out: string) {
 }
 
 console.log("Codex", model, effort, "→", dir);
-json(join(dir, "run.json"), { model, effort, resumedFrom: process.argv[3], started: new Date() });
+json(join(dir, "run.json"), { model, effort, limbSuite, resumedFrom: sourceRun, started: new Date() });
 // Reuse only fully verified snapshots. Never overwrite the earlier attempt or its exports.
-let resume = Boolean(process.argv[3]);
+let resume = Boolean(sourceRun);
 for (const [i, task] of tasks.entries()) {
   const out = join(dir, String(i + 1));
   mkdirSync(out);
-  const prompt = instructions + task.prompt;
+  const prompt = "extra" in task ? limbPrompt(task) : standardInstructions + task.prompt;
   writeFileSync(join(out, "prompt.txt"), prompt);
   if (resume) {
-    const previous = join(runDir(process.argv[3]), String(i + 1));
+    const previous = join(runDir(sourceRun), String(i + 1));
     if (existsSync(join(previous, "verified.json"))) {
       check.equal(
         readFileSync(join(previous, "prompt.txt"), "utf8"),
@@ -214,6 +257,7 @@ for (const [i, task] of tasks.entries()) {
         "metrics.json",
         "verified.json",
         ...Object.keys(task.clips).map((k) => k + ".png"),
+        ...(limbSuite ? Object.keys(task.clips).map((k) => k + "-joints.png") : []),
       ])
         copyFileSync(join(previous, f), join(out, f));
       copyFileSync(join(out, "project.json"), join(store.root, task.project + ".json"));
@@ -257,3 +301,4 @@ for (const [i, task] of tasks.entries()) {
   json(join(out, "verified.json"), report);
   console.log("Verified", Object.keys(report));
 }
+if (limbSuite) console.log(writeGallery(dir));
