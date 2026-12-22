@@ -73,7 +73,7 @@ export function playback(renderer: Renderer, scene: Animation, actor: Actor, spr
       throw Error("plantFeet requires active rigged legs and a known ground. Set groundY.");
     const n = samples.length;
     for (const limb of legs) {
-      const feet = positions(renderer, result, actor, limb);
+      const feet = footPositions(renderer, result, actor, limb);
       // Start after a flight frame so that a stance crossing frame zero stays continuous.
       const start = (feet.findIndex((v) => !v?.contact) + 1) % n;
       for (let j = 0; j < n;) {
@@ -116,7 +116,12 @@ export function playback(renderer: Renderer, scene: Animation, actor: Actor, spr
   return result;
 }
 type Playback = ReturnType<typeof playback>;
-function positions(renderer: Renderer, play: Playback, actor: Actor, limb: string) {
+export function footPositions(
+  renderer: Renderer,
+  play: Pick<Playback, "sprite" | "samples" | "ground">,
+  actor: Actor,
+  limb: string,
+) {
   const { sprite, ground } = play,
     def = sprite.rig![limb];
   const down = soleOffset(def),
@@ -182,7 +187,7 @@ export function sceneAnalysis(renderer: Renderer, p: Project, key: string) {
     );
     const feet = Object.fromEntries(
       (ground ? legs : []).map((limb) => {
-        const points = positions(renderer, play, actor, limb);
+        const points = footPositions(renderer, play, actor, limb);
         const slip: number[] = [],
           vertical: number[] = [],
           lockMiss: number[] = [];
