@@ -15,19 +15,41 @@ import { writeGallery, study, gallery } from "./gallery.js";
 import { boneTasks, boneInstructions, verifyBones } from "./bones.js";
 import { musicPrompt, verifyMusic } from "./music.js";
 import { effectsPrompt, verifyEffects } from "./effects.js";
+import { atelierPrompt, atelierTechnical, verifyAtelier } from "./atelier.js";
+const atelierSuite = process.argv.includes("--atelier") || process.argv.includes("--atelier-auto");
+const guided = process.argv.includes("--atelier-auto");
 const limbSuite = process.argv.includes("--limbs");
 const boneSuite = process.argv.includes("--bones");
 const musicSuite = process.argv.includes("--music");
 const automatic = process.argv.includes("--effects-auto");
 const effectsSuite = automatic || process.argv.includes("--effects");
-if ([limbSuite, boneSuite, musicSuite, effectsSuite].filter(Boolean).length > 1)
+if ([limbSuite, boneSuite, musicSuite, effectsSuite, atelierSuite].filter(Boolean).length > 1)
   throw Error("Choose one test suite");
 const articulated = limbSuite || boneSuite;
-const tasks = musicSuite || effectsSuite ? [] : boneSuite ? boneTasks : limbSuite ? limbTasks : standardTasks;
+const tasks =
+  musicSuite || effectsSuite || atelierSuite
+    ? []
+    : boneSuite
+      ? boneTasks
+      : limbSuite
+        ? limbTasks
+        : standardTasks;
 const [runName, sourceRun] = process.argv
   .slice(2)
-  .filter((s) => !["--limbs", "--bones", "--music", "--effects", "--effects-auto"].includes(s));
-if ((musicSuite || effectsSuite) && sourceRun) throw Error("Audio tests always start with an empty store");
+  .filter(
+    (s) =>
+      ![
+        "--limbs",
+        "--bones",
+        "--music",
+        "--effects",
+        "--effects-auto",
+        "--atelier",
+        "--atelier-auto",
+      ].includes(s),
+  );
+if ((musicSuite || effectsSuite || atelierSuite) && sourceRun)
+  throw Error("One-shot tests always start with an empty store");
 
 const model = "gpt-6.2-sol",
   effort = "medium";
@@ -287,17 +309,21 @@ json(join(dir, "run.json"), {
   boneSuite,
   musicSuite,
   effectsSuite,
+  atelierSuite,
+  guided,
   automatic,
   resumedFrom: sourceRun,
   started: new Date(),
 });
-if (musicSuite || effectsSuite) {
-  const prompt = effectsSuite
-    ? effectsPrompt +
-      (automatic
-        ? " Verwende für Regen, Feuer und Spritzwasser die visuellen Effekte von pixelart. Lass sfx die Geräusche automatisch aus der Animation ableiten."
-        : "")
-    : musicPrompt;
+if (musicSuite || effectsSuite || atelierSuite) {
+  const prompt = atelierSuite
+    ? atelierPrompt + (guided ? atelierTechnical : "")
+    : effectsSuite
+      ? effectsPrompt +
+        (automatic
+          ? " Verwende für Regen, Feuer und Spritzwasser die visuellen Effekte von pixelart. Lass sfx die Geräusche automatisch aus der Animation ableiten."
+          : "")
+      : musicPrompt;
   writeFileSync(join(dir, "prompt.txt"), prompt);
   const start = performance.now();
   const result = await execute(prompt);
@@ -307,15 +333,20 @@ if (musicSuite || effectsSuite) {
   const serverMs = [...log, ...soundLog].reduce((sum, c) => sum + c.elapsedMs, 0);
   json(join(dir, "metrics.json"), { model, effort, elapsedMs, serverMs, ...result });
   check.ok(result.cliToolEvents > 0, "No MCP calls");
-  const report = effectsSuite
-    ? verifyEffects(
-        soundRoot,
-        store.root,
-        log.filter((c) => c.tool === "export" && !c.error).flatMap((c) => c.result ?? []),
-        automatic,
-      )
-    : verifyMusic(store.root);
+  const report = atelierSuite
+    ? verifyAtelier(store, log, guided)
+    : effectsSuite
+      ? verifyEffects(
+          soundRoot,
+          store.root,
+          log.filter((c) => c.tool === "export" && !c.error).flatMap((c) => c.result ?? []),
+          automatic,
+        )
+      : verifyMusic(store.root);
   json(join(dir, "verified.json"), report);
+  if (guided && "checks" in report)
+    for (const [name, passed] of Object.entries(report.checks))
+      check.ok(passed, "Missing technical test evidence: " + name);
   console.log(elapsedMs + " ms", result.cliToolEvents + " tool calls", result.usage, report);
 }
 // Reuse only fully verified snapshots. Never overwrite the earlier attempt or its exports.
