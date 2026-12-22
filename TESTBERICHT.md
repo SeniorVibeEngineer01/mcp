@@ -209,3 +209,29 @@ Beim ersten Versuch zeichnete Sol Regen und Feuer selbst und setzte die Töne vo
 Alle 50, 50 und 100 Einzelbilder der Player stimmten mit den jeweiligen Grafikexporten überein. Jede Tonspur enthält 240.000 Stereo-Samplepaare ohne Übersteuerung. Im letzten Film beginnen Spritzer und Ton auf Bildindex 53 bei 2,65 s, entsprechend Sampleposition 127.200. Die automatische Kontrolle prüfte die Bilddaten, Ereigniszeiten und WAV-Dateien. Die Hörbeurteilung erfolgte getrennt von Sols Pegelprüfung.
 
 Die Abschlussprüfung umfasste 104 automatisierte Tests, die Offline-Galerie bei 360 und 1.280 Pixeln Breite und den 14-Sekunden-Export im FarmingGame Devlog Studio. Der Studiotest verwendete die vier Beispielzeilen mit Microsoft Zira und den FFmpeg-Sprachmix. Die Version ohne Musik stimmte bytegenau mit dem separaten Geräuscheexport überein. Die Galerie mit 24 Hörproben und 13 visuellen Effekten und die Testläufe bleiben lokal.
+
+## Figuren und Bewegung am 22. Dezember 2026
+
+Für den [Ernteauftrag](bench/atelier.ts) zeichnete `gpt-6.2-sol` mit Reasoning `medium` jeweils eine Bäuerin auf 48 × 48 Pixeln von vorn, von der Seite und von hinten sowie einen Ernteclip. Jede Variante startete mit leerem Projektspeicher. Die damalige `AGENTS.md` war verfügbar. Sol verwendete allein den jeweiligen `pixelart`-Server. Es gab keine Eingriffe während der Sitzungen und keine nachträglichen Änderungen an den Erstversuchen.
+
+| Auftrag | Sekunden | Aufrufe | Fehler | Eingabe | Davon Cache | Ausgabe |
+|---|---:|---:|---:|---:|---:|---:|
+| Freie Wahl mit Engine `815e827` | 220,708 | 20 | 2 | 463.210 | 425.995 | 9.301 |
+| Freie Wahl mit `--atelier` | 186,441 | 16 | 2 | 396.990 | 375.995 | 7.577 |
+| Vorgabe aller acht Techniken mit `--atelier-auto` | 181,757 | 29 | 3 | 421.506 | 394.513 | 7.344 |
+| Vier Aufgaben mit `--limbs` | 500,534 | 137 | 2 | 1.717.710 | 1.607.200 | 17.799 |
+| Zwei Aufgaben mit `--bones` | 204,973 | 33 | 2 | 682.713 | 637.716 | 6.993 |
+
+Die CLI zählt auch abgewiesene Werkzeugeingaben. Für die Vergleichsmessung lief derselbe freie Auftrag mit dem aus `815e827` gebauten Server. Es gab jeweils nur einen Versuch und teilweise parallele Testläufe. Daraus lässt sich keine allgemeine Zeitersparnis ableiten.
+
+- **Bisherige Engine** · 14 Bilder in 2,25 s. Der Schal zeichnet sich gut vor dem Himmel ab. Die Finger bleiben beim Zupacken klein.
+- **Freie Wahl** · 16 Bilder in 2,33 s. Sol wählte drei Handzeichnungen und ein Modellblatt. Das Gesicht ist gut lesbar, beim Bücken hebt sich die Hand nur schwach vom Boden ab.
+- **Technischer Auftrag** · 16 Bilder in 2,28 s. Sol verwendete drei Handzeichnungen, Verkürzung, drei Platzierungen einer Schnalle, Materiallicht, zwei Verformungen, einen nachschwingenden Schal, Pixelprüfung und Modellblatt. Die Karotte hebt sich deutlich ab. Der Hut verdeckt beim Zug einen Teil des Gesichts. Die Griffprüfung meldete sechs Bilder vor dem Zupacken, während die Karotte noch im Boden steckte.
+
+Alle drei Ernten sind einmalige Aktionen mit sichtbarer Rückkehr zur Ausgangspose beim Neustart. Keine leeren oder abgeschnittenen Bilder. Alle exportierten PNG-Einzelbilder und Bildzeiten stimmten mit den geprüften Projekten überein, beide Modellblätter mit den aktuellen Ansichten. Die separate lokale Vergleichsseite zeigt dieselben PNGs bei gleichem relativen Fortschritt. Die Offline-Prüfung bei 360 und 1.280 Pixeln Breite umfasste Wiedergabe, Zeitleiste und alle 22 Verweise.
+
+Die technischen Bewegungsaufgaben liefen während der Integration. Beide Reihen starteten leer. Die Botin aus der ersten Aufgabe diente als Grundlage für Sprint, Sprung und Laterne. Der Luchs entstand neu. Im Skeletttest übertrug Sol die Bewegung des zuvor erstellten Piloten auf einen kleineren Waldläufer. Der erste Build für `--bones` scheiterte vor dem Start der CLI am noch unvollständigen Projektschema. Nach der Korrektur bestanden alle sechs Aufgaben jeweils im ersten Sol-Lauf.
+
+Die abschließende Prüfung umfasste 143 automatisierte Tests. Im Vergleich mit `815e827` blieben alle 8.010 Bilder aus 658 Clips in 98 Projekten einschließlich Bildzeiten und Anzahl abgeschnittener Pixel identisch. Fünf ältere Versuchsprojekte mit `focus`, `orders`, `tipPivot` oder `lowerArt` konnte bereits die Ausgangsversion nicht laden. Sie sind in diesen Zahlen nicht enthalten.
+
+Zwei separate Prüfungen verwendeten bereits vorhandene Grafiken. Im Ninja-Clip erkannte `pixel_checks` die Verdeckung des Auges durch den nahen Arm in den Bildern 24 bis 27 von 32, gezählt ab null. Für den [FarmingGame-Helden](https://github.com/Jochengehtab/FarmingGame/tree/61f792de3434180902f0bc8768f90e29fa545d39/art/pixelart) wurden vier Palettenprojekte lokal in 227 Zeichnungen und 64 Platzierungen zusammengeführt. Alle 71 Bilder aus 16 Clips, ihre Bildzeiten und die 238 Farben blieben erhalten. Fünf gezeichnete und drei gespiegelte Richtungen bilden das Modellblatt. Das Spiel blieb unverändert.

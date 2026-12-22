@@ -33,6 +33,8 @@ Für einen vorhandenen Clip `see` mit 50 Bildern bei 10 Bildern pro Sekunde begi
 
 ## Szene vertonen
 
+Mit [`pixelart.action`](ACTION.md) setzt du beispielsweise `"cue": "hit"` für einen Schlag. Bei aktivierter Effektsynchronisation vertont `sfx` das erste gezeigte Bild der Kontaktphase. Ein gleichzeitiger Treffer aus dem Bildeffekt derselben Figur wird nur einmal ausgelöst.
+
 Mit `sfx.compose` erhält die Szene ein eigenes Tonprojekt. Die Verbindung bleibt beim Bearbeiten bestehen.
 
 ```json

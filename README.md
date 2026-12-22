@@ -22,6 +22,6 @@ Die Projekte und Exporte liegen unter `artwork/`, `sounds/` und `soundtracks/`. 
 
 ## Tests
 
-`npm test` prüft alle Server lokal. `npm run test:codex -- <laufname>` startet einen Grafiktest mit Sol 6.2 Medium und verbraucht Modellkontingent. Ergänze `--music` für Musik oder `--effects` für Bild und Ton. Verwende einen neuen Laufnamen.
+`npm test` prüft alle Server lokal. `npm run test:codex -- <laufname>` startet einen Grafiktest mit Sol 6.2 Medium und verbraucht Modellkontingent. Ergänze `--atelier` für Figuren, `--music` für Musik oder `--effects` für Bild und Ton. Verwende einen neuen Laufnamen.
 
-[2D-Skelette](BONES.md) · [Testbericht](TESTBERICHT.md)
+[Figuren und Animation](ATELIER.md) · [2D-Skelette](BONES.md) · [Testbericht](TESTBERICHT.md)
