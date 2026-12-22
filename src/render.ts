@@ -93,9 +93,9 @@ export class Renderer {
     return img;
   }
 
-  layerIds(p: Project, key: string, i: number) {
+  layerIds(p: Project, key: string, i: number, trace?: LayerTrace) {
     const owners = new Uint8Array(p.width * p.height);
-    this.frame(p, key, i, undefined, false, owners);
+    this.frame(p, key, i, undefined, false, owners, undefined, trace);
     return owners;
   }
 

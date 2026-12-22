@@ -10,11 +10,13 @@ import { pixelSummary } from "./details.js";
 type Evidence = { preview?: string; skeleton?: string; analysis?: string };
 export type Check = keyof Evidence;
 
-export function reviewFrames(key: string, a: Animation) {
+export function reviewFrames(key: string, a: Animation, focus: number[] = []) {
   const n = a.durations.length;
-  if ((!a.effects?.length && !a.action && !a.articulation) || n <= 16) return previewFrames(key, n).frames;
+  if ((!focus.length && !a.effects?.length && !a.action && !a.articulation) || n <= 16)
+    return previewFrames(key, n).frames;
   // Keep the seam and the start of even a single-frame effect in the contact sheet.
   const picked = new Set([0, n - 1]);
+  for (const i of focus.slice(0, 4)) if (i >= 0 && i < n) picked.add(i);
   if (a.action) {
     const { start, contact, follow, recovery, end, smears } = a.action;
     for (const i of [start, contact, follow, recovery, end, ...(smears ?? []).map((s) => s.frame)])

@@ -4,6 +4,10 @@ import { animate, newProject, projectSchema, validate, type Project } from "../s
 import { joints } from "../src/limbs.js";
 import { capture, insertArticulation, insertPoses, transfer } from "../src/library.js";
 import { transition } from "../src/transition.js";
+import { balanceArms } from "../src/arms.js";
+import { motion } from "../src/motion.js";
+import { Renderer } from "../src/render.js";
+import { inspectClip, reviewFrames, Reviews } from "../src/review.js";
 
 function puppet() {
   const p = newProject({
@@ -48,6 +52,140 @@ function puppet() {
 }
 const check = (p: Project) => validate(projectSchema.parse(p), () => p);
 const pose = (p: Project, i = 0, key = "lift") => joints(p, key, i).limbs.get("arm")!;
+
+test("A reachable grip can still hide the eye. Compare every frame and keep the original and other clips untouched", () => {
+  const p = puppet(),
+    r = new Renderer(() => p),
+    reviews = new Reviews();
+  const copy = structuredClone(p);
+  const before = inspectClip(r, p, "lift");
+  reviews.record(before);
+  const m = before.data!.motion!;
+  assert.deepEqual(m.arms!.faces.head, { points: [[23, 15]], estimated: true });
+  assert.deepEqual(m.arms!.byArm.arm.eye, { count: 2, ranges: [[0, 1]] });
+  assert.deepEqual(m.arms!.byArm.arm.highElbow.ranges, [[1, 2]]);
+  assert.deepEqual(m.limbs.arm.grip, []);
+  assert.deepEqual(m.limbs.arm.unreachable, []);
+  const { best, data } = balanceArms(r, p, "lift", { shoulder: 2 });
+  assert.deepEqual(p, copy);
+  assert.equal(data.variants.length, 4);
+  assert.equal(data.variants[data.recommended].bend.arm, "left");
+  assert.deepEqual(best.rig, p.rig);
+  assert.equal(best.animations.base, p.animations.base);
+  check(best);
+  const after = inspectClip(r, best, "lift");
+  assert.deepEqual(reviews.missing(after), ["preview", "skeleton", "analysis"]);
+  const report = after.data!.motion!.arms!.byArm.arm;
+  assert.equal(report.eye.count + report.face.count + report.highElbow.count, 0);
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(pose(best, i).end, pose(p, i).end);
+    assert.deepEqual(r.frame(p, "lift", i, "lamp").data, r.frame(best, "lift", i, "lamp").data);
+  }
+  assert.equal(balanceArms(r, best, "lift", { shoulder: 2 }).best, best);
+});
+
+test("Face probes follow the painted head, top owner and cels, even when the ink is identical", () => {
+  const p = puppet(),
+    r = new Renderer(() => p);
+  const head = p.layers[1];
+  head.name = "helmet";
+  head.eyes = [[23, 15]];
+  head.pivot = [23, 15];
+  head.rotation = "stable";
+  animate(p, "lift", {
+    tracks: {
+      helmet: [
+        [0, 0, 45],
+        [0, 0, -12],
+        [0, 0, 12],
+      ],
+    },
+    cels: { "0": ["dot A 23 15"] },
+  });
+  check(p);
+  const get = () => motion(r, p, "lift")!.arms!;
+  assert.equal(get().faces.helmet.estimated, false);
+  assert.deepEqual(get().byArm.arm.eye.ranges, [[1, 1]]);
+  animate(p, "lift", { tracks: { helmet: [[0, 0, 45], false, [0, 0, 12]] } });
+  assert.equal(get().byArm.arm.eye.count, 0);
+  head.eyes = [[51, 15]];
+  assert.throws(() => check(p), /Eye outside/);
+  head.eyes = [];
+  assert.deepEqual(get().faces, {});
+});
+
+test("Whole-clip selection compares both arms together and keeps authored hand changes", () => {
+  const p = puppet(),
+    r = new Renderer(() => p);
+  p.layers.unshift({ name: "rear", ops: [] });
+  p.rig!.rear = {
+    ...p.rig!.arm,
+    root: [17, 24],
+    held: undefined,
+    hand: "palm",
+    hands: { palm: { grid: "CC" }, fist: { grid: "DDD" } },
+  };
+  animate(p, "lift", {
+    targets: { rear: [[31, 24]] },
+    articulation: { rear: [{ frame: 1, hand: "fist", lower: 0.9 }] },
+  });
+  const { data, best } = balanceArms(r, p, "lift");
+  assert.equal(data.variants.length, 4);
+  assert.equal(data.variants[data.recommended].highElbow, 0);
+  assert.equal(pose(best).angle, pose(p).angle);
+  assert.equal(joints(best, "lift", 0).limbs.get("rear")!.hand!.name, "palm");
+  assert.equal(joints(best, "lift", 2).limbs.get("rear")!.hand!.name, "fist");
+  assert.equal(best.animations.lift.articulation!.rear.at(-1)!.lower, 0.9);
+  assert.throws(() => balanceArms(r, p, "lift", { arms: ["arm", "arm"] }), /distinct/);
+  assert.throws(() => balanceArms(r, p, "lift", { arms: ["coat"] }), /active IK/);
+  check(best);
+});
+
+test("Do not change wrist positions, introduce new limits, flip authored elbows, or override FK", () => {
+  const p = puppet(),
+    r = new Renderer(() => p);
+  p.rig!.arm.swing = [-180, -110];
+  const result = balanceArms(r, p, "lift");
+  assert.equal(result.best, p);
+  assert.ok(result.data.variants[1].blocked.includes("arm.limited"));
+  assert.ok(result.data.variants[1].blocked.includes("arm.wrist"));
+  animate(p, "lift", { articulation: { arm: [{ frame: 1, bend: "left" }] } });
+  assert.throws(() => balanceArms(r, p, "lift"), /authored elbow/);
+  animate(p, "lift", { articulation: { arm: [{ frame: 1, shoulder: 1 }] } });
+  assert.throws(() => balanceArms(r, p, "lift", { shoulder: 2 }), /shoulder keys/);
+  animate(p, "wave", { durations: [80], keys: { fk: { arm: [[0, -180, 0]] } } });
+  assert.throws(() => balanceArms(r, p, "wave"), /active IK/);
+  assert.throws(() => balanceArms(r, p, "lift", { shoulder: 4 }));
+});
+
+test("An overhead reach, a tilted torso and a hidden arm do not trigger the raised-elbow warning", () => {
+  const p = puppet(),
+    r = new Renderer(() => p);
+  p.layers[0].pivot = [21, 24];
+  animate(p, "wave", {
+    durations: [80, 80, 80],
+    tracks: { coat: [[0, 0, 0], [0, 0, 180], false] },
+    targets: {
+      arm: [
+        [21, 3],
+        [31, 24],
+        [31, 25],
+      ],
+    },
+  });
+  const report = motion(r, p, "wave")!;
+  assert.deepEqual(report.limbs.arm.hidden, [2]);
+  assert.equal(report.arms!.byArm.arm.highElbow.count, 0);
+  animate(p, "long", {
+    durations: Array(78).fill(70),
+    targets: { arm: Array.from({ length: 78 }, (_, i) => (i === 41 ? [31, 18] : [37, 32])) },
+  });
+  const focus = motion(r, p, "long")!.arms!.focus;
+  assert.deepEqual(focus, [41]);
+  const sheet = reviewFrames("long", p.animations.long, focus);
+  for (const i of [0, 41, 77]) assert.ok(sheet.includes(i));
+  assert.equal(sheet.length, 16);
+});
 
 test("Elbow selection and shoulder follow stay local, preserve the grip and survive saved poses", () => {
   const p = puppet();

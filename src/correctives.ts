@@ -9,12 +9,17 @@ function direction(a: Point, b: Point) {
 
 // Match the visible, pixel-snapped pose. Upper and lower directions use the same
 // convention as FK: zero points down and positive rotation is clockwise.
-export function correctLimb(img: Raster, palette: Palette, def: Limb, pose: JointPose) {
-  if (!def.correctives?.length) return;
+export function jointAngles(pose: JointPose) {
   const upper = direction(pose.root, pose.joint);
   const lower = direction(pose.joint, pose.end);
   const flex = Math.round(Math.abs(shortest(lower - upper)));
   const swing = Math.round(shortest(upper - (pose.parentAngle ?? 0)));
+  return { upper, lower, flex, swing };
+}
+
+export function correctLimb(img: Raster, palette: Palette, def: Limb, pose: JointPose) {
+  if (!def.correctives?.length) return;
+  const { upper, lower, flex, swing } = jointAngles(pose);
   const inside = (a: number, range?: Point) => !range || (a >= range[0] && a <= range[1]);
   for (const patch of def.correctives) {
     if (!inside(flex, patch.flex) || !inside(swing, patch.swing)) continue;

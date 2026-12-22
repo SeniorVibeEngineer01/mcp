@@ -10,6 +10,7 @@ import { effects, effectWindow } from "./vfx.js";
 import { drawingOptions, editDrawings } from "./drawings.js";
 import { actionOptions, applyAction } from "./action.js";
 import { springOptions, bakeSpring } from "./spring.js";
+import { balanceArms, balanceOptions } from "./arms.js";
 import { detailOptions, checkDetails } from "./details.js";
 import { sheetOptions, useSheet } from "./sheets.js";
 import { lightingOptions, setLighting } from "./lighting.js";
@@ -208,7 +209,7 @@ function createServer() {
   );
   tool(
     "rig",
-    "Define a bone tree and/or limbs. limbs keyed by existing whole-limb layers. parent is torso layer, root=[x,y] shoulder/hip on base art. upper/lower lengths in px. bend right puts knee right for a downward limb, left for elbow. width in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. tip is a centered / separated pixel grid for glove/boot. held names a prop layer with grip pivot. Use onlyIn on the prop for clip-specific visibility. rest maps limbs to absolute [x,y] wrist/ankle base positions. Optional softness for free IK, correctives for pose-dependent drawings. Use animate with keys for hierarchy or targets for simple clips.",
+    "Define bones and/or limbs keyed by existing whole-limb layers. parent is torso layer, root=[x,y] shoulder/hip. upper/lower lengths in px. bend is the joint side for a DOWNWARD limb. Facing right usually use left elbows, right knees. Reverse facing left. Compare IK alternatives with balance_arms. width in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. tip is a centered / separated glove/boot grid. held names a prop with grip pivot. onlyIn limits prop visibility. rest maps limbs to absolute [x,y] wrist/ankle positions. Optional softness for free IK, correctives for pose-dependent drawings. Use animate with keys for hierarchy or targets for simple clips.",
     {
       project: id,
       limbs: rig
@@ -326,6 +327,39 @@ function createServer() {
         data = applyAction(p, animation, input);
       });
       return { data };
+    },
+  );
+  tool(
+    "balance_arms",
+    "Compare whole-clip IK elbow directions together on rendered frames. Check raised elbows, face coverage, hands, grip, joint limits and abrupt turns. Returns original and recommended sheets with skeletons. Preview by default. apply=true writes only this clip's articulation keys. Run review afterwards.",
+    { project: id, animation: name, ...balanceOptions.shape },
+    ({ project, animation, ...options }) => {
+      const p = store.load(project),
+        r = new Renderer(store.load);
+      const { best, data, focus } = balanceArms(r, p, animation, options);
+      const frames = reviewFrames(animation, clip(p, animation), focus);
+      const images = (best === p ? [p] : [p, best]).flatMap((q) =>
+        [false, true].map((skeleton) => preview(r, q, animation, frames, { skeleton }).image),
+      );
+      const saved = !!options.apply && best !== p;
+      if (saved)
+        store.change(project, (current) => {
+          if (JSON.stringify(current) !== JSON.stringify(p))
+            throw Error("Project changed during comparison. Try again.");
+          current.animations[animation] = best.animations[animation];
+        });
+      return {
+        data: {
+          ...data,
+          saved,
+          frames,
+          sheets:
+            best === p
+              ? ["original", "skeleton"]
+              : ["original", "skeleton", "recommended", "recommended skeleton"],
+        },
+        images,
+      };
     },
   );
   tool(
@@ -682,7 +716,7 @@ function createServer() {
       const checked = selected(a).map((key) => {
         const inspection = inspectClip(r, p, key);
         const timeline = clip(p, key);
-        const frames = reviewFrames(key, timeline);
+        const frames = reviewFrames(key, timeline, inspection.data?.motion?.arms?.focus);
         const sheets = inspection.signatures.skeleton ? [false, true] : [false];
         for (const skeleton of sheets)
           images.push(preview(r, p, key, frames, { scale: a.scale, skeleton }).image);

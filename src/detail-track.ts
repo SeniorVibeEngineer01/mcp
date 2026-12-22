@@ -149,14 +149,18 @@ function traceLayer(targets: Target[], points: Trace["points"]): LayerTrace {
       if (opaque) requested.set(id, hits);
     }
     if (!requested.size) return;
-    const mask = new Raster(w, h);
-    for (let i = 0; i < mask.data.length; i++) if (source.data[i]) mask.data[i] = i + 1;
-    const output = project(mask);
+    const output = projectLabels(source, project);
     for (let i = 0; i < output.data.length; i++) {
       const list = requested.get(output.data[i]);
       if (list) list.push([i % w, Math.floor(i / w)]);
     }
   };
+}
+
+export function projectLabels(source: Raster, project: (mask: Raster) => Raster) {
+  const mask = new Raster(source.w, source.h);
+  for (let i = 0; i < mask.data.length; i++) if (source.data[i]) mask.data[i] = i + 1;
+  return project(mask);
 }
 
 function owner(p: Project, id: number) {

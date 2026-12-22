@@ -182,6 +182,11 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     },
   });
   assert.deepEqual((await call("analyze", task)).data.motion.limbs.arm.unreachable, [1]);
+  const choice = await call("balance_arms", task);
+  assert.equal(choice.data.saved, false);
+  assert.equal(choice.data.variants.length, 2);
+  assert.equal(choice.image.type, "image");
+  await call("balance_arms", { ...task, arms: ["missing"] }, true);
   assert.deepEqual((await call("inspect", { ...task, frame: 1 })).data.timeline.joints.arm.end, [13, 7]);
   assert.equal((await call("preview", { ...task, skeleton: true })).image.type, "image");
   await call("create_project", {

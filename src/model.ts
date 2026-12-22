@@ -13,6 +13,13 @@ export const layer = z.strictObject({
   name,
   pivot: point.optional(),
   ops: commands,
+  eyes: z
+    .array(point)
+    .max(8)
+    .optional()
+    .describe(
+      "Eye pixels on a face layer before motion, e.g. [[14,8]]. Used for arm visibility checks. [] disables face detection on this layer.",
+    ),
   rotation: z
     .enum(["nearest", "stable"])
     .optional()
@@ -655,6 +662,8 @@ export function validate(p: Project, load: (id: string) => Project) {
   const bound = validateBones(p, names, driven);
   for (const l of p.layers) {
     paint(new Raster(p.width, p.height), p.palette, l.ops);
+    for (const [x, y] of l.eyes ?? [])
+      if (x < 0 || x >= p.width || y < 0 || y >= p.height) throw Error("Eye outside canvas: " + l.name);
     const seen = new Set<number>();
     for (const [x, y] of l.protect ?? []) {
       if (x < 0 || x >= p.width || y < 0 || y >= p.height)

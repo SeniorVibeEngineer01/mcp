@@ -6,6 +6,7 @@ import { rounded } from "./bones.js";
 import { travel } from "./timing.js";
 import { footPixels, tipRadius } from "./feet.js";
 import { articulationAt, handPixels } from "./hands.js";
+import { armReview } from "./arm-review.js";
 
 export function skeleton(img: Raster, p: Project, key: string, i: number, anchors?: Anchors) {
   const a = clip(p, key),
@@ -152,19 +153,23 @@ function nearby(
   return best;
 }
 
-export function motion(renderer: Renderer, p: Project, key: string) {
+export function motion(renderer: Renderer, p: Project, key: string, armsOnly = false) {
   const a = clip(p, key);
   if (!a.targets && !a.keys) return undefined;
+  // Palette lighting preserves opacity, so it cannot change ownership,
+  // attachment or contact. Avoid relighting every solo limb and parent.
+  if (p.materials && a.lights) p = { ...p, materials: undefined };
   const states = a.durations.map((_, i) => joints(p, key, i));
   const poses = states.map((s) => s.limbs);
   const boneLimits: Record<string, number[]> = {};
   states.forEach((s, i) => {
     for (const [k, b] of s.bones) if (b.limited) (boneLimits[k] ??= []).push(i);
   });
-  const owners = a.durations.map((_, i) => renderer.layerIds(p, key, i));
+  const { owners, report: arms } = armReview(renderer, p, key, poses);
   const supported = new Set<number>();
   const suggestions: { limb: string; frame: number; target: number[] }[] = [];
-  const result = [...poses[0].keys()].map((k) => {
+  const names = [...poses[0].keys()].filter((k) => !armsOnly || p.rig![k].kind === "arm");
+  const result = names.map((k) => {
     const targets = a.targets?.[k];
     const def = p.rig![k];
     const prop = p.layers.find((l) => l.name === def.held);
@@ -252,7 +257,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
     const path = poses.map((map) => map.get(k));
     const floor = def.kind === "leg" && a.ground ? a.ground.y : p.height;
     for (const i of new Set([...unreachable, ...folded, ...abrupt])) {
-      if (suggestions.length >= 8) break;
+      if (armsOnly || suggestions.length >= 8) break;
       const current = path[i];
       if (!current || current.fk || current.locked) continue;
       const target = targets?.[i % targets.length] ?? [
@@ -274,7 +279,11 @@ export function motion(renderer: Renderer, p: Project, key: string) {
       const best = nearby(p, chain, current, neighbors, floor, side, down);
       if (!best) continue;
       path[i] = best;
-      suggestions.push({ limb: k, frame: i, target: [...(best.requested ?? best.end), ...target.slice(2)] });
+      suggestions.push({
+        limb: k,
+        frame: i,
+        target: [...(best.requested ?? best.end), ...target.slice(2)],
+      });
     }
     return [
       k,
@@ -297,10 +306,11 @@ export function motion(renderer: Renderer, p: Project, key: string) {
   });
   return {
     limbs: Object.fromEntries(result),
+    arms,
     boneLimits: a.keys ? boneLimits : undefined,
     suggestions: suggestions.length ? suggestions : undefined,
     airborne:
-      a.ground && [...poses[0].keys()].some((k) => p.rig![k].kind === "leg")
+      a.ground && names.some((k) => p.rig![k].kind === "leg")
         ? poses.flatMap((_, i) => (supported.has(i) ? [] : [i]))
         : undefined,
   };
