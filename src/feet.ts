@@ -21,15 +21,19 @@ export function tipPixels(tip: string): Dot[] {
   );
 }
 
+export function tipRadius(def: Limb) {
+  return Math.floor((def.taper?.[2] ?? def.width) / 2);
+}
+
 export function soleOffset(def: Limb) {
-  return Math.max(Math.floor(def.width / 2), ...tipPixels(def.tip ?? "X").map((c) => c.y));
+  return Math.max(tipRadius(def), ...tipPixels(def.tip ?? "X").map((c) => c.y));
 }
 
 // When no boot was drawn, provide a small foot with a toe only for rolled clips.
 function shoe(def: Limb, direction: number): Dot[] {
   const dots = def.tip ? tipPixels(def.tip) : [];
   if (dots.length && dots.some((p) => p.x !== dots[0].x)) return dots;
-  const size = Math.floor(def.width / 2);
+  const size = tipRadius(def);
   const base: Dot[] = [];
   for (let x = -size; x <= size + 1; x++)
     for (let y = 0; y <= size; y++)
@@ -44,7 +48,7 @@ function shoe(def: Limb, direction: number): Dot[] {
 function poseBoot(def: Limb, angle: number) {
   const direction = def.bend === "right" ? 1 : -1;
   const dots = shoe(def, direction);
-  const pad = Math.floor(def.width / 2);
+  const pad = tipRadius(def);
   const bottom = Math.max(...dots.map((p) => p.y));
   const sole = dots.filter((p) => p.y === bottom).map((p) => p.x * direction);
   const heel = Math.min(...sole);
@@ -115,7 +119,7 @@ type Boot = ReturnType<typeof poseBoot>;
 const boots = new WeakMap<Limb, { style: string; poses: Map<number, Boot> }>();
 function boot(def: Limb, angle: number) {
   let state = boots.get(def);
-  const style = [def.width, def.colors, def.bend, def.tip].join(":");
+  const style = [tipRadius(def), def.colors, def.bend, def.tip].join(":");
   if (!state || style !== state.style) {
     state = { style, poses: new Map() };
     boots.set(def, state);

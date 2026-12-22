@@ -2,6 +2,7 @@ import { clip, included, type Animation, type Limb, type Project } from "./model
 import { Raster, rgba, type Palette } from "./pixels.js";
 import { travel } from "./timing.js";
 import { footPixels, rolledFoot, soleOffset, tipPixels, type FootPose } from "./feet.js";
+import { articulationAt, handPixels, handPose } from "./hands.js";
 export { soleOffset, tipPixels } from "./feet.js";
 
 import {
@@ -28,6 +29,8 @@ export type JointPose = {
   parentAngle?: number;
   requested?: Point;
   foot?: FootPose;
+  hand?: { name: string; angle: number };
+  projection?: { upper: number; lower: number; adjusted?: boolean };
 };
 export function track(a: Animation, name: string, frame: number) {
   const values = a.tracks[name];
@@ -124,6 +127,40 @@ export function activeLimbs(p: Project, a: Animation) {
 }
 
 export type Anchors = Map<string, Point>;
+
+// An artist may shorten both segments on screen, but the support point of
+// a planted shoe or a grip takes priority. Restore only the missing reach.
+function protectTarget(
+  root: Point,
+  goal: number[],
+  def: Limb,
+  projected: Chain,
+  parent: number,
+  current: JointPose,
+) {
+  let { upper, lower } = projected;
+  if (current.miss > 1e-6) {
+    const d = Math.hypot(goal[0] - root[0], goal[1] - root[1]);
+    if (d > upper + lower) {
+      const t = Math.min(1, (d - upper - lower) / (def.upper - upper + (def.lower - lower)));
+      upper += (def.upper - upper) * t;
+      lower += (def.lower - lower) * t;
+    } else if (upper > lower) lower = Math.min(def.lower, upper - d);
+    else upper = Math.min(def.upper, lower - d);
+  }
+  let pose = solve(root, goal, { ...def, upper, lower }, parent, true);
+  if (pose.limited) {
+    const full = solve(root, goal, def, parent, true);
+    if (!full.limited && full.miss <= 1e-6) {
+      pose = full;
+      upper = def.upper;
+      lower = def.lower;
+    }
+  }
+  pose.projection = { upper, lower, adjusted: upper !== projected.upper || lower !== projected.lower };
+  return pose;
+}
+
 export function joints(p: Project, animation: string, frame: number, anchors?: Anchors) {
   const a = clip(p, animation),
     state = skeletonPose(p, a, frame);
@@ -154,6 +191,10 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
       const pitch = a.keys?.roll?.[key]?.[frame];
       const foot = pitch === undefined ? undefined : rolledFoot(def, pitch);
       const lock = anchors?.get(key) ?? lockedTarget(a, key, frame, def);
+      const control = a.articulation?.[key] ? articulationAt(a, key, frame) : undefined;
+      const upper = def.upper * (control?.upper ?? 1),
+        lower = def.lower * (control?.lower ?? 1);
+      const chain = upper !== def.upper || lower !== def.lower ? { ...def, upper, lower } : def;
       const fk = a.keys?.fk?.[key],
         ik = a.keys?.ik?.[key],
         targets = a.targets?.[key];
@@ -161,7 +202,7 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
         joint = forward(
           root,
           sample(a.durations, frame, fk, a.keys?.interpolation, true, activeCurves(a)?.fk?.[key]),
-          def,
+          chain,
           t.angle,
         );
       else {
@@ -176,15 +217,19 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
         // Unlocked but intentionally grounded IK samples get the same protection.
         const exact =
           !!lock ||
-          (def.softness &&
+          ((def.softness || chain !== def) &&
             ((def.kind === "leg" && a.ground && goal[1] + (foot?.down ?? soleOffset(def)) >= a.ground.y) ||
               (def.held &&
                 p.layers.some(
                   (l) => l.name === def.held && l.visible !== false && included(l, animation, a, frame),
                 ))));
-        joint = solve(root, goal, def, t.angle, !!exact);
+        joint = solve(root, goal, chain, t.angle, !!exact);
+        if (exact && chain !== def && (joint.miss > 1e-6 || joint.limited))
+          joint = protectTarget(root, goal, def, chain, t.angle, joint);
         if (lock) joint.locked = lock;
       }
+      if (chain !== def && !joint.projection) joint.projection = { upper, lower };
+      if (def.hand || control?.hand) joint.hand = handPose(def, joint, control);
       if (foot) joint.foot = foot;
       joint.parentAngle = t.angle;
     }
@@ -197,36 +242,56 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
 // Shade the union of the two segments, keeping one continuous contour at the joint.
 export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPose) {
   const colors = Array.from(def.colors, (c) => rgba(palette[c]));
-  const radius = def.width / 2,
-    shift = def.width % 2 ? 0 : 0.5;
-  const samples = new Map<number, { x: number; y: number; d: number; light: number }>();
-  function segment([ax, ay]: Point, [bx, by]: Point) {
+  const samples = new Map<number, { x: number; y: number; d: number; light: number; radius: number }>();
+  function segment([ax, ay]: Point, [bx, by]: Point, wa: number, wb: number) {
+    // Even widths are centered between pixels. Interpolate both the offsets
+    // and radii so the two tapered pieces share the exact same joint.
+    const sa = wa % 2 ? 0 : 0.5,
+      sb = wb % 2 ? 0 : 0.5;
+    ax += sa;
+    ay += sa;
+    bx += sb;
+    by += sb;
     const vx = bx - ax,
       vy = by - ay;
     const den = vx * vx + vy * vy || 1;
-    const right = Math.max(ax, bx) + radius,
-      bottom = Math.max(ay, by) + radius;
-    for (let y = Math.ceil(Math.min(ay, by) - radius); y <= bottom; y++)
-      for (let x = Math.ceil(Math.min(ax, bx) - radius); x <= right; x++) {
-        const dx = x - ax - shift,
-          dy = y - ay - shift;
+    const pad = Math.max(wa, wb) / 2;
+    const right = Math.max(ax, bx) + pad,
+      bottom = Math.max(ay, by) + pad;
+    for (let y = Math.ceil(Math.min(ay, by) - pad); y <= bottom; y++)
+      for (let x = Math.ceil(Math.min(ax, bx) - pad); x <= right; x++) {
+        const dx = x - ax,
+          dy = y - ay;
         const t = Math.max(0, Math.min(1, (dx * vx + dy * vy) / den));
+        const radius = (wa + t * (wb - wa)) / 2;
         const rx = dx - vx * t,
           ry = dy - vy * t;
         const d = Math.hypot(rx, ry);
         if (d > radius) continue;
         const key = y * 16384 + x;
-        if (d < (samples.get(key)?.d ?? Infinity)) samples.set(key, { x, y, d, light: -(rx + ry) / radius });
+        const old = samples.get(key);
+        if (!old || (radius === old.radius ? d < old.d : d - radius < old.d - old.radius))
+          samples.set(key, { x, y, d, radius, light: -(rx + ry) / radius });
       }
   }
-  segment(pose.root, pose.joint);
-  segment(pose.joint, pose.end);
-  for (const { x, y, d, light } of samples.values()) {
-    const shade = d > radius - 0.8 && def.width > 2 ? 0 : light > 0.38 ? 3 : light < -0.15 ? 1 : 2;
+  const [base, middle, tip] = def.taper ?? [def.width, def.width, def.width];
+  segment(pose.root, pose.joint, base, middle);
+  segment(pose.joint, pose.end, middle, tip);
+  for (const { x, y, d, light, radius } of samples.values()) {
+    // Narrow the outline between a 3 px sleeve and a 2 px wrist, preserving
+    // its inner fill even with an even-to-odd center shift.
+    const rim = Math.min(0.8, (radius - 1) * 1.6);
+    const shade = d > radius - rim ? 0 : light > 0.38 ? 3 : light < -0.15 ? 1 : 2;
     img.set(x, y, colors[shade]);
   }
-  if (pose.foot || def.tip)
-    for (const { x, y, color } of pose.foot ? footPixels(def, pose.foot) : tipPixels(def.tip!))
-      img.set(pose.end[0] + x, pose.end[1] + y, rgba(palette[color]));
+  const hand = pose.hand ?? (def.hand ? handPose(def, pose) : undefined);
+  const dots = hand
+    ? handPixels(def, hand)
+    : pose.foot
+      ? footPixels(def, pose.foot)
+      : def.tip
+        ? tipPixels(def.tip)
+        : [];
+  for (const { x, y, color } of dots) img.set(pose.end[0] + x, pose.end[1] + y, rgba(palette[color]));
   return img;
 }

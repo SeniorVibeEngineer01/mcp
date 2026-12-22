@@ -1,0 +1,117 @@
+import { rad } from "./bones.js";
+import type { JointPose } from "./limbs.js";
+import type { Animation, Limb, Project } from "./model.js";
+
+type Drawing = NonNullable<Limb["hands"]>[string];
+type Key = NonNullable<Animation["articulation"]>[string][number];
+type Control = Omit<Key, "frame">;
+type Dot = { x: number; y: number; color: string };
+
+function grid(drawing: Drawing) {
+  const rows = drawing.grid.split("/");
+  const [x, y] = drawing.pivot ?? [rows[0].length >> 1, rows.length >> 1];
+  return { rows, x, y };
+}
+
+export function validateHands(p: Project, key: string, def: Limb) {
+  if (def.kind !== "arm") throw Error("Hand drawings require an arm: " + key);
+  if (def.hand && !def.hands?.[def.hand]) throw Error("Unknown default hand on " + key + ": " + def.hand);
+  const poses = Object.entries(def.hands ?? {});
+  if (poses.length > 32) throw Error("At most 32 hand drawings on " + key);
+  for (const [name, drawing] of poses) {
+    const { rows, x, y } = grid(drawing);
+    if (rows.length > 31 || rows.some((row) => row.length > 31 || row.length !== rows[0].length))
+      throw Error("Hand needs equal rows up to 31x31: " + name);
+    if (x < 0 || y < 0 || x >= rows[0].length || y >= rows.length)
+      throw Error("Hand pivot outside drawing: " + name);
+    if (!/[A-Za-z0-9]/.test(drawing.grid)) throw Error("Empty hand drawing: " + name);
+    for (const c of drawing.grid)
+      if (!"./".includes(c) && !p.palette[c]) throw Error("Unknown hand color " + c + " in " + name);
+  }
+}
+
+export function validateArticulation(p: Project, a: Animation, active: Set<string>) {
+  for (const [key, track] of Object.entries(a.articulation ?? {})) {
+    const def = p.rig?.[key];
+    if (!def || !active.has(key)) throw Error("Articulation needs an active limb: " + key);
+    let last = -1,
+      hand = def.hand;
+    for (const mark of track) {
+      if (mark.frame <= last || mark.frame >= a.durations.length)
+        throw Error("Articulation needs increasing frames inside clip: " + key);
+      last = mark.frame;
+      if (mark.hand !== undefined) {
+        hand = mark.hand ?? def.hand;
+        if (def.kind !== "arm" || (hand && !def.hands?.[hand]))
+          throw Error("Unknown hand on " + key + ": " + mark.hand);
+      }
+      if (mark.angle !== undefined && !hand) throw Error("Select a hand before changing its angle: " + key);
+      if (
+        mark.hand === undefined &&
+        mark.angle === undefined &&
+        mark.upper === undefined &&
+        mark.lower === undefined
+      )
+        throw Error("Empty articulation key on " + key);
+    }
+  }
+}
+
+// Missing properties hold independently. Before a channel's first key the
+// drawing and both projected lengths come from the rig.
+export function articulationAt(a: Animation, key: string, frame: number): Control {
+  const result: Control = {};
+  for (const mark of a.articulation?.[key] ?? []) {
+    if (mark.frame > frame) break;
+    if (mark.hand !== undefined) result.hand = mark.hand;
+    if (mark.angle !== undefined) result.angle = mark.angle;
+    if (mark.upper !== undefined) result.upper = mark.upper;
+    if (mark.lower !== undefined) result.lower = mark.lower;
+  }
+  return result;
+}
+
+export function handPose(def: Limb, pose: JointPose, control: Control = {}) {
+  const name = control.hand ?? def.hand;
+  if (!name) return;
+  const drawing = def.hands?.[name];
+  if (!drawing) throw Error("Unknown hand: " + name);
+  const [x, y] = pose.end;
+  const lower = Math.atan2(pose.joint[0] - x, y - pose.joint[1]) / rad;
+  const base = drawing.follow === "angle" ? pose.angle : drawing.follow === "fixed" ? 0 : lower;
+  return { name, angle: base + (control.angle ?? 0) };
+}
+
+// Each source pixel is a rotated unit square. Test the nearest four
+// destination centers and keep a fallback for thin fingers at diagonals.
+export function handPixels(def: Limb, hand: NonNullable<JointPose["hand"]>) {
+  const { rows, x: ox, y: oy } = grid(def.hands![hand.name]);
+  const a = hand.angle * rad,
+    c = Math.cos(a),
+    s = Math.sin(a);
+  const ink = new Map<number, Dot>(),
+    extras: Dot[] = [];
+  const index = (x: number, y: number) => y * 128 + x;
+  for (const [v, row] of rows.entries())
+    for (let u = 0; u < row.length; u++) {
+      const color = row[u];
+      if (color === ".") continue;
+      const px = (u - ox) * c - (v - oy) * s,
+        py = (u - ox) * s + (v - oy) * c;
+      let hits = 0;
+      for (let y = Math.floor(py); y <= Math.ceil(py); y++)
+        for (let x = Math.floor(px); x <= Math.ceil(px); x++) {
+          const dx = x - px,
+            dy = y - py;
+          if (Math.round(dx * c + dy * s) || Math.round(dy * c - dx * s)) continue;
+          ink.set(index(x, y), { x, y, color });
+          hits++;
+        }
+      if (!hits) extras.push({ x: Math.round(px), y: Math.round(py), color });
+    }
+  for (const dot of extras) {
+    const i = index(dot.x, dot.y);
+    if (!ink.has(i)) ink.set(i, dot);
+  }
+  return [...ink.values()];
+}

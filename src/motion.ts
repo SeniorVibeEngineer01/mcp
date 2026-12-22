@@ -4,7 +4,8 @@ import { line, rgba, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
 import { rounded } from "./bones.js";
 import { travel } from "./timing.js";
-import { footPixels } from "./feet.js";
+import { footPixels, tipRadius } from "./feet.js";
+import { handPixels } from "./hands.js";
 
 export function skeleton(img: Raster, p: Project, key: string, i: number, anchors?: Anchors) {
   const a = clip(p, key),
@@ -33,7 +34,7 @@ export function skeleton(img: Raster, p: Project, key: string, i: number, anchor
       }
       img.set(...pose.root, white);
       img.set(...pose.joint, rgba("ff73d8"));
-      img.set(...pose.end, pose.miss || pose.limited ? red : rgba(pose.locked ? "ffff46" : "43ffb0"));
+      img.set(...pose.end, pose.miss > 1e-6 || pose.limited ? red : rgba(pose.locked ? "ffff46" : "43ffb0"));
     }
   for (const b of state.bones.values()) img.set(...rounded(b.origin), b.limited ? red : white);
   return img;
@@ -44,15 +45,17 @@ function touches(img: Raster, [x, y]: number[]) {
 }
 
 // Test the actual painted chain, including erasures from per-frame layer edits.
-function connected(img: Raster, { root, joint, end }: JointPose) {
+function connected(img: Raster, { root, joint, end }: JointPose, hand?: Set<number>) {
   if (!img.get(...root) || !img.get(...joint) || !img.get(...end)) return false;
   const idx = ([x, y]: number[]) => y * img.w + x;
   const queue = [idx(root)],
     seen = new Set(queue);
   const middle = idx(joint),
     tip = idx(end);
+  let attached = !hand;
   for (let i = 0; i < queue.length; i++) {
-    if (seen.has(middle) && seen.has(tip)) return true;
+    if (hand?.has(queue[i])) attached = true;
+    if (attached && seen.has(middle) && seen.has(tip)) return true;
     const x = queue[i] % img.w,
       y = Math.floor(queue[i] / img.w);
     for (let b = y - 1; b <= y + 1; b++)
@@ -122,9 +125,10 @@ function nearby(
   down: number,
 ) {
   const [x, y] = pose.end;
-  const reach = def.upper + def.lower,
+  const chain = pose.projection ? { ...def, ...pose.projection } : def;
+  const reach = chain.upper + chain.lower,
     radius = Math.min(8, Math.ceil(reach / 2));
-  const pad = Math.floor(def.width / 2);
+  const pad = Math.floor((def.taper?.[1] ?? def.width) / 2);
   let score = Infinity,
     best: JointPose | undefined;
   for (let dx = -radius; dx <= radius; dx++)
@@ -133,8 +137,8 @@ function nearby(
         ty = y + dy;
       if (tx < side || tx + side >= p.width || ty < pad || ty + down >= bottom) continue;
       if (Math.hypot(tx - pose.root[0], ty - pose.root[1]) < reach * 0.25) continue;
-      const candidate = solve(pose.root, [tx, ty, pose.angle], def, pose.parentAngle);
-      if (candidate.miss || candidate.limited) continue;
+      const candidate = solve(pose.root, [tx, ty, pose.angle], chain, pose.parentAngle);
+      if (candidate.miss > 1e-6 || candidate.limited) continue;
       const [jx, jy] = candidate.joint;
       if (jx < pad || jx + pad >= p.width || jy < pad || jy + pad >= bottom) continue;
       const rotation = Math.max(0, ...neighbors.map((q) => turn(q, candidate)));
@@ -166,8 +170,9 @@ export function motion(renderer: Renderer, p: Project, key: string) {
     const prop = p.layers.find((l) => l.name === def.held);
     const id = p.layers.findIndex((l) => l.name === k) + 1;
     const flat = tipPixels(def.tip ?? "X");
-    const reachDown = Math.max(Math.floor(def.width / 2), ...flat.map((c) => c.y));
-    const reachSide = Math.max(Math.floor(def.width / 2), ...flat.map((c) => Math.abs(c.x)));
+    const reachDown = Math.max(tipRadius(def), ...flat.map((c) => c.y));
+    const reachSide = Math.max(tipRadius(def), ...flat.map((c) => Math.abs(c.x)));
+    const projectionAdjusted: number[] = [];
     const unreachable: number[] = [],
       limited: number[] = [],
       lockMiss: number[] = [],
@@ -189,31 +194,41 @@ export function motion(renderer: Renderer, p: Project, key: string) {
       const layer = renderer.frame(p, key, i, k);
       const [x, y] = pose.end;
       if (pose.limited) limited.push(i);
+      if (pose.projection?.adjusted) projectionAdjusted.push(i);
       let drawn = 0,
         visible = 0;
-      const tip = pose.foot ? footPixels(def, pose.foot) : flat;
+      const tip = pose.hand ? handPixels(def, pose.hand) : pose.foot ? footPixels(def, pose.foot) : flat;
+      const hand = pose.hand ? new Set<number>() : undefined;
       for (const c of tip) {
         const tx = x + c.x,
           ty = y + c.y;
         if (!layer.get(tx, ty)) continue;
         drawn++;
+        hand?.add(ty * p.width + tx);
         if (owners[i][ty * p.width + tx] === id) visible++;
       }
-      if (drawn && visible * 4 < drawn) occluded.push(i);
+      if (visible * 4 < (hand ? tip.length : drawn)) occluded.push(i);
       const prev = poses[(i + poses.length - 1) % poses.length].get(k);
       if (prev && turn(prev, pose) > Math.PI / 2) abrupt.push(i);
       // When the endpoint almost reaches the root, a single pixel may flip the entire pose.
-      if (Math.hypot(pose.end[0] - pose.root[0], pose.end[1] - pose.root[1]) < (def.upper + def.lower) * 0.2)
+      const chain = pose.projection ?? def;
+      if (
+        Math.hypot(pose.end[0] - pose.root[0], pose.end[1] - pose.root[1]) <
+        (chain.upper + chain.lower) * 0.2
+      )
         folded.push(i);
       if (pose.miss > 1e-6) unreachable.push(i);
-      if (!connected(layer, pose) || !touches(renderer.frame(p, key, i, def.parent), pose.root))
+      if (!connected(layer, pose, hand) || !touches(renderer.frame(p, key, i, def.parent), pose.root))
         detached.push(i);
-      if (
-        prop &&
-        included(prop, key, a, i) &&
-        (prop.visible === false || !touches(renderer.frame(p, key, i, prop.name), pose.end))
-      )
-        grip.push(i);
+      if (prop && included(prop, key, a, i)) {
+        const item = prop.visible === false ? undefined : renderer.frame(p, key, i, prop.name);
+        if (
+          !item ||
+          !touches(item, pose.end) ||
+          (hand && !Array.from(hand).some((px) => touches(item, [px % p.width, Math.floor(px / p.width)])))
+        )
+          grip.push(i);
+      }
       if (a.ground && def.kind === "leg") {
         // A low knee or a detached extra pixel cannot substitute for a planted foot.
         const { contact, sole } = footContact(layer, pose, a.ground.y, reachSide, reachDown);
@@ -244,13 +259,18 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         ...(current.requested ?? current.end),
         Math.round(current.angle),
       ];
-      const down = current.foot?.down ?? reachDown;
+      const palm = current.hand ? handPixels(def, current.hand) : [];
+      const down =
+        current.foot?.down ?? (palm.length ? Math.max(tipRadius(def), ...palm.map((c) => c.y)) : reachDown);
+      const side =
+        current.foot?.side ??
+        (palm.length ? Math.max(tipRadius(def), ...palm.map((c) => Math.abs(c.x))) : reachSide);
       if (contacts.includes(i) || (floor < p.height && target[1] + down >= floor)) continue;
       const prev = path[(i + path.length - 1) % path.length],
         next = path[(i + 1) % path.length];
       if (!current.miss && !folded.includes(i) && prev && turn(prev, current) <= Math.PI / 2) continue;
       const neighbors = [prev, next].filter((v): v is JointPose => !!v && v !== current);
-      const best = nearby(p, def, current, neighbors, floor, current.foot?.side ?? reachSide, down);
+      const best = nearby(p, def, current, neighbors, floor, side, down);
       if (!best) continue;
       path[i] = best;
       suggestions.push({ limb: k, frame: i, target: [...(best.requested ?? best.end), ...target.slice(2)] });
@@ -270,6 +290,7 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         occluded,
         limited,
         lockMiss,
+        ...(projectionAdjusted.length ? { projectionAdjusted } : {}),
       },
     ] as const;
   });
