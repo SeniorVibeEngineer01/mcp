@@ -281,7 +281,7 @@ function createServer() {
       keys: keys
         .optional()
         .describe(
-          "Activates bone hierarchy and rest limbs. Use integer pixel and degree keys in ascending frame order. bones [frame,local dx,dy,deg], ik [frame,absolute x,y,held deg?], fk [frame,upper deg clockwise from down,positive bend deg,held deg?]. Choose one driver per limb. Replaces supplied curves. Locks per leg [{start,end,x}] inclusive, flat footprint x at start, tracks ground through frame zero. No tracks on bound layers.",
+          "Activates bone hierarchy and rest limbs. Use integer pixel and degree keys in ascending frame order. bones [frame,local dx,dy,deg], ik [frame,absolute x,y,held deg?], fk [frame,upper deg clockwise from down,positive bend deg,held deg?]. Choose one driver per limb. Optional 2.5D depth={arm:[[frame,rootZ,elbowZ,wristZ],...]}, boneZ={torso:[[frame,z],...]}, positive Z toward camera in pixels. Depth differences shorten segments and sort overlaps. Replaces supplied curves. Locks per leg [{start,end,x}] inclusive, flat footprint x at start, tracks ground through frame zero. No tracks on bound layers.",
         ),
       targets: targets.optional(),
       ground: ground.optional(),

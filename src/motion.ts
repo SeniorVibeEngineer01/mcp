@@ -179,6 +179,8 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
     const reachDown = Math.max(tipRadius(def), ...flat.map((c) => c.y));
     const reachSide = Math.max(tipRadius(def), ...flat.map((c) => Math.abs(c.x)));
     const projectionAdjusted: number[] = [];
+    const depthClamped: number[] = [],
+      depthConflict: number[] = [];
     const unreachable: number[] = [],
       limited: number[] = [],
       lockMiss: number[] = [],
@@ -201,6 +203,8 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
       const [x, y] = pose.end;
       if (pose.limited) limited.push(i);
       if (pose.projection?.adjusted) projectionAdjusted.push(i);
+      if (pose.depth?.clamped) depthClamped.push(i);
+      if (pose.depth?.conflict) depthConflict.push(i);
       let drawn = 0,
         visible = 0;
       const tip = pose.hand ? handPixels(def, pose.hand) : pose.foot ? footPixels(def, pose.foot) : flat;
@@ -323,6 +327,8 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
         limited,
         lockMiss,
         ...(projectionAdjusted.length ? { projectionAdjusted } : {}),
+        ...(depthClamped.length ? { depthClamped } : {}),
+        ...(depthConflict.length ? { depthConflict } : {}),
       },
     ] as const;
   });

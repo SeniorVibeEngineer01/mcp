@@ -3,6 +3,7 @@ import { Raster, rgba, type Palette } from "./pixels.js";
 import { travel } from "./timing.js";
 import { footPixels, rolledFoot, soleOffset, tipPixels, type FootPose } from "./feet.js";
 import { articulationAt, handPixels, handPose } from "./hands.js";
+import { limbDepth, solveDepth, spatialFlex, type DepthState } from "./depth.js";
 export { soleOffset, tipPixels } from "./feet.js";
 
 import {
@@ -16,7 +17,9 @@ import {
   type Point,
   type Transform,
 } from "./bones.js";
-type Chain = Pick<Limb, "upper" | "lower" | "bend" | "swing" | "flex" | "softness" | "humanFacing">;
+type Chain = Pick<Limb, "upper" | "lower" | "bend" | "swing" | "flex" | "softness" | "humanFacing"> & {
+  spatial?: DepthState;
+};
 export type JointPose = {
   root: Point;
   socketRoot?: Point;
@@ -32,6 +35,7 @@ export type JointPose = {
   foot?: FootPose;
   hand?: { name: string; angle: number };
   projection?: { upper: number; lower: number; adjusted?: boolean };
+  depth?: DepthState & { flex: number };
 };
 export function track(a: Animation, name: string, frame: number) {
   const values = a.tracks[name];
@@ -51,7 +55,8 @@ export function forward(root: Point, [swing, flex, angle = 0]: number[], def: Ch
     end,
     angle,
     miss: 0,
-    limited: Math.abs(upper - swing) > 1e-6 || Math.abs(bend - flex) > 1e-6,
+    ...(def.spatial ? { depth: { ...def.spatial, flex: spatialFlex(def.spatial.tilt, bend) } } : {}),
+    limited: !!def.spatial?.conflict || Math.abs(upper - swing) > 1e-6 || Math.abs(bend - flex) > 1e-6,
     fk: true,
   };
 }
@@ -82,13 +87,25 @@ export function solve(root: Point, target: number[], def: Chain, parent = 0, exa
   const jx = ax * along + ay * offset,
     jy = ay * along - ax * offset,
     miss = Math.abs(hard - distance);
-  if (def.swing || def.flex) {
-    const raw = Math.atan2(-jx, jy) / rad - parent;
+  let depth: JointPose["depth"];
+  if (def.swing || def.flex || def.spatial) {
+    // A segment exactly facing the camera can project to one point.
+    // Its planar bend is then arbitrary. Keep the visible segment on target.
+    const flex =
+      u * v > 1e-10
+        ? Math.acos(Math.max(-1, Math.min(1, (reach * reach - u * u - v * v) / (2 * u * v)))) / rad
+        : (def.flex?.[0] ?? 0);
+    const raw =
+      u > 1e-10
+        ? Math.atan2(-jx, jy) / rad - parent
+        : v > 1e-10
+          ? Math.atan2(-ax, ay) / rad - parent - (def.bend === "right" ? flex : -flex)
+          : clamp(0, def.swing);
     const wrapped = ((((raw + 180) % 360) + 360) % 360) - 180;
     const swing = wrapped === -180 && def.humanFacing === "left" && def.swing?.[1] === 180 ? 180 : wrapped;
-    const flex = Math.acos(Math.max(-1, Math.min(1, (reach * reach - u * u - v * v) / (2 * u * v)))) / rad;
     const result = forward(root, [swing, flex, angle], def, parent);
     if (result.limited) return { ...result, fk: false, miss, ...original };
+    depth = result.depth;
   }
   return {
     root,
@@ -96,6 +113,7 @@ export function solve(root: Point, target: number[], def: Chain, parent = 0, exa
     end: rounded([x + ax * reach, y + ay * reach]),
     angle,
     miss,
+    ...(depth ? { depth } : {}),
     ...original,
   };
 }
@@ -230,17 +248,24 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
       const upper = def.upper * (control?.upper ?? 1),
         lower = def.lower * (control?.lower ?? 1);
       const chain = upper !== def.upper || lower !== def.lower ? { ...def, upper, lower } : def;
+      const local = limbDepth(a, key, frame, def);
+      const spatial = local !== undefined || t.z !== undefined || !!def.depthLimits;
+      const project = (exact: boolean, run: (chain: Chain) => JointPose) =>
+        spatial ? solveDepth(def, local ?? [0, 0, 0], t.z ?? 0, [upper, lower], exact, run) : run(chain);
       const fk = a.keys?.fk?.[key],
         ik = a.keys?.ik?.[key],
         targets = a.targets?.[key];
-      if (fk && !lock)
-        joint = forward(
-          root,
-          sample(a.durations, frame, fk, a.keys?.interpolation, true, activeCurves(a)?.fk?.[key]),
-          chain,
-          t.angle,
+      if (fk && !lock) {
+        const angles = sample(
+          a.durations,
+          frame,
+          fk,
+          a.keys?.interpolation,
+          true,
+          activeCurves(a)?.fk?.[key],
         );
-      else {
+        joint = project(false, (projected) => forward(root, angles, projected, t.angle));
+      } else {
         const rest = p.animations.base.targets?.[key]?.[0];
         const target = ik
           ? sample(a.durations, frame, ik, a.keys?.interpolation, false, activeCurves(a)?.ik?.[key])
@@ -254,14 +279,14 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
         // Unlocked but intentionally grounded IK samples get the same protection.
         const exact =
           !!lock ||
-          ((def.softness || chain !== def) &&
+          ((def.softness || chain !== def || spatial) &&
             ((def.kind === "leg" && a.ground && goal[1] + (foot?.down ?? soleOffset(def)) >= a.ground.y) ||
               (def.held &&
                 p.layers.some(
                   (l) => l.name === def.held && l.visible !== false && included(l, animation, a, frame),
                 ))));
-        joint = solve(root, goal, chain, t.angle, !!exact);
-        if (exact && chain !== def && (joint.miss > 1e-6 || joint.limited))
+        joint = project(!!exact, (projected) => solve(root, goal, projected, t.angle, !!exact));
+        if (!spatial && exact && chain !== def && (joint.miss > 1e-6 || joint.limited))
           joint = protectTarget(root, goal, def, chain, t.angle, joint);
         if (lock) joint.locked = lock;
       }
@@ -278,10 +303,10 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
 }
 
 // Shade the union of the two segments, keeping one continuous contour at the joint.
-export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPose) {
+export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPose, depths?: Float64Array) {
   const colors = Array.from(def.colors, (c) => rgba(palette[c]));
   const samples = new Map<number, { x: number; y: number; d: number; light: number; radius: number }>();
-  function segment([ax, ay]: Point, [bx, by]: Point, wa: number, wb: number) {
+  function segment([ax, ay]: Point, [bx, by]: Point, wa: number, wb: number, part: 0 | 1) {
     // Even widths are centered between pixels. Interpolate both the offsets
     // and radii so the two tapered pieces share the exact same joint.
     const sa = wa % 2 ? 0 : 0.5,
@@ -308,13 +333,20 @@ export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPo
         if (d > radius) continue;
         const key = y * 16384 + x;
         const old = samples.get(key);
-        if (!old || (radius === old.radius ? d < old.d : d - radius < old.d - old.radius))
+        if (!old || (radius === old.radius ? d < old.d : d - radius < old.d - old.radius)) {
           samples.set(key, { x, y, d, radius, light: -(rx + ry) / radius });
+          if (depths && pose.depth && x >= 0 && x < img.w && y >= 0 && y < img.h) {
+            const z = pose.depth.z;
+            depths[y * img.w + x] = den
+              ? z[part] + t * (z[part + 1] - z[part])
+              : Math.max(z[part], z[part + 1]);
+          }
+        }
       }
   }
   const [base, middle, tip] = def.taper ?? [def.width, def.width, def.width];
-  segment(pose.root, pose.joint, base, middle);
-  segment(pose.joint, pose.end, middle, tip);
+  segment(pose.root, pose.joint, base, middle, 0);
+  segment(pose.joint, pose.end, middle, tip, 1);
   for (const { x, y, d, light, radius } of samples.values()) {
     // Narrow the outline between a 3 px sleeve and a 2 px wrist, preserving
     // its inner fill even with an even-to-odd center shift.
@@ -330,6 +362,12 @@ export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPo
       : def.tip
         ? tipPixels(def.tip)
         : [];
-  for (const { x, y, color } of dots) img.set(pose.end[0] + x, pose.end[1] + y, rgba(palette[color]));
+  for (const { x, y, color } of dots) {
+    const tx = pose.end[0] + x,
+      ty = pose.end[1] + y;
+    img.set(tx, ty, rgba(palette[color]));
+    if (depths && pose.depth && tx >= 0 && tx < img.w && ty >= 0 && ty < img.h)
+      depths[ty * img.w + tx] = pose.depth.z[2];
+  }
   return img;
 }

@@ -100,7 +100,8 @@ export function armReview(
       const rise = Math.min(above(pose.root), above(pose.end));
       if (rise >= Math.max(1.5, (pose.projection?.upper ?? p.rig![k].upper) * 0.15)) entry.high = rise;
       const { flex } = jointAngles(pose);
-      if (flex > 160) entry.flex = flex;
+      const bend = pose.depth?.flex ?? flex;
+      if (bend > 160) entry.flex = bend;
     }
     const ids = r.layerIds(
       p,

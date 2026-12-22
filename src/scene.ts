@@ -96,7 +96,10 @@ export function playback(renderer: Renderer, scene: Animation, actor: Actor, spr
         const possible = (x: number) =>
           stance.every((i) => {
             const pose = feet[i]!.pose;
-            const pin = solve(pose.root, target(x, i), def, pose.parentAngle, true);
+            const goal = target(x, i);
+            const pin = pose.depth
+              ? joints(sprite, actor.animation, samples[i].frame, new Map([[limb, goal]])).limbs.get(limb)!
+              : solve(pose.root, goal, def, pose.parentAngle, true);
             return pin.miss <= 1e-6 && !pin.limited;
           });
         let fixed = preferred;

@@ -10,6 +10,7 @@ import { drawEffects, effectPosition } from "./vfx.js";
 import { emitters, illuminate, type Emitter } from "./lighting.js";
 import { DrawingCache } from "./drawings.js";
 import { deformLayer, drawSmear } from "./action.js";
+import { depthBuffer, depthLabels, depthPixels } from "./depth-buffer.js";
 
 // An inspection can project a labelled mask through the very same transforms
 // as a painted layer, even when two overlapping layers use the same color.
@@ -117,6 +118,7 @@ export class Renderer {
     const img = new Raster(p.width, p.height, owners);
     if (trace && owners) img.owner = 81;
     const rig = joints(p, key, i, anchors);
+    const depth = solo ? undefined : depthBuffer(p, rig);
     const sources = a.lights ? emitters(a, i, (e) => effectPosition(this, p, key, i, e, rig)) : [];
     if (sceneLights) sources.push(...sceneLights);
     if (!solo && a.effects?.length) drawEffects(this, img, p, key, i, rig, "back");
@@ -128,8 +130,9 @@ export class Renderer {
       const pose = track(a, l.name, i);
       if (pose === false) continue;
       let layer = this.layers.get(l);
+      const zMap = depth ? depthPixels(p, limb) : undefined;
       if (limb) {
-        layer = drawLimb(new Raster(p.width, p.height), p.palette, p.rig![l.name], limb);
+        layer = drawLimb(new Raster(p.width, p.height), p.palette, p.rig![l.name], limb, zMap);
         correctLimb(layer, p.palette, p.rig![l.name], limb);
       } else if (!layer) {
         layer = paint(new Raster(p.width, p.height), p.palette, l.ops);
@@ -168,7 +171,14 @@ export class Renderer {
         return placed;
       };
       trace?.(l, layer, project, { pivot, x, y, angle });
-      if (sources.length && p.materials) img.blit(illuminate(project(layer), p, l.name, sources), 0, 0);
+      if (depth?.contains(id)) {
+        const placed = project(layer);
+        const ink = sources.length && p.materials ? illuminate(placed, p, l.name, sources) : placed;
+        const base = (l.z ?? 0) + (held?.depth?.z[2] ?? bone?.z ?? 0);
+        const labels = zMap ? depthLabels(layer, project, !!(angle || x || y || a.action)) : undefined;
+        depth.blit(img, ink, base, zMap, labels);
+      } else if (sources.length && p.materials)
+        img.blit(illuminate(project(layer), p, l.name, sources), 0, 0);
       else if (angle) img.blit(project(layer), 0, 0);
       else img.blit(deform(layer), x, y);
       if (img.clipped > before) img.clippedSources.add(p.id + "/" + l.name);

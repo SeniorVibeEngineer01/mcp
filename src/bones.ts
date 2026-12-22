@@ -1,7 +1,7 @@
 import type { Animation, Keys, Project, Segment } from "./model.js";
 
 export type Point = [number, number];
-export type Transform = { origin: Point; angle: number; pivot: Point };
+export type Transform = { origin: Point; angle: number; pivot: Point; z?: number };
 export type BonePose = Transform & { local: number[]; limited: boolean };
 export const rad = Math.PI / 180;
 export const clamp = (angle: number, range?: Point) =>
@@ -37,6 +37,32 @@ function progress(t: number, ease: Segment["ease"]) {
 // original curves intact so a new tween restores the animator's timing.
 export function activeCurves(a: Animation) {
   return a.posePlan && a.posePlan.stage !== "tween" ? undefined : a.keys?.curves;
+}
+
+// Reuse the same cyclic time domain as XY keys. Depth is continuous and
+// none of its channels (including the third) wraps like a rotation.
+export function depthSample(a: Animation, frame: number, path?: number[][]) {
+  if (!path?.length) return;
+  const next = path.findIndex((k) => k[0] > frame);
+  const start = path.at(next < 0 ? -1 : next - 1)!,
+    end = path[Math.max(0, next)];
+  const elapsed = (until: number) => {
+    const n = a.durations.length;
+    if (
+      !Number.isInteger(until) ||
+      until < 0 ||
+      until >= n ||
+      !Number.isInteger(start[0]) ||
+      start[0] < 0 ||
+      start[0] >= n
+    )
+      throw Error("Depth frame outside timeline");
+    let ms = 0;
+    for (let i = start[0]; i !== until; i = (i + 1) % n) ms += a.durations[i];
+    return ms;
+  };
+  const t = start === end ? 0 : progress(elapsed(frame) / elapsed(end[0]), a.keys?.interpolation);
+  return start.slice(1).map((v, i) => v + (end[i + 1] - v) * t);
 }
 
 // Spatial control points are independent of timing, including across the loop seam.
@@ -104,11 +130,14 @@ export function skeletonPose(p: Project, a: Animation, frame: number) {
       ? sample(a.durations, i, path, a.keys?.interpolation, false, activeCurves(a)?.bones?.[k])
       : [0, 0, 0];
     const pivot = def.pivot;
+    const deltaZ = depthSample(a, i, a.keys?.boneZ?.[k])?.[0];
+    let z = def.z !== undefined || deltaZ !== undefined ? (def.z ?? 0) + (deltaZ ?? 0) : undefined;
     let origin: Point = [pivot[0] + local[0], pivot[1] + local[1]],
       inherited = 0,
       sway = 0;
     if (def.parent) {
       const parent = resolve(def.parent, i);
+      if (parent.z !== undefined) z = parent.z + (z ?? 0);
       origin = transform(parent, origin);
       inherited = parent.angle;
       if (def.lag || def.drag) {
@@ -120,7 +149,14 @@ export function skeletonPose(p: Project, a: Animation, frame: number) {
     }
     const asked = local[2] + sway,
       angle = clamp(asked, def.limit);
-    const pose = { origin, pivot, angle: inherited + angle, local, limited: asked !== angle };
+    const pose = {
+      origin,
+      pivot,
+      angle: inherited + angle,
+      local,
+      limited: asked !== angle,
+      ...(z === undefined ? {} : { z }),
+    };
     visiting.delete(k);
     memo.set(id, pose);
     return pose;

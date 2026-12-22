@@ -9,8 +9,19 @@ import { validateArticulation, validateHands } from "./hands.js";
 
 import { name, id, coord, size, point, palette, commands, index } from "./fields.js";
 export { name, id, coord, size, point, palette, commands, index };
+const depthValue = z.number().min(-2048).max(2048);
+const jointDepth = z
+  .array(depthValue)
+  .length(3)
+  .pipe(z.tuple([depthValue, depthValue, depthValue]));
+const depthPath = (size: number) => z.record(name, z.array(z.array(depthValue).length(size)).max(180));
 export const layer = z.strictObject({
   name,
+  z: depthValue
+    .optional()
+    .describe(
+      "Depth offset in pixels. Positive toward camera. z:0 includes this layer in the depth-sorted stack.",
+    ),
   pivot: point.optional(),
   ops: commands,
   eyes: z
@@ -40,6 +51,7 @@ export const bones = z.record(
   name,
   z.strictObject({
     pivot: point,
+    z: depthValue.optional().describe("Rest depth relative to the parent bone, in pixels."),
     parent: name.optional(),
     layers: z.array(name).max(64).optional(),
     limit: point.optional(),
@@ -70,6 +82,16 @@ const segment = z.strictObject({
 const shapes = z.record(name, z.array(segment).max(181));
 export type Segment = z.infer<typeof segment>;
 export const keys = z.strictObject({
+  depth: depthPath(4)
+    .optional()
+    .describe(
+      "2.5D IK or FK limbs. [frame,rootZ,elbowOrKneeZ,wristOrAnkleZ] relative to the socket in px. Positive toward camera. Example {arm:[[0,-2,-2,-2],[6,-2,1,6]]}. Automatically shortens and depth-sorts. [] resets one limb.",
+    ),
+  boneZ: depthPath(2)
+    .optional()
+    .describe(
+      "Bone depth offsets [frame,z] added to rest depth. Inherited by children, layers and limbs. [] resets one channel.",
+    ),
   curves: z
     .strictObject({ bones: shapes.optional(), ik: shapes.optional(), fk: shapes.optional() })
     .optional()
@@ -103,6 +125,8 @@ const armControls = {
     .describe("IK shoulder follow in pixels (0–3). Zero keeps the socket fixed."),
 };
 const savedPose = z.strictObject({
+  depth: z.record(name, jointDepth).optional(),
+  boneZ: z.record(name, depthValue).optional(),
   articulation: z
     .record(
       name,
@@ -160,6 +184,21 @@ export const articulation = z
     "Per-limb held keys. Each field holds until changed. hand selects an arm drawing, null restores the rig default. upper/lower shorten projected lengths (0.1 to 1). [] clears one track.",
   );
 export const limb = z.strictObject({
+  z: jointDepth
+    .optional()
+    .describe(
+      "2.5D rest depths [root,joint,end] relative to the driving bone, in pixels. Equal values move a whole limb without foreshortening.",
+    ),
+  depthLimits: z
+    .strictObject({
+      upper: point.optional(),
+      lower: point.optional(),
+      flex: point.optional(),
+    })
+    .optional()
+    .describe(
+      "Signed upper/lower tilt limits [-90,90] from drawing plane, plus true spatial flex [0,180] in degrees. Each field is [min,max].",
+    ),
   hands: z
     .record(name, handDrawing)
     .optional()
@@ -455,9 +494,15 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
 // A channel update replaces its full curve. Other bones and limbs stay untouched.
 function mergeKeys(prev?: Keys, patch?: Keys): Keys {
   const result: Keys = structuredClone({ ...prev, ...patch });
-  for (const channel of ["bones", "ik", "fk", "locks", "roll"] as const) {
+  for (const channel of ["bones", "ik", "fk", "locks", "roll", "depth", "boneZ"] as const) {
     if (prev?.[channel] && patch?.[channel])
       Object.assign(result, { [channel]: { ...prev[channel], ...patch[channel] } });
+  }
+  for (const field of ["depth", "boneZ"] as const) {
+    const paths = result[field];
+    if (!paths) continue;
+    for (const [k, v] of Object.entries(paths)) if (!v.length) delete paths[k];
+    if (!Object.keys(paths).length) delete result[field];
   }
   if (result.curves) {
     for (const channel of ["bones", "ik", "fk"] as const) {
@@ -515,6 +560,11 @@ function validateBones(p: Project, names: Set<string>, driven: Set<string>) {
     }
   }
   for (const [k, l] of Object.entries(p.rig ?? {})) {
+    if (l.depthLimits) {
+      range(l.depthLimits.upper, k + " upper tilt", -90, 90);
+      range(l.depthLimits.lower, k + " lower tilt", -90, 90);
+      range(l.depthLimits.flex, k + " spatial flex", 0);
+    }
     if (l.humanFacing && l.kind !== "arm") throw Error("Human arm limits require an arm: " + k);
     range(l.swing, k);
     range(l.flex, k, 0);
@@ -522,9 +572,10 @@ function validateBones(p: Project, names: Set<string>, driven: Set<string>) {
   }
   if (Object.keys(p.poses ?? {}).length > 128) throw Error("At most 128 saved poses");
   for (const pose of Object.values(p.poses ?? {}))
-    for (const group of ["bones", "ik", "fk", "ends", "roll"] as const)
+    for (const group of ["bones", "ik", "fk", "ends", "roll", "depth", "boneZ"] as const)
       for (const k of Object.keys(pose[group] ?? {}))
-        if (!(group === "bones" ? p.bones : p.rig)?.[k]) throw Error("Unknown pose channel " + k);
+        if (!(group === "bones" || group === "boneZ" ? p.bones : p.rig)?.[k])
+          throw Error("Unknown pose channel " + k);
   return bound;
 }
 
@@ -533,6 +584,16 @@ function validateKeys(p: Project, a: Animation, bound: Set<string>) {
   if (!keys) return;
   const n = a.durations.length;
   for (const l of bound) if (a.tracks[l]) throw Error("Use bone keys instead of tracks on bound layer " + l);
+  for (const field of ["depth", "boneZ"] as const)
+    for (const [k, path] of Object.entries(keys[field] ?? {})) {
+      if (field === "boneZ" && !p.bones?.[k]) throw Error("Unknown depth bone: " + k);
+      let prev = -1;
+      for (const [i] of path) {
+        if (!Number.isInteger(i) || i <= prev || i >= n)
+          throw Error("Depth keyframes must increase within clip: " + k);
+        prev = i;
+      }
+    }
   for (const group of ["bones", "ik", "fk"] as const)
     for (const [k, path] of Object.entries(keys[group] ?? {})) {
       if (!(group === "bones" ? p.bones : p.rig)?.[k]) throw Error("Unknown " + group + " channel: " + k);
@@ -706,6 +767,8 @@ export function validate(p: Project, load: (id: string) => Project) {
         throw Error("Roll requires one angle per frame for an active leg: " + k);
     }
     if (a.articulation) validateArticulation(p, a, active);
+    for (const k of Object.keys(a.keys?.depth ?? {}))
+      if (!active.has(k)) throw Error("Depth requires an active IK, FK or rest limb: " + k);
     for (const k of active) {
       const def = p.rig?.[k];
       if (!def) throw Error("Define the limb with rig before setting targets: " + k);
