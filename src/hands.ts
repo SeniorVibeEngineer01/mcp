@@ -115,7 +115,9 @@ export function articulationAt(a: Animation, key: string, frame: number): Contro
     };
     const t = a.posePlan.stage === "tween" && start !== end ? elapsed(frame) / elapsed(end.frame) : 0;
     const u = a.keys?.interpolation === "smooth" ? t * t * (3 - 2 * t) : t;
-    return blendControl(start, end, u, start.hand);
+    // Discrete pose choices switch at the authored frame, not halfway
+    // through an interpolated change in shoulder follow or reach.
+    return { ...blendControl(start, end, u, start.hand), bend: start.bend };
   }
   const result: Control = {};
   for (const mark of track) {

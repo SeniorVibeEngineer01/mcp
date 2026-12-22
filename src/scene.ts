@@ -1,6 +1,7 @@
 import { clip, type Actor, type Animation, type Project } from "./model.js";
 import { activeLimbs, joints, soleOffset, solve, tipPixels, type Anchors, type JointPose } from "./limbs.js";
 import { footContact } from "./motion.js";
+import { armReview } from "./arm-review.js";
 import type { Renderer } from "./render.js";
 
 function atTime(ms: number, timings: number[]) {
@@ -174,6 +175,16 @@ export function sceneAnalysis(renderer: Renderer, p: Project, key: string) {
   return a.actors.map((actor, index) => {
     const play = renderer.playback(a, actor);
     const { samples, sprite, ground, legs, continued, fit, cycles } = play;
+    const active = activeLimbs(sprite, clip(sprite, actor.animation));
+    const arms = [...active].some((k) => sprite.rig?.[k].kind === "arm")
+      ? armReview(
+          renderer,
+          sprite,
+          actor.animation,
+          samples.map(({ frame, anchors }) => joints(sprite, actor.animation, frame, anchors).limbs),
+          samples,
+        ).report
+      : undefined;
     const first = samples[0],
       last = samples.at(-1)!;
     const expected = renderer.frame(sprite, actor.animation, continued),
@@ -211,6 +222,9 @@ export function sceneAnalysis(renderer: Renderer, p: Project, key: string) {
       index,
       project: actor.project,
       animation: actor.animation,
+      ...(arms
+        ? { arms: { scope: "Self-occlusion within this actor, indexed by scene frame", ...arms } }
+        : {}),
       loop: {
         first: first.frame,
         last: last.frame,

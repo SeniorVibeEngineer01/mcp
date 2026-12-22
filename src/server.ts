@@ -716,7 +716,14 @@ function createServer() {
       const checked = selected(a).map((key) => {
         const inspection = inspectClip(r, p, key);
         const timeline = clip(p, key);
-        const frames = reviewFrames(key, timeline, inspection.data?.motion?.arms?.focus);
+        const arms = inspection.data?.motion?.arms;
+        const hidden = Object.values(arms?.handCoveredBy ?? {}).flatMap((by) =>
+          Object.values(by).map((indices) => indices[0]),
+        );
+        const sceneFocus = inspection.data?.scene?.flatMap((actor) => actor.arms?.focus ?? []) ?? [];
+        const frames = reviewFrames(key, timeline, [
+          ...new Set([...(arms?.focus ?? []), ...sceneFocus, ...hidden]),
+        ]);
         const sheets = inspection.signatures.skeleton ? [false, true] : [false];
         for (const skeleton of sheets)
           images.push(preview(r, p, key, frames, { scale: a.scale, skeleton }).image);

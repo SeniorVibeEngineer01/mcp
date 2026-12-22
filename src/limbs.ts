@@ -16,7 +16,7 @@ import {
   type Point,
   type Transform,
 } from "./bones.js";
-type Chain = Pick<Limb, "upper" | "lower" | "bend" | "swing" | "flex" | "softness">;
+type Chain = Pick<Limb, "upper" | "lower" | "bend" | "swing" | "flex" | "softness" | "humanFacing">;
 export type JointPose = {
   root: Point;
   socketRoot?: Point;
@@ -85,7 +85,7 @@ export function solve(root: Point, target: number[], def: Chain, parent = 0, exa
   if (def.swing || def.flex) {
     const raw = Math.atan2(-jx, jy) / rad - parent;
     const wrapped = ((((raw + 180) % 360) + 360) % 360) - 180;
-    const swing = wrapped === -180 && def.swing?.[1] === 180 ? 180 : wrapped;
+    const swing = wrapped === -180 && def.humanFacing === "left" && def.swing?.[1] === 180 ? 180 : wrapped;
     const flex = Math.acos(Math.max(-1, Math.min(1, (reach * reach - u * u - v * v) / (2 * u * v)))) / rad;
     const result = forward(root, [swing, flex, angle], def, parent);
     if (result.limited) return { ...result, fk: false, miss, ...original };

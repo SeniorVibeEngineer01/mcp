@@ -141,6 +141,22 @@ Die Bibliothek speichert die Steuerwerte als Kopien. Änderungen an einer benann
 - **Abrollen.** Setze `footRoll: true` in `gait` bei `walk` oder `run`. Eine breite, flache Sohle in `tip` macht Ferse, Sohle, Ballen und Zehen gut unterscheidbar. Für eigene Bewegungen nimmt `keys.roll` je Bein einen Winkel pro Bild von −75 bis 75 Grad, positiv im Uhrzeigersinn. `locks.x` bezieht sich auf den flachen Fuß.
 - **Bahnen prüfen.** `motion_trails` zeichnet mit `limbs: ["nearArm"]` und `points: ["joint","end"]` Ellenbogen und Handgelenk. `space` wählt `scene`, `torso` oder `parent`. Mit `torso` lässt sich der Bezugsknochen angeben. In Szenen mit mehreren Figuren ist `actor` der Index ab 0. Bis zu acht Bahnen inklusive `bones` sind möglich.
 
+### Ellenbogen und Gesicht
+
+Bei einer Figur im Profil nach rechts zeigen Ellenbogen meist nach links und Knie nach rechts. Für einen nach unten gerichteten Arm bedeutet das `bend: "left"`. Bei Blick nach links kehrt sich die Zuordnung um. Optional setzt `humanFacing: "right"` am Arm die Zeichenhilfe für `swing` auf −180° bis 75° und für `flex` auf 0° bis 155°. `"left"` spiegelt den Schulterbereich. Eigene Winkelgrenzen haben Vorrang.
+
+`review` und `analyze` melden in `motion.arms` hohe Ellenbogen relativ zu Schulter und Handgelenk, starke Beugung, überlappende Arme und verdeckte Gesichtspixel. Auf einer Ebene wie `head` oder `kopf` sucht der Server nach dunklen Einzelpixeln. `estimated` kennzeichnet die Schätzung. Gib mit `"eyes":[[23,15]]` auf einer beliebigen Gesichtsebene die genaue Position vor der Bewegung an. `"eyes":[]` schaltet die Erkennung dort aus. `handCoveredBy` nennt die Ebenen, die eine Hand fast vollständig verdecken. `scene[].arms` prüft jede Figur für sich und verwendet die Bildnummern der Szene.
+
+`balance_arms` vergleicht für ein bis zwei IK-Arme die Beugerichtungen über den gesamten Clip. Beispiel für eine Vorschau mit zusätzlicher Schulterbewegung beim Anheben der Hand
+
+```json
+{"project":"robo","animation":"point","arms":["nearArm"],"shoulder":1.5}
+```
+
+Variante 0 ist die aktuelle Bewegung. `recommended` verweist auf eine Variante, `blocked` nennt Ausschlussgründe. Prüfe neue Verdeckungen in `extraHands` und beide Bildtafeln. Mit `apply: true` übernimmt der Server die Empfehlung in die `articulation` des Clips. Handziele, Griffwinkel, andere Clips und das Rig bleiben gleich. Absichtliche Richtungswechsel und FK-Arme bleiben von der Automatik ausgenommen. Prüfe die Fassung nochmals mit `review`.
+
+In `animate.articulation` setzt `bend: null` die Richtung auf den Rig-Wert zurück. `shoulder` erlaubt für IK 0 bis 3 Pixel Mitbewegung. Der Wert 0 fixiert die Schulter am Rumpf. Bei einer verdeckten freien Hand kannst du deren IK-Bahn gezielt anpassen.
+
 ### Konturen und Licht
 
 - **Drehungen.** Aktiviere `rotation: "stable"` pro Ebene, optional mit Quellpixeln wie `protect: [[27,21]]`. Die Rundung berücksichtigt die ganze Schleife und schließt kleine Lücken in Strichen. `nearest` bleibt der Standard.

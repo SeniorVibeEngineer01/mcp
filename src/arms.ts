@@ -83,8 +83,10 @@ function checkVariant(p: Project, next: Project, key: string, before: Analysis, 
     if (hidden.length) extraHands[k] = hidden;
     const a = before.arms!.byArm[k],
       b = after.arms!.byArm[k];
-    if (b.clipped.count > a.clipped.count) blocked.add(k + ".clipped");
-    if (b.eye.count > a.eye.count) blocked.add(k + ".eye");
+    const newFrames = (issue: "clipped" | "eye") =>
+      b[issue].ranges.some(([start, end]) => !a[issue].ranges.some(([u, v]) => start >= u && end <= v));
+    if (newFrames("clipped")) blocked.add(k + ".clipped");
+    if (newFrames("eye")) blocked.add(k + ".eye");
   }
   for (const i of clip(p, key).durations.keys()) {
     const current = joints(p, key, i).limbs,
@@ -171,6 +173,7 @@ export function balanceArms(r: Renderer, p: Project, key: string, input: Options
     variants,
     recommended: bestIndex,
     faces: original.arms!.faces,
+    handCoveredBy: bestAnalysis.arms!.handCoveredBy,
     guidance: newHidden.length
       ? "Trade-off: extraHands lists new frames with less than 25% of a hand visible. Check these frames and adjust free-hand keys if needed."
       : "Check the selected poses and run review after saving.",

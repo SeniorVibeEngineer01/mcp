@@ -1,7 +1,7 @@
 import { rad, type Point } from "./bones.js";
 import { jointAngles } from "./correctives.js";
 import { projectLabels } from "./detail-track.js";
-import type { JointPose } from "./limbs.js";
+import type { Anchors, JointPose } from "./limbs.js";
 import type { Project } from "./model.js";
 import type { Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
@@ -50,7 +50,13 @@ const spans = (indices: number[]) => {
 
 // Reuse the ownership pass needed for hand visibility. Only pixels that an
 // arm actually covers in the final composite count, including on rotated faces.
-export function armReview(r: Renderer, p: Project, key: string, poses: Poses) {
+export function armReview(
+  r: Renderer,
+  p: Project,
+  key: string,
+  poses: Poses,
+  playback?: { frame: number; anchors?: Anchors }[],
+) {
   const names = [...poses[0].keys()].filter((k) => p.rig![k].kind === "arm");
   if (!names.length) return { owners: poses.map((_, i) => r.layerIds(p, key, i)) };
   const faces = new Set(
@@ -63,7 +69,22 @@ export function armReview(r: Renderer, p: Project, key: string, poses: Poses) {
   const marks = new Map<string, Marks>();
   const samples = new Map(names.map((k) => [k, [] as Sample[]]));
   const overlap: number[] = [];
+  const seen = new Map<number, number>();
+  const empty = new Uint8Array();
   const owners = poses.map((limbs, i) => {
+    const frame = playback?.[i].frame ?? i,
+      anchors = playback?.[i].anchors;
+    // Mirroring and translation do not change self-occlusion. Reuse an
+    // unpinned sprite frame when the same pose repeats on the scene clock.
+    if (playback && !anchors) {
+      const previous = seen.get(frame);
+      if (previous !== undefined) {
+        for (const rows of samples.values()) rows.push(rows[previous]);
+        if (overlap.includes(previous)) overlap.push(i);
+        return empty;
+      }
+      seen.set(frame, i);
+    }
     const masks: { mask: Raster; eyes: Point[] }[] = [];
     const occupied = names.length > 1 ? new Uint8Array(p.width * p.height) : undefined;
     let crossing = false;
@@ -81,27 +102,33 @@ export function armReview(r: Renderer, p: Project, key: string, poses: Poses) {
       const { flex } = jointAngles(pose);
       if (flex > 160) entry.flex = flex;
     }
-    const ids = r.layerIds(p, key, i, (l, source, project, placed) => {
-      if (faces.has(l.name) && !limbs.has(l.name)) {
-        if (!marks.has(l.name))
-          marks.set(l.name, { points: l.eyes ?? candidates(source), estimated: !l.eyes });
-        masks.push({ mask: projectLabels(source, project), eyes: marks.get(l.name)!.points });
-      }
-      const row = samples.get(l.name)?.[i];
-      if (!row || !limbs.get(l.name)) return;
-      const layer =
-        placed.angle || placed.x || placed.y || p.animations[key].action ? project(source) : source;
-      row.clipped = layer.clipped;
-      if (!occupied || crossing) return;
-      for (let j = 0; j < layer.data.length; j++)
-        if (layer.data[j]) {
-          if (occupied[j]) {
-            crossing = true;
-            break;
-          }
-          occupied[j] = 1;
+    const ids = r.layerIds(
+      p,
+      key,
+      frame,
+      (l, source, project, placed) => {
+        if (faces.has(l.name) && !limbs.has(l.name)) {
+          if (!marks.has(l.name))
+            marks.set(l.name, { points: l.eyes ?? candidates(source), estimated: !l.eyes });
+          masks.push({ mask: projectLabels(source, project), eyes: marks.get(l.name)!.points });
         }
-    });
+        const row = samples.get(l.name)?.[i];
+        if (!row || !limbs.get(l.name)) return;
+        const layer =
+          placed.angle || placed.x || placed.y || p.animations[key].action ? project(source) : source;
+        row.clipped = layer.clipped;
+        if (!occupied || crossing) return;
+        for (let j = 0; j < layer.data.length; j++)
+          if (layer.data[j]) {
+            if (occupied[j]) {
+              crossing = true;
+              break;
+            }
+            occupied[j] = 1;
+          }
+      },
+      anchors,
+    );
     if (crossing) overlap.push(i);
     for (const { mask, eyes } of masks) {
       for (let j = 0; j < ids.length; j++) {
@@ -116,7 +143,7 @@ export function armReview(r: Renderer, p: Project, key: string, poses: Poses) {
         if (!eyes.length || eyes.some(([u, v]) => Math.abs(x - u) <= 3 && Math.abs(y - v) <= 3)) row.face++;
       }
     }
-    return ids;
+    return playback ? empty : ids;
   });
   const severity = new Map<number, number>();
   const byArm = Object.fromEntries(

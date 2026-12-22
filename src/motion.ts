@@ -166,6 +166,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
     for (const [k, b] of s.bones) if (b.limited) (boneLimits[k] ??= []).push(i);
   });
   const { owners, report: arms } = armReview(renderer, p, key, poses);
+  const handCoveredBy: Record<string, Record<string, number[]>> = {};
   const supported = new Set<number>();
   const suggestions: { limb: string; frame: number; target: number[] }[] = [];
   const names = [...poses[0].keys()].filter((k) => !armsOnly || p.rig![k].kind === "arm");
@@ -204,15 +205,36 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
         visible = 0;
       const tip = pose.hand ? handPixels(def, pose.hand) : pose.foot ? footPixels(def, pose.foot) : flat;
       const hand = pose.hand ? new Set<number>() : undefined;
+      const covering = new Set<number>();
       for (const c of tip) {
         const tx = x + c.x,
           ty = y + c.y;
         if (!layer.get(tx, ty)) continue;
         drawn++;
         hand?.add(ty * p.width + tx);
-        if (owners[i][ty * p.width + tx] === id) visible++;
+        const owner = owners[i][ty * p.width + tx];
+        if (owner === id) visible++;
+        else covering.add(owner);
       }
-      if (visible * 4 < (hand ? tip.length : drawn)) occluded.push(i);
+      if (visible * 4 < (hand ? tip.length : drawn)) {
+        occluded.push(i);
+        if (def.kind === "arm") {
+          const by = (handCoveredBy[k] ??= {});
+          if (hand && drawn < tip.length) covering.add(0);
+          for (const owner of covering) {
+            const name =
+              p.layers[owner - 1]?.name ??
+              (owner === 81
+                ? "@effect"
+                : owner === 82
+                  ? "@overlay"
+                  : owner
+                    ? "@actor" + (owner - 65)
+                    : "@missing");
+            (by[name] ??= []).push(i);
+          }
+        }
+      }
       const prev = poses[(i + poses.length - 1) % poses.length].get(k);
       if (prev && turn(prev, pose) > Math.PI / 2) abrupt.push(i);
       // When the endpoint almost reaches the root, a single pixel may flip the entire pose.
@@ -306,7 +328,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
   });
   return {
     limbs: Object.fromEntries(result),
-    arms,
+    arms: arms && { ...arms, handCoveredBy },
     boneLimits: a.keys ? boneLimits : undefined,
     suggestions: suggestions.length ? suggestions : undefined,
     airborne:

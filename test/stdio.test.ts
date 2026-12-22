@@ -458,7 +458,16 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.deepEqual([...catalog], []);
   const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
   const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));
-  const actions = ["create_project", "rig", "gait", "animate", "save_pose", "save_pose", "animate"];
+  const actions = [
+    "create_project",
+    "rig",
+    "gait",
+    "animate",
+    "save_pose",
+    "save_pose",
+    "animate",
+    "balance_arms",
+  ];
   assert.equal(steps.length, actions.length);
   for (const [i, action] of actions.entries()) await call(action, steps[i]);
   const follow = await call("transition", {

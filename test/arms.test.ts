@@ -8,6 +8,8 @@ import { balanceArms } from "../src/arms.js";
 import { motion } from "../src/motion.js";
 import { Renderer } from "../src/render.js";
 import { inspectClip, reviewFrames, Reviews } from "../src/review.js";
+import { sceneAnalysis } from "../src/scene.js";
+import { articulationAt } from "../src/hands.js";
 
 function puppet() {
   const p = newProject({
@@ -65,6 +67,7 @@ test("A reachable grip can still hide the eye. Compare every frame and keep the 
   assert.deepEqual(m.arms!.byArm.arm.eye, { count: 2, ranges: [[0, 1]] });
   assert.deepEqual(m.arms!.byArm.arm.highElbow.ranges, [[1, 2]]);
   assert.deepEqual(m.limbs.arm.grip, []);
+  assert.deepEqual(m.arms!.handCoveredBy.arm.lamp, [0, 1, 2]);
   assert.deepEqual(m.limbs.arm.unreachable, []);
   const { best, data } = balanceArms(r, p, "lift", { shoulder: 2 });
   assert.deepEqual(p, copy);
@@ -82,6 +85,50 @@ test("A reachable grip can still hide the eye. Compare every frame and keep the 
     assert.deepEqual(r.frame(p, "lift", i, "lamp").data, r.frame(best, "lift", i, "lamp").data);
   }
   assert.equal(balanceArms(r, best, "lift", { shoulder: 2 }).best, best);
+});
+
+test("A reflected actor reports self-occlusion at scene times including repeated and offset frames", () => {
+  const p = puppet(),
+    r = new Renderer(() => p);
+  const scene = newProject({ id: "yard", width: 64, height: 64, layers: [], palette: {} });
+  animate(scene, "night", {
+    durations: Array(8).fill(40),
+    actors: [{ project: p.id, animation: "lift", offsetMs: 80, x: 1, y: 3, flip: true }],
+  });
+  const arms = sceneAnalysis(r, scene, "night")![0].arms!;
+  assert.deepEqual(arms.byArm.arm.eye.ranges, [
+    [0, 1],
+    [4, 7],
+  ]);
+  assert.ok(arms.focus[0] < 2 || arms.focus[0] >= 4);
+  assert.deepEqual(arms.byArm.arm.highElbow.ranges, [
+    [0, 3],
+    [6, 7],
+  ]);
+});
+
+test("Pose plans hold a discrete elbow choice while interpolating the shoulder", () => {
+  const p = puppet(),
+    a = p.animations.lift;
+  a.durations = Array(8).fill(80);
+  a.articulation = {
+    arm: [
+      { frame: 0, bend: "right", shoulder: 0, upper: 1, lower: 1 },
+      { frame: 4, bend: "left", shoulder: 2, upper: 1, lower: 1 },
+    ],
+  };
+  a.posePlan = {
+    stage: "tween",
+    main: [
+      { frame: 0, pose: "a" },
+      { frame: 4, pose: "b" },
+    ],
+    breakdowns: [],
+  };
+  assert.equal(articulationAt(a, "arm", 3).bend, "right");
+  assert.equal(articulationAt(a, "arm", 3).shoulder, 1.5);
+  assert.equal(articulationAt(a, "arm", 7).bend, "left");
+  assert.throws(() => balanceArms(new Renderer(() => p), p, "lift"), /authored elbow/);
 });
 
 test("Face probes follow the painted head, top owner and cels, even when the ink is identical", () => {
