@@ -417,6 +417,23 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     (await call("inspect", { project: "bote", animation: "gehen" })).data.timeline.keys.bones.scarf.length,
     12,
   );
+  await call("model_sheet", {
+    project: "pet",
+    sheet: "turn",
+    views: [
+      { direction: "left", animation: "swim" },
+      { direction: "right", animation: "swim", flip: true },
+    ],
+  });
+  const viewed = await call("model_sheet", {
+    project: "pet",
+    sheet: "turn",
+    phases: [0, 0.5],
+    exportSheet: true,
+  });
+  assert.equal(viewed.image.type, "image");
+  assert.equal(viewed.data.rows.length, 2);
+  assert.ok(existsSync(join(viewed.data.path, "model.png")));
   assert.deepEqual([...catalog], []);
   const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
   const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));

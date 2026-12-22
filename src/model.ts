@@ -3,6 +3,7 @@ import { subpixel, validateSubpixel } from "./subpixel.js";
 import { paint, Raster } from "./pixels.js";
 import { drawings, placements, validateDrawings } from "./drawings.js";
 import { actionState, validateAction } from "./action.js";
+import { sheets, resolveViews } from "./views.js";
 import { validateArticulation, validateHands } from "./hands.js";
 
 import { name, id, coord, size, point, palette, commands, index } from "./fields.js";
@@ -81,6 +82,17 @@ export const keys = z.strictObject({
 });
 const channels = z.record(name, z.array(coord).min(2).max(3));
 const savedPose = z.strictObject({
+  articulation: z
+    .record(
+      name,
+      z.strictObject({
+        hand: name.nullable().optional(),
+        angle: coord.optional(),
+        upper: z.number().min(0.1).max(1).optional(),
+        lower: z.number().min(0.1).max(1).optional(),
+      }),
+    )
+    .optional(),
   roll: z.record(name, z.int().min(-75).max(75)).optional(),
   bones: channels,
   ik: channels,
@@ -291,6 +303,7 @@ const animation = z.strictObject({
   keys: keys.optional(),
 });
 export const projectSchema = z.strictObject({
+  sheets: sheets.optional(),
   drawings: drawings.optional(),
   placements: placements.optional(),
   version: z.literal(1),
@@ -568,6 +581,8 @@ function validateEffects(p: Project, a: Animation, load: (id: string) => Project
 export function validate(p: Project, load: (id: string) => Project) {
   const names = new Set(p.layers.map((l) => l.name));
   if (names.size !== p.layers.length) throw Error("Duplicate layer name");
+  if (Object.keys(p.sheets ?? {}).length > 32) throw Error("At most 32 model sheets");
+  for (const rows of Object.values(p.sheets ?? {})) resolveViews(p, rows, load);
   if (p.drawings || p.placements) validateDrawings(p, load, names);
   if (Object.keys(p.animations).length > 32 || !p.animations.base)
     throw Error("Expected base and at most 32 animations");

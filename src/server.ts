@@ -11,6 +11,7 @@ import { drawingOptions, editDrawings } from "./drawings.js";
 import { actionOptions, applyAction } from "./action.js";
 import { springOptions, bakeSpring } from "./spring.js";
 import { detailOptions, checkDetails } from "./details.js";
+import { sheetOptions, useSheet } from "./sheets.js";
 import { Store } from "./store.js";
 import { compareClips } from "./compare.js";
 import {
@@ -66,6 +67,7 @@ function summary(p: Project) {
     poses: p.poses && Object.keys(p.poses),
     drawings: p.drawings && Object.keys(p.drawings),
     placements: p.placements?.length,
+    modelSheets: p.sheets && Object.keys(p.sheets),
   };
 }
 type Response = { data: unknown; images?: Buffer[] };
@@ -196,6 +198,12 @@ function createServer() {
       });
       return { data };
     },
+  );
+  tool(
+    "model_sheet",
+    "Compare and save 2 to 12 directions of a character. Draw each view in a named clip or another sprite first. One row per view, columns at common time phases. Use flip for mirrored directions, anchors for ground alignment, guides for proportions. Omit views to revisit. exportSheet writes clean PNG and JSON.",
+    { project: id, ...sheetOptions.shape },
+    ({ project, ...input }) => useSheet(store, project, input),
   );
   tool(
     "rig",
@@ -541,6 +549,7 @@ function createServer() {
           rig: p.rig,
           bones: p.bones,
           library: p.poses,
+          sheets: p.sheets,
           drawingSources: a.allLayers ? p.drawings : undefined,
           instances: a.allLayers ? p.placements : p.placements?.filter((i) => i.layer === a.layer),
           pivots: p.layers.map((l) => l.pivot ?? null),
