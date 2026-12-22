@@ -8,6 +8,15 @@ import { applySubpixel } from "./subpixel.js";
 import { correctLimb } from "./correctives.js";
 import { drawEffects } from "./vfx.js";
 
+// An inspection can project a labelled mask through the very same transforms
+// as a painted layer, even when two overlapping layers use the same color.
+export type LayerTrace = (
+  layer: Layer,
+  source: Raster,
+  project: (source: Raster) => Raster,
+  placed: { pivot: [number, number]; x: number; y: number; angle: number },
+) => void;
+
 // Caches only live for one request so external sprite edits appear on the next preview.
 export class Renderer {
   private layers = new Map<Layer, Raster>();
@@ -92,12 +101,14 @@ export class Renderer {
     nested = false,
     owners?: Uint8Array,
     anchors?: Anchors,
+    trace?: LayerTrace,
   ): Raster {
     const a = clip(p, key);
     if (!Number.isInteger(i) || i < 0 || i >= a.durations.length) throw Error("Frame out of bounds " + i);
     if (nested && a.actors?.length) throw Error("Nested scenes are not supported");
     if (solo && !p.layers.some((l) => l.name === solo)) throw Error("Unknown layer " + solo);
     const img = new Raster(p.width, p.height, owners);
+    if (trace && owners) img.owner = 81;
     const rig = joints(p, key, i, anchors);
     if (!solo && a.effects?.length) drawEffects(this, img, p, key, i, rig, "back");
     for (const [id, l] of p.layers.entries()) {
@@ -136,16 +147,24 @@ export class Renderer {
           : pose;
       const before = img.clipped;
       if (owners) img.owner = id + 1;
-      if (angle && l.rotation === "stable")
-        img.blit(this.rotation(p, key, l).rotate(layer, i, pivot, x, y, l.protect), 0, 0);
-      else if (angle) img.blit(layer.rotated(angle, pivot, x, y), 0, 0);
+      const project = (source: Raster) => {
+        if (angle && l.rotation === "stable")
+          return this.rotation(p, key, l).rotate(source, i, pivot, x, y, l.protect);
+        if (angle) return source.rotated(angle, pivot, x, y);
+        const placed = new Raster(p.width, p.height);
+        placed.blit(source, x, y);
+        return placed;
+      };
+      trace?.(l, layer, project, { pivot, x, y, angle });
+      if (angle) img.blit(project(layer), 0, 0);
       else img.blit(layer, x, y);
       if (img.clipped > before) img.clippedSources.add(p.id + "/" + l.name);
     }
     if (solo) return img;
-    img.owner = 0;
+    img.owner = trace && owners ? 81 : 0;
     if (a.effects?.length) drawEffects(this, img, p, key, i, rig, "middle");
-    for (const actor of a.actors ?? []) {
+    for (const [actorIndex, actor] of (a.actors ?? []).entries()) {
+      if (trace && owners) img.owner = 65 + actorIndex;
       const { sprite, samples } = this.playback(a, actor);
       const { frame: n, x, y, anchors: locks } = samples[i];
       const k = [sprite.id, actor.animation, n].join("/");
@@ -162,7 +181,9 @@ export class Renderer {
       for (const source of frame.clippedSources) img.clippedSources.add(source);
       if (img.clipped > before + frame.clipped) img.clippedSources.add("actor/" + actor.project);
     }
+    if (trace && owners) img.owner = 81;
     if (a.effects?.length) drawEffects(this, img, p, key, i, rig, "front");
+    if (trace && owners) img.owner = 82;
     const before = img.clipped;
     paint(img, p.palette, a.cels[i] ?? []);
     if (img.clipped > before) img.clippedSources.add(p.id + "/@overlay");
