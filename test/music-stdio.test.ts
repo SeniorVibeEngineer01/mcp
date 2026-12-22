@@ -80,6 +80,16 @@ test("Music MCP imports an editor document, protects project files and delivers 
   writeFileSync(source, JSON.stringify({ ...farmDemo, music_style: "chip" }));
   fromStudio(first.outputs.project);
   assert.ok(readFileSync(output).equals(readFileSync(first.outputs.audio)));
+  rmSync(output);
+  fromStudio(first.outputs.project, "--sfx");
+  const withEffects = readFileSync(output);
+  assert.equal(withEffects.length, 672000 * 4 + 44);
+  assert.ok(!withEffects.equals(readFileSync(first.outputs.audio)));
+  rmSync(output);
+  writeFileSync(source, JSON.stringify({ ...farmDemo, music_style: "off" }));
+  fromStudio("--sfx");
+  assert.equal(readFileSync(output).length, withEffects.length);
+  assert.ok(!readFileSync(output).equals(withEffects));
   for (const part of parts) assert.equal(readFileSync(first.outputs[part]).length, 672000 * 4 + 44);
   const originalNotes = (await call("inspect", { project, part: "melody" })).notes;
   await call("edit", { project, settings: { overrides: { melody: [{ ...originalNotes[0], midi: 63 }] } } });

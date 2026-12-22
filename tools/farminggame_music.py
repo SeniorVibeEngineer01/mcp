@@ -11,7 +11,7 @@ import threading
 ENGINE = Path(__file__).resolve().parents[1] / "dist" / "src" / "music"
 
 
-def register(game):
+def register(game, sfx=False):
     """Create a project-scoped configuration, keeping existing Codex settings intact."""
     folder = game / ".codex"
     folder.mkdir(exist_ok=True)
@@ -19,6 +19,10 @@ def register(game):
     args = [str(ENGINE / "server.js"), str(game / "soundtracks")]
     block = ('[mcp_servers.music]\ncommand = "node"\nargs = ' +
              json.dumps(args, ensure_ascii=False) + '\ntool_timeout_sec = 120\n')
+    if sfx:
+        args = [str(ENGINE.parent / "sfx" / "server.js"), str(game / "sounds"), str(game / "art" / "pixelart")]
+        block += ('\n[mcp_servers.sfx]\ncommand = "node"\nargs = ' +
+                  json.dumps(args, ensure_ascii=False) + '\ntool_timeout_sec = 120\n')
     if target.exists():
         if block in target.read_text(encoding="utf-8"):
             print(target)
@@ -29,9 +33,9 @@ def register(game):
     print(target)
 
 
-def connect(studio, node, score):
+def connect(studio, node, score, sfx=False):
     def render_music(project, output, cancel):
-        if project.get("music_style", "off") == "off":
+        if project.get("music_style", "off") == "off" and not sfx:
             return False
         output = Path(output).resolve()
         with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -41,6 +45,8 @@ def connect(studio, node, score):
             args = [node, ENGINE / "studio.js", source, track]
             if score:
                 args.append(score)
+            if sfx:
+                args.append("--sfx")
             studio.run_process(args, tmp, cancel)
             if cancel.is_set():
                 raise studio.Cancelled()
@@ -55,6 +61,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path, help="FarmingGame checkout")
     parser.add_argument("--score", type=Path, help="Use an exported music project.json of the same duration")
+    parser.add_argument("--sfx", action="store_true", help="Add synchronized sound effects, also with music off")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--register", action="store_true", help="Register music in the game's .codex folder")
     mode.add_argument("--render", nargs=2, metavar=("DEVLOG_JSON", "NEW_WAV"), type=Path)
@@ -66,12 +73,12 @@ def main():
     if not node or not (ENGINE / "studio.js").is_file():
         parser.error("Node.js installieren und im MCP-Projekt npm run build ausführen.")
     if args.register:
-        register(args.game.resolve())
+        register(args.game.resolve(), args.sfx)
         return
     sys.path.insert(0, str(editor))
     import studio
 
-    connect(studio, node, args.score.resolve() if args.score else None)
+    connect(studio, node, args.score.resolve() if args.score else None, args.sfx)
     if args.render:
         source, track = args.render
         project = json.loads(source.read_text(encoding="utf-8-sig"))
