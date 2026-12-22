@@ -14,16 +14,20 @@ import { limbPrompt, limbTasks, verifyMotion } from "./limbs.js";
 import { writeGallery, study, gallery } from "./gallery.js";
 import { boneTasks, boneInstructions, verifyBones } from "./bones.js";
 import { musicPrompt, verifyMusic } from "./music.js";
+import { effectsPrompt, verifyEffects } from "./effects.js";
 const limbSuite = process.argv.includes("--limbs");
 const boneSuite = process.argv.includes("--bones");
 const musicSuite = process.argv.includes("--music");
-if ([limbSuite, boneSuite, musicSuite].filter(Boolean).length > 1) throw Error("Choose one test suite");
+const automatic = process.argv.includes("--effects-auto");
+const effectsSuite = automatic || process.argv.includes("--effects");
+if ([limbSuite, boneSuite, musicSuite, effectsSuite].filter(Boolean).length > 1)
+  throw Error("Choose one test suite");
 const articulated = limbSuite || boneSuite;
-const tasks = musicSuite ? [] : boneSuite ? boneTasks : limbSuite ? limbTasks : standardTasks;
+const tasks = musicSuite || effectsSuite ? [] : boneSuite ? boneTasks : limbSuite ? limbTasks : standardTasks;
 const [runName, sourceRun] = process.argv
   .slice(2)
-  .filter((s) => !["--limbs", "--bones", "--music"].includes(s));
-if (musicSuite && sourceRun) throw Error("Music tests always start with an empty store");
+  .filter((s) => !["--limbs", "--bones", "--music", "--effects", "--effects-auto"].includes(s));
+if ((musicSuite || effectsSuite) && sourceRun) throw Error("Audio tests always start with an empty store");
 
 const model = "gpt-6.2-sol",
   effort = "medium";
@@ -38,15 +42,12 @@ if (existsSync(dir))
 const store = new Store(join(dir, musicSuite ? "soundtracks" : "artwork"));
 const service = musicSuite ? "music" : "pixelart";
 const callsPath = join(store.root, "calls.jsonl");
-const settings = {
-  command: process.execPath,
-  args: [resolve(musicSuite ? "dist/src/music/server.js" : "dist/src/server.js"), store.root, "--trace"],
-};
-const toml =
+const soundRoot = join(dir, "sounds");
+const config = (entry: string, ...roots: string[]) =>
   "{command=" +
-  JSON.stringify(settings.command) +
+  JSON.stringify(process.execPath) +
   ",args=" +
-  JSON.stringify(settings.args) +
+  JSON.stringify([resolve(entry), ...roots, "--trace"]) +
   ',required=true,default_tools_approval_mode="approve",startup_timeout_sec=30}';
 const args = [
   "exec",
@@ -56,7 +57,13 @@ const args = [
   "model_reasoning_effort=" + effort,
   "--ignore-user-config",
   "-c",
-  "mcp_servers." + service + "=" + toml,
+  "mcp_servers." +
+    service +
+    "=" +
+    config(musicSuite ? "dist/src/music/server.js" : "dist/src/server.js", store.root),
+  ...(effectsSuite
+    ? ["-c", "mcp_servers.sfx=" + config("dist/src/sfx/server.js", soundRoot, store.root)]
+    : []),
   "--sandbox",
   "read-only",
   "--no-subagents",
@@ -76,9 +83,9 @@ type Call = {
   skeleton?: boolean;
   result?: { path: string; animation: string; reviewed: boolean }[];
 };
-function calls(): Call[] {
-  return existsSync(callsPath)
-    ? readFileSync(callsPath, "utf8")
+function calls(path = callsPath): Call[] {
+  return existsSync(path)
+    ? readFileSync(path, "utf8")
         .trim()
         .split(/\r?\n/)
         .filter(Boolean)
@@ -112,8 +119,8 @@ async function execute(prompt: string) {
     if (ev.type === "item.completed") {
       const item = ev.item;
       if (item.type === "agent_message") answer = item.text;
-      if (item.type === "mcp_tool_call" && item.server !== service) unexpected = true;
-      if (item.type === "mcp_tool_call" && item.server === service) {
+      if (item.type === "mcp_tool_call") {
+        if (item.server !== service && !(effectsSuite && item.server === "sfx")) unexpected = true;
         tools++;
         const message = item.error?.message ?? item.result?.content?.[0]?.text ?? "";
         if (item.status === "failed" || item.result?.isError || message.startsWith("Input validation error"))
@@ -279,19 +286,35 @@ json(join(dir, "run.json"), {
   limbSuite,
   boneSuite,
   musicSuite,
+  effectsSuite,
+  automatic,
   resumedFrom: sourceRun,
   started: new Date(),
 });
-if (musicSuite) {
-  writeFileSync(join(dir, "prompt.txt"), musicPrompt);
+if (musicSuite || effectsSuite) {
+  const prompt = effectsSuite
+    ? effectsPrompt +
+      (automatic
+        ? " Verwende für Regen, Feuer und Spritzwasser die visuellen Effekte von pixelart. Lass sfx die Geräusche automatisch aus der Animation ableiten."
+        : "")
+    : musicPrompt;
+  writeFileSync(join(dir, "prompt.txt"), prompt);
   const start = performance.now();
-  const result = await execute(musicPrompt);
+  const result = await execute(prompt);
   const elapsedMs = Math.round(performance.now() - start);
-  const log = calls();
-  const serverMs = log.reduce((sum, c) => sum + c.elapsedMs, 0);
+  const log = calls(),
+    soundLog = effectsSuite ? calls(join(soundRoot, "calls.jsonl")) : [];
+  const serverMs = [...log, ...soundLog].reduce((sum, c) => sum + c.elapsedMs, 0);
   json(join(dir, "metrics.json"), { model, effort, elapsedMs, serverMs, ...result });
-  check.ok(result.cliToolEvents > 0, "No music tool calls");
-  const report = verifyMusic(store.root);
+  check.ok(result.cliToolEvents > 0, "No MCP calls");
+  const report = effectsSuite
+    ? verifyEffects(
+        soundRoot,
+        store.root,
+        log.filter((c) => c.tool === "export" && !c.error).flatMap((c) => c.result ?? []),
+        automatic,
+      )
+    : verifyMusic(store.root);
   json(join(dir, "verified.json"), report);
   console.log(elapsedMs + " ms", result.cliToolEvents + " tool calls", result.usage, report);
 }
