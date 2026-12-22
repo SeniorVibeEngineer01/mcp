@@ -7,6 +7,51 @@ import { rgba } from "../src/pixels.js";
 import { inspectClip, Reviews } from "../src/review.js";
 import { applyAction } from "../src/action.js";
 import { synchronize } from "../src/sfx/sync.js";
+import { transition } from "../src/transition.js";
+import { checkDetails } from "../src/details.js";
+
+test("linked drawings survive cuts and supply pixels for automatic detail tracking", () => {
+  const p = project("fox"),
+    load = () => p;
+  for (const key of ["walk", "wave"]) animate(p, key, { durations: [80, 80, 80, 80] });
+  editDrawings(
+    p,
+    drawingOptions.parse({
+      define: {
+        face: { width: 3, height: 3, ops: ["grid 0 0 AAA/ABA/AAA"], palette: { A: "101010", B: "ffffff" } },
+      },
+      place: [
+        { id: "walkEye", layer: "eye", animation: "walk", drawing: ["face", false], at: [1, 1] },
+        { id: "waveEye", layer: "eye", animation: "wave", drawing: "face", at: [4, 1], start: 1 },
+      ],
+    }),
+    load,
+  );
+  transition(p, "both", {
+    from: "walk",
+    to: "wave",
+    fromFrame: 2,
+    toFrame: 1,
+    frames: 2,
+    ms: 60,
+    loop: false,
+  });
+  validate(p, load);
+  const r = new Renderer(load);
+  for (const [out, source, frame] of [
+    [0, "walk", 0],
+    [1, "walk", 1],
+    [2, "walk", 2],
+    [5, "wave", 1],
+    [6, "wave", 2],
+  ] as const)
+    assert.deepEqual(r.frame(p, "both", out).data, r.frame(p, source, frame).data);
+  assert.ok(r.frame(p, "both", 3).get(2, 2));
+  assert.ok(r.frame(p, "both", 4).get(5, 2));
+  const report = checkDetails(r, p, "walk", { auto: true, crops: false });
+  assert.deepEqual(report.data.details[0].at, [2, 2]);
+  assert.equal(report.data.details[0].counts.visible, 2);
+});
 
 const project = (id: string) =>
   newProject({ id, width: 10, height: 8, palette: { A: "ff0000" }, layers: [{ name: "eye", ops: [] }] });

@@ -107,7 +107,12 @@ export function transition(p: Project, key: string, options: Options) {
   const keys: Keys = {};
   if (keyed) out.keys = keys;
   const nearest = ({ left, right, t }: Moment) => (t < 0.5 ? left : right);
-  if (p.layers.some((l) => l.onlyIn?.length))
+  if (p.placements?.length)
+    out.drawingFrames = timeline.map((m) => {
+      const v = nearest(m);
+      return v.a.drawingFrames?.[v.i] ?? v.i;
+    });
+  if (p.placements?.length || p.layers.some((l) => l.onlyIn?.length))
     out.layerSources = timeline.map((m) => {
       const v = nearest(m);
       return v.a.layerSources?.[v.i] ?? v.key;

@@ -21,7 +21,16 @@ export function validateHands(p: Project, key: string, def: Limb) {
   for (const [name, drawing] of poses) {
     const { rows, x, y } = grid(drawing);
     if (rows.length > 31 || rows.some((row) => row.length > 31 || row.length !== rows[0].length))
-      throw Error("Hand needs equal rows up to 31x31: " + name);
+      throw Error(
+        "Hand needs equal rows up to 31x31: " +
+          name +
+          ". Row widths: " +
+          rows
+            .map((r) => r.length)
+            .slice(0, 31)
+            .join(", ") +
+          ". Use . to pad transparent pixels.",
+      );
     if (x < 0 || y < 0 || x >= rows[0].length || y >= rows.length)
       throw Error("Hand pivot outside drawing: " + name);
     if (!/[A-Za-z0-9]/.test(drawing.grid)) throw Error("Empty hand drawing: " + name);

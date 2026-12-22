@@ -150,10 +150,17 @@ export class DrawingCache {
   constructor(private load: Load) {}
   stamp(p: Project, key: string, layer: string, i: number, img: Raster) {
     let out = img;
+    // Keep an exposure on its source frame across a cut or a change in clip length.
+    const a = p.animations[key];
+    const sourceFrame = a.drawingFrames?.[i];
     for (const item of p.placements ?? []) {
-      if (item.layer !== layer || (item.animation && item.animation !== key)) continue;
-      const f = i - (item.start ?? 0);
-      if (f < 0 || i > (item.end ?? Infinity)) continue;
+      if (item.layer !== layer) continue;
+      const local = item.animation === key;
+      if (item.animation && !local && (sourceFrame === undefined || item.animation !== a.layerSources?.[i]))
+        continue;
+      const at = local ? i : (sourceFrame ?? i);
+      const f = at - (item.start ?? 0);
+      if (f < 0 || at > (item.end ?? Infinity)) continue;
       const seq = sequence(item),
         k = seq[Math.floor(f / (item.hold ?? 1)) % seq.length];
       if (!k) continue;

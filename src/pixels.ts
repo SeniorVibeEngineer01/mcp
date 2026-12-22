@@ -190,6 +190,10 @@ export function paint(img: Raster, palette: Palette, commands: string[]) {
         }
       return;
     }
+    if (!["dot", "line", "poly", "box", "oval"].includes(op))
+      throw Error(
+        "Unknown command " + op.slice(0, 30) + ". Separate tokens with spaces, e.g. grid 2 4 .A./AAA",
+      );
     const c = color(a.shift()!);
     const nums = a.map(integer);
     if (op === "box" || op === "oval") {

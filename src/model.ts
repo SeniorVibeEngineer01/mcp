@@ -115,7 +115,10 @@ const handDrawing = z.strictObject({
       "Default lower follows the forearm from down. angle follows the prop angle. fixed stays upright.",
     ),
 });
-const fraction = z.number().min(0.1).max(1);
+const fraction = z
+  .number()
+  .min(0.1)
+  .max(1, "Use a length factor from 0.1 to 1, e.g. 0.8 for 80% of the segment length");
 export const articulation = z
   .record(
     name,
@@ -296,6 +299,7 @@ const animation = z.strictObject({
   effects: effects.optional(),
   durations: z.array(duration).min(1).max(180),
   layerSources: z.array(name).min(1).max(180).optional(),
+  drawingFrames: z.array(index).min(1).max(180).optional(),
   tracks,
   cels,
   layerCels: layerCels.optional(),
@@ -371,6 +375,7 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
   if (!durations) throw Error("Set frame count or durations for a new animation");
   const actors = patch.actors ?? prev?.actors;
   const layerSources = patch.layerSources ?? prev?.layerSources;
+  const drawingFrames = patch.drawingFrames ?? prev?.drawingFrames;
   const ground = patch.ground ?? prev?.ground;
   const targets = { ...prev?.targets, ...patch.targets };
   const controls = { ...prev?.articulation, ...patch.articulation };
@@ -411,6 +416,7 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
     cels: { ...prev?.cels, ...patch.cels },
     ...(actors ? { actors } : {}),
     ...(layerSources ? { layerSources } : {}),
+    ...(drawingFrames ? { drawingFrames } : {}),
     ...(ground ? { ground } : {}),
     ...(keyed ? { keys: keyed } : {}),
     ...(Object.keys(targets).length ? { targets } : {}),
@@ -640,7 +646,10 @@ export function validate(p: Project, load: (id: string) => Project) {
     if (a.action) validateAction(p, key);
     if (a.lights) validateLights(a);
     const n = a.durations.length;
-    if (a.layerSources && a.layerSources.length !== n)
+    if (
+      (a.layerSources && a.layerSources.length !== n) ||
+      (a.drawingFrames && (!a.layerSources || a.drawingFrames.length !== n))
+    )
       throw Error("Keep the transition length or regenerate it");
     if (a.ground && a.ground.y >= p.height) throw Error("Ground must be inside the canvas");
     validateKeys(p, a, bound);

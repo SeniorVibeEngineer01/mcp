@@ -36,6 +36,7 @@ test("region edits use a snapshot and integer rotation respects the pivot", () =
 });
 
 test("invalid commands fail and clipping is counted", () => {
+  assert.throws(() => draw("grid144...A../.A.."), /Separate tokens with spaces/);
   assert.throws(() => draw("dot Z 2 2"), /Unknown color/);
   assert.throws(() => draw("rep 10 1 0 rep 5 0 1 dot A 0 0"), /Invalid/);
   assert.throws(() => draw("box A 1 2 4"), /Invalid/);

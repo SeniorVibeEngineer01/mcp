@@ -1,7 +1,7 @@
 import type { Point } from "./bones.js";
 import { clip, included, type Project } from "./model.js";
 import type { Renderer, LayerTrace } from "./render.js";
-import { paint, Raster } from "./pixels.js";
+import { Raster } from "./pixels.js";
 
 export type Detail = { name: string; layer: string; at: Point; actor?: number; ignore?: number[] };
 export type Target = Detail & { source: "requested" | "protect" | "contrast" };
@@ -106,16 +106,16 @@ export function detailTargets(
           source,
         });
         for (const at of l.protect ?? []) append(atPoint(at, "protect"));
-        if (
-          !detect ||
-          !l.ops.length ||
-          s.p.rig?.[l.name] ||
-          l.visible === false ||
-          !source.durations.some((_, i) => included(l, s.key, source, i))
-        )
-          continue;
-        const image = paint(new Raster(s.p.width, s.p.height), s.p.palette, l.ops);
-        for (const { at, score } of accents(image)) extra.push({ target: atPoint(at, "contrast"), score });
+        if (!detect || s.p.rig?.[l.name] || l.visible === false) continue;
+        const path = source.tracks[l.name];
+        const first = source.durations.findIndex(
+          (_, i) => included(l, s.key, source, i) && (!path || path[i % path.length] !== false),
+        );
+        if (first < 0) continue;
+        // Inspect the composed source, including linked drawings and the current cel.
+        r.frame(s.p, s.key, first, l.name, false, undefined, undefined, (_, image) => {
+          for (const { at, score } of accents(image)) extra.push({ target: atPoint(at, "contrast"), score });
+        });
       }
     }
     for (const { target } of extra.sort((a, b) => b.score - a.score)) append(target);
