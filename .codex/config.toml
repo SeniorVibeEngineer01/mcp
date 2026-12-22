@@ -9,3 +9,9 @@ command = "node"
 args = ["dist/src/music/server.js"]
 startup_timeout_sec = 20
 tool_timeout_sec = 120
+
+[mcp_servers.sfx]
+command = "node"
+args = ["dist/src/sfx/server.js"]
+startup_timeout_sec = 20
+tool_timeout_sec = 120

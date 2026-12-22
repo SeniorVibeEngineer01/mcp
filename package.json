@@ -11,6 +11,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/server.js",
     "start:music": "node dist/src/music/server.js",
+    "start:sfx": "node dist/src/sfx/server.js",
     "test": "npm run build && cd dist && node --test",
     "format:check": "prettier --check src test bench",
     "test:codex": "npm run build && node dist/bench/run.js",

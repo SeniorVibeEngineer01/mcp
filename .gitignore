@@ -2,5 +2,6 @@ node_modules/
 dist/
 artwork/
 soundtracks/
+sounds/
 runs/
 *.tsbuildinfo
