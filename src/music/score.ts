@@ -125,6 +125,7 @@ export function compose(p: Score) {
   let previous = [55, 60, 64];
   const bars = Math.ceil(total / bar - 1e-9);
   const voicings: number[][] = [];
+  let lastLead = 74;
   for (let b = 0; b < bars; b++) {
     const start = b * bar,
       degree = harmony(start);
@@ -251,7 +252,13 @@ export function compose(p: Score) {
           )[0];
         }
       }
-      const midi = range(pitch(d) + 12, 65, voice === "ocarina" ? 83 : 85);
+      // Choose a register for the line, not a hard octave boundary within the hook.
+      const desired = pitch(d) + (tonic < 63 ? 12 : 0);
+      const cost = (note: number) => Math.abs(note - desired) + 0.79 * Math.abs(note - lastLead);
+      const midi = [desired, desired + 12, desired - 12, desired + 24, desired - 24]
+        .filter((n) => n >= (voice === "ocarina" ? 65 : 60) && n <= 86)
+        .sort((a, b) => cost(a) - cost(b))[0];
+      lastLead = midi;
       const sustain = voice === "ocarina" ? 0.91 : chip ? 0.71 : 1.14;
       const len = Math.min((next - rhythm[j]) * beat * sustain, beat * 1.58, ending - t);
       add("melody", voice, t, midi, len, j === 0 ? 0.73 : j % 2 ? 0.47 : 0.58, 0.08, j ? 7 : 0);
@@ -271,7 +278,15 @@ export function compose(p: Score) {
     const bell = chip ? "pulse" : "bell";
     if (cue.kind === "resolve" && t === ending) continue;
     const base = range(pitch(d), 60, 71);
-    hit(t, cue.kind, chip ? "triangle" : cue.kind === "camp" ? "strumstick" : "marimba", base + 7, 280, 0.4);
+    const fifth = pitch(d + 4) - pitch(d);
+    hit(
+      t,
+      cue.kind,
+      chip ? "triangle" : cue.kind === "camp" ? "strumstick" : "marimba",
+      base + fifth,
+      280,
+      0.4,
+    );
     // Recorded actions in FarmingGame start 24 frames after the cut at 60 fps.
     const action = t + (p.source === "custom" ? 0 : 400);
     if (cue.kind === "jump" || cue.kind === "lift") {
@@ -281,7 +296,7 @@ export function compose(p: Score) {
           launch + delay,
           "rise",
           chip ? "pulse" : "harp",
-          range(pitch(d + [0, 2, 4, 7][i]), 60, 71) + (i === 3 ? 12 : 0),
+          base + pitch(d + [0, 2, 4, 7][i]) - pitch(d),
           220,
           0.47,
           -0.28 + 0.18 * i,
@@ -294,14 +309,14 @@ export function compose(p: Score) {
           action + delay,
           "ripple",
           chip ? "triangle" : "marimba",
-          base + [12, 7, 12][i],
+          base + [12, fifth, 12][i],
           220,
           0.37 - i * 0.07,
           0.45 - i * 0.4,
         );
     }
     if (["world", "hit", "title", "resolve"].includes(cue.kind))
-      hit(t, cue.kind, bell, base + 19, 580, 0.27, -0.15);
+      hit(t, cue.kind, bell, base + fifth + 12, 580, 0.27, -0.15);
   }
   if (!loop) {
     const root = range(tonic, 56, 67);
