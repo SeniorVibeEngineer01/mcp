@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { posePlanOptions, posePlan, poseSheet } from "./poseplan.js";
 import { trailOptions, motionTrails } from "./trails.js";
 import { subpixel } from "./subpixel.js";
+import { effects, effectWindow } from "./vfx.js";
 import { Store } from "./store.js";
 import { compareClips } from "./compare.js";
 import {
@@ -33,7 +34,7 @@ import { editHelp, penHelp } from "./pixels.js";
 import { pixels, Renderer } from "./render.js";
 import { exportClip, preview } from "./export.js";
 import { rig, targets, ground, bones, keys } from "./model.js";
-import { inspectClip, Reviews } from "./review.js";
+import { inspectClip, reviewFrames, Reviews } from "./review.js";
 import { joints } from "./limbs.js";
 import { capture, compressTargets, insertPoses, transfer } from "./library.js";
 import { gait, gaitOptions } from "./gait.js";
@@ -284,6 +285,37 @@ function createServer() {
   );
 
   tool(
+    "effects",
+    "Add palette-based animated VFX to an existing sprite clip or scene. Send full effect definitions. Matching ids are updated in place, new effects stack above earlier ones. remove deletes by id, replace=true resets the list. start/end are inclusive frame indices. Use short windows for impact, splash, ripple, dust and magic. Other effects loop. plane=middle places effects above the background and behind actors. Use sfx.compose with clip to hear matching sounds. Review again after changes.",
+    {
+      project: id,
+      animation: name,
+      effects: effects.optional(),
+      remove: z.array(name).min(1).max(24).optional(),
+      replace: z.boolean().optional(),
+    },
+    ({ project, animation, effects: incoming = [], remove = [], replace }) => {
+      if (!replace && !remove.length && !incoming.length) throw Error("Supply effects, remove or replace");
+      const p = store.change(project, (p) => {
+        const a = clip(p, animation);
+        const map = new Map((replace ? [] : (a.effects ?? [])).map((e) => [e.id, e]));
+        for (const key of remove) if (!map.delete(key)) throw Error("Unknown effect " + key);
+        if (new Set(incoming.map((e) => e.id)).size !== incoming.length) throw Error("Duplicate effect id");
+        for (const item of incoming) map.set(item.id, item);
+        if (map.size) a.effects = [...map.values()];
+        else delete a.effects;
+      });
+      const a = clip(p, animation);
+      return {
+        data: {
+          ...summary(p),
+          animation,
+          effects: a.effects?.map((e) => ({ ...e, ...effectWindow(e, a.durations) })) ?? [],
+        },
+      };
+    },
+  );
+  tool(
     "pose_plan",
     "Pose-to-pose sprite animation with a silhouette sheet. Save distinct poses with save_pose, block 4 to 6 main poses, add breakdowns, then tween. Use animate with layerCels for pixel touchups. Preview the stored plan anytime. Run review before export.",
     { project: id, animation: name, ...posePlanOptions },
@@ -462,6 +494,9 @@ function createServer() {
               : {
                   frame,
                   ms: timeline.durations[frame],
+                  effects: timeline.effects?.filter(
+                    (e) => frame >= (e.start ?? 0) && frame <= (e.end ?? Infinity),
+                  ),
                   joints:
                     (timeline.targets || timeline.keys) &&
                     Object.fromEntries(joints(p, a.animation ?? "base", frame).limbs),
@@ -555,7 +590,8 @@ function createServer() {
         images: Buffer[] = [];
       const checked = selected(a).map((key) => {
         const inspection = inspectClip(r, p, key);
-        const { frames } = previewFrames(key, clip(p, key).durations.length);
+        const timeline = clip(p, key);
+        const frames = reviewFrames(key, timeline);
         const sheets = inspection.signatures.skeleton ? [false, true] : [false];
         for (const skeleton of sheets)
           images.push(preview(r, p, key, frames, { scale: a.scale, skeleton }).image);
@@ -565,6 +601,11 @@ function createServer() {
           result: {
             animation: key,
             ...inspection.data,
+            effects: timeline.effects?.map((e) => ({
+              id: e.id,
+              kind: e.kind,
+              ...effectWindow(e, timeline.durations),
+            })),
             previewFrames: frames,
             images: sheets.map((s) => (s ? "skeleton" : "normal")),
           },

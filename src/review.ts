@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { clip, type Project } from "./model.js";
+import { clip, type Project, type Animation } from "./model.js";
+import { previewFrames } from "./timing.js";
 import { analyze, type Renderer } from "./render.js";
 import { motion } from "./motion.js";
 import { sceneAnalysis } from "./scene.js";
@@ -7,6 +8,31 @@ import { Raster } from "./pixels.js";
 
 type Evidence = { preview?: string; skeleton?: string; analysis?: string };
 export type Check = keyof Evidence;
+
+export function reviewFrames(key: string, a: Animation) {
+  const n = a.durations.length;
+  if (!a.effects?.length || n <= 16) return previewFrames(key, n).frames;
+  // Keep the seam and the start of even a single-frame effect in the contact sheet.
+  const picked = new Set([0, n - 1]);
+  for (const e of a.effects) if (picked.size < 16) picked.add(e.start ?? 0);
+  for (const e of a.effects)
+    if (picked.size < 16) picked.add(Math.floor(((e.start ?? 0) + (e.end ?? n - 1)) / 2));
+  // Fill the widest remaining gaps for a balanced overview.
+  while (picked.size < 16) {
+    const ordered = [...picked].sort((a, b) => a - b);
+    let mid = 0,
+      gap = 0;
+    for (let i = 1; i < ordered.length; i++) {
+      const d = ordered[i] - ordered[i - 1];
+      if (d > gap) {
+        gap = d;
+        mid = ordered[i - 1] + Math.floor(d / 2);
+      }
+    }
+    picked.add(mid);
+  }
+  return [...picked].sort((a, b) => a - b);
+}
 
 // Fingerprint the rendered result, not the revision number. Unrelated edits and
 // pixel-identical conversions do not invalidate a visual inspection.

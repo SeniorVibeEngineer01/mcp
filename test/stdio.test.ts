@@ -100,6 +100,27 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   await call("animate", { ...scene, animation: "lake", frames: 3, ms: 110 });
   await call("export", lake, true);
   assert.equal((await call("export", { ...lake, requireReview: false })).data[0].reviewed, false);
+  const rain = { id: "rain", kind: "rain", seed: 491 };
+  await call("effects", { project: "pond", animation: "lake", effects: [rain] });
+  await call("export", lake, true);
+  const drop = { id: "drop", kind: "splash", start: 1, end: 2, at: [4, 7] };
+  const wet = await call("effects", { project: "pond", animation: "lake", effects: [drop] });
+  assert.equal(wet.data.effects.length, 2);
+  assert.equal(wet.data.effects[1].startMs, 110);
+  await call("effects", { project: "pond", animation: "lake", effects: [{ ...drop, start: 4 }] }, true);
+  await call("effects", { project: "pond", animation: "lake", effects: [rain, rain] }, true);
+  await call("effects", { project: "pond", animation: "lake", remove: ["missing"] }, true);
+  const atZero = await call("inspect", { project: "pond", animation: "lake", frame: 0 });
+  assert.deepEqual(atZero.data.timeline.effects, [rain]);
+  await call("effects", { project: "pond", animation: "lake", remove: ["rain"] });
+  await call("undo", scene);
+  assert.equal(
+    (await call("inspect", { project: "pond", animation: "lake" })).data.timeline.effects.length,
+    2,
+  );
+  await call("effects", { project: "pond", animation: "lake", replace: true });
+  await call("effects", { project: "pet", animation: "long", effects: [{ ...drop, start: 33, end: 33 }] });
+  assert.ok((await call("review", { project: "pet", animation: "long" })).data.previewFrames.includes(33));
   await call("preview", { ...scene, animation: "lake", region: [0, 0, 3, 3] });
   await call("analyze", lake);
   await call("export", lake, true);
