@@ -14,7 +14,20 @@ const jointDepth = z
   .array(depthValue)
   .length(3)
   .pipe(z.tuple([depthValue, depthValue, depthValue]));
-const depthPath = (size: number) => z.record(name, z.array(z.array(depthValue).length(size)).max(180));
+const depthPath = (size: 2 | 4) => {
+  const row = size === 4 ? "[frame, rootZ, elbowOrKneeZ, wristOrAnkleZ]" : "[frame, offsetZ]";
+  return z.record(
+    name,
+    z
+      .array(
+        z
+          .array(depthValue)
+          .length(size, "Expected " + row)
+          .describe(row),
+      )
+      .max(180),
+  );
+};
 export const layer = z.strictObject({
   name,
   z: depthValue

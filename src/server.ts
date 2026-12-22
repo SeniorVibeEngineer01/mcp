@@ -215,7 +215,7 @@ function createServer() {
       limbs: rig
         .optional()
         .describe(
-          "Optional swing [min,max] clockwise from down, flex [min,max] 0 straight to 180 folded. socket names a bone driving the limb root.",
+          "Optional swing [min,max] clockwise from down, flex [min,max] 0 straight to 180 folded. socket names a bone driving the limb root. For 2.5D use z=[root,joint,end] in pixels and depthLimits for out-of-plane tilt and spatial flex.",
         ),
       rest: z.record(name, point).optional(),
       bones: bones
@@ -571,7 +571,7 @@ function createServer() {
 
   tool(
     "inspect",
-    "List projects or inspect size, palette, pivots and clips. Use allLayers=true for ALL source commands in one call. Supply layer for a single source, animation for tracks, frame to limit to ONE pose and region for pixel rows.",
+    "List projects or inspect size, palette, pivots and clips. Use allLayers=true for ALL source commands in one call. Supply layer for a single source, animation for tracks, frame to limit to ONE pose with joint depths, spatial angles and projected lengths, region for pixel rows.",
     {
       project: id.optional(),
       allLayers: z.boolean().optional(),

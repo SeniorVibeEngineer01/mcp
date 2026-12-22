@@ -17,13 +17,20 @@ export function jointAngles(pose: JointPose) {
   return { upper, lower, flex, swing };
 }
 
-export function correctLimb(img: Raster, palette: Palette, def: Limb, pose: JointPose) {
+export function correctLimb(
+  img: Raster,
+  palette: Palette,
+  def: Limb,
+  pose: JointPose,
+  depths?: Float64Array,
+) {
   if (!def.correctives?.length) return;
   const { upper, lower, flex, swing } = jointAngles(pose);
   const inside = (a: number, range?: Point) => !range || (a >= range[0] && a <= range[1]);
   for (const patch of def.correctives) {
     if (!inside(flex, patch.flex) || !inside(swing, patch.swing)) continue;
     const [x, y] = pose[patch.at ?? "joint"];
+    const z = pose.depth?.z[patch.at === "root" ? 0 : patch.at === "end" ? 2 : 1];
     const [dx, dy] = patch.offset ?? [0, 0];
     const rows = patch.grid.split("/");
     const w = rows[0].length,
@@ -41,7 +48,11 @@ export function correctLimb(img: Raster, palette: Palette, def: Limb, pose: Join
         const row = rows[Math.round(v * cos - u * sin) + (h >> 1)];
         const token = row?.[Math.round(u * cos + v * sin) + (w >> 1)];
         if (!token || token === ".") continue;
-        img.set(ox + u, oy + v, token === "-" ? 0 : rgba(palette[token]));
+        const px = ox + u,
+          py = oy + v;
+        img.set(px, py, token === "-" ? 0 : rgba(palette[token]));
+        if (depths && z !== undefined && px >= 0 && px < img.w && py >= 0 && py < img.h)
+          depths[py * img.w + px] = z;
       }
   }
   return img;

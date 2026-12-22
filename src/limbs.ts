@@ -307,6 +307,7 @@ export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPo
   const colors = Array.from(def.colors, (c) => rgba(palette[c]));
   const samples = new Map<number, { x: number; y: number; d: number; light: number; radius: number }>();
   function segment([ax, ay]: Point, [bx, by]: Point, wa: number, wb: number, part: 0 | 1) {
+    const collapsed = ax === bx && ay === by;
     // Even widths are centered between pixels. Interpolate both the offsets
     // and radii so the two tapered pieces share the exact same joint.
     const sa = wa % 2 ? 0 : 0.5,
@@ -333,15 +334,16 @@ export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPo
         if (d > radius) continue;
         const key = y * 16384 + x;
         const old = samples.get(key);
-        if (!old || (radius === old.radius ? d < old.d : d - radius < old.d - old.radius)) {
-          samples.set(key, { x, y, d, radius, light: -(rx + ry) / radius });
-          if (depths && pose.depth && x >= 0 && x < img.w && y >= 0 && y < img.h) {
-            const z = pose.depth.z;
-            depths[y * img.w + x] = den
-              ? z[part] + t * (z[part + 1] - z[part])
-              : Math.max(z[part], z[part + 1]);
-          }
+        // Shading follows the continuous silhouette. If both segments cover
+        // this pixel the nearest surface must still win, even on an axial limb.
+        if (depths && pose.depth && x >= 0 && x < img.w && y >= 0 && y < img.h) {
+          const z = pose.depth.z,
+            i = y * img.w + x;
+          const value = collapsed ? Math.max(z[part], z[part + 1]) : z[part] + t * (z[part + 1] - z[part]);
+          depths[i] = old ? Math.max(depths[i], value) : value;
         }
+        if (!old || (radius === old.radius ? d < old.d : d - radius < old.d - old.radius))
+          samples.set(key, { x, y, d, radius, light: -(rx + ry) / radius });
       }
   }
   const [base, middle, tip] = def.taper ?? [def.width, def.width, def.width];

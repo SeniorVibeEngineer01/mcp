@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { animate, newProject, projectSchema, validate, type Project, type Keys } from "../src/model.js";
-import { joints } from "../src/limbs.js";
+import { forward, joints } from "../src/limbs.js";
+import { solveDepth } from "../src/depth.js";
+import { sceneAnalysis } from "../src/scene.js";
 import { motion } from "../src/motion.js";
 import { Renderer } from "../src/render.js";
 import { rgba } from "../src/pixels.js";
@@ -329,6 +331,83 @@ test("Spatial turns detect a depth reversal and do not flag a straight arm towar
     },
   });
   assert.ok(reviewFrames("reach", p.animations.reach).includes(19));
+});
+
+test("A collapsed forearm in front of a hidden elbow and its end corrections keep their nearest Z", () => {
+  const p = puppet(),
+    def = p.rig!.arm;
+  delete def.tip;
+  def.z = [-3, -3, 7];
+  def.correctives = [{ at: "end", flex: [0, 180], offset: [0, 2], grid: "DDD" }];
+  verify(p);
+  const r = new Renderer(() => p),
+    pose = arm(p);
+  assert.deepEqual(pose.joint, pose.end);
+  const owners = r.layerIds(p, "reach", 0);
+  assert.equal(owners[20 * 40 + 14], 4);
+  assert.equal(owners[20 * 40 + 18], 2);
+  assert.equal(owners[22 * 40 + 18], 2);
+  const scene = newProject({ id: "mirror", width: 40, height: 40, palette: {} });
+  animate(scene, "show", {
+    durations: [40],
+    actors: [{ project: p.id, animation: "reach", x: 0, y: 0, flip: true }],
+  });
+  assert.equal(r.frame(scene, "show").get(21, 22), rgba(p.palette.D));
+  assert.equal(new Renderer(() => p, true).frame(scene, "show").get(21, 22), depthColor(7));
+});
+
+test("Depth projection preserves length and spatial angles through both directions and axial poses", () => {
+  const def = puppet().rig!.arm;
+  for (let u = -10; u <= 10; u++)
+    for (let v = -10; v <= 10; v++)
+      for (const turn of [0, 30, 75, 90, 120, 165, 180]) {
+        const pose = solveDepth(def, [0, u, u + v], 3, [10, 10], false, (chain) =>
+          forward([10, 10], [-45, turn], chain),
+        );
+        const { upper, lower } = pose.projection!,
+          { z, flex } = pose.depth!;
+        close(Math.hypot(upper, z[1] - z[0]), 10);
+        close(Math.hypot(lower, z[2] - z[1]), 10);
+        const planar = (turn * Math.PI) / 180;
+        const opposite = Math.hypot(upper + lower * Math.cos(planar), lower * Math.sin(planar), u + v);
+        close(opposite, 20 * Math.cos((flex * Math.PI) / 360));
+        assert.ok(pose.end.every(Number.isFinite));
+      }
+});
+
+test("Scene pins on mirrored depth rigs keep all planted footprints at the same world location", () => {
+  const p = puppet(),
+    leg = p.rig!.arm;
+  leg.kind = "leg";
+  leg.root = [18, 11];
+  animate(p, "plant", {
+    durations: [80, 80, 80],
+    ground: { y: 30 },
+    keys: {
+      ik: { arm: [[0, 18, 29]] },
+      depth: {
+        arm: [
+          [0, 1, -7, -13],
+          [2, 1, 7, 10],
+        ],
+      },
+    },
+  });
+  verify(p);
+  const scene = newProject({ id: "stage", width: 48, height: 40, palette: {} });
+  animate(scene, "show", {
+    durations: [80, 80, 80],
+    actors: [
+      { project: p.id, animation: "plant", x: 0, y: 0, flip: true, plantFeet: true, path: [[2, 4, 0]] },
+    ],
+  });
+  validate(projectSchema.parse(scene), () => p);
+  const r = new Renderer(() => p),
+    report = sceneAnalysis(r, scene, "show")![0].feet.arm;
+  assert.equal(report.contacts, 3);
+  assert.deepEqual(report.slip, []);
+  assert.deepEqual(report.lockMiss, []);
+  assert.deepEqual(report.vertical, []);
 });
 
 test("Invalid depths, bad limits, unknown drivers and ambiguous frames are rejected", () => {

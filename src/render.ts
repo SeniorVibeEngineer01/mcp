@@ -137,7 +137,7 @@ export class Renderer {
       const zMap = depth ? depthPixels(p, limb) : undefined;
       if (limb) {
         layer = drawLimb(new Raster(p.width, p.height), p.palette, p.rig![l.name], limb, zMap);
-        correctLimb(layer, p.palette, p.rig![l.name], limb);
+        correctLimb(layer, p.palette, p.rig![l.name], limb, zMap);
       } else if (!layer) {
         layer = paint(new Raster(p.width, p.height), p.palette, l.ops);
         if (this.cachedPixels + layer.data.length <= 12_000_000) {

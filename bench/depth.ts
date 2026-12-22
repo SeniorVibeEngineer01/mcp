@@ -1,5 +1,6 @@
 import { strict as check } from "node:assert";
 import { joints } from "../src/limbs.js";
+import { articulationAt } from "../src/hands.js";
 import { inspectClip } from "../src/review.js";
 import type { Store } from "../src/store.js";
 import { verifiedExports } from "./atelier.js";
@@ -16,6 +17,8 @@ export function verifyDepth(store: Store, log: Parameters<typeof verifiedExports
     const arms = Object.entries(p.rig ?? {})
       .filter(([, def]) => def.kind === "arm")
       .map(([name, def]) => {
+        const limbId = index(name),
+          bodyId = index(def.parent);
         const samples = a.durations.flatMap((_, i) => {
           const pose = joints(p, animation, i).limbs.get(name);
           if (!pose) return [];
@@ -26,8 +29,8 @@ export function verifyDepth(store: Store, log: Parameters<typeof verifiedExports
             behind = 0;
           for (let j = 0; j < owners.length; j++) {
             if (!limb[j] || !body[j]) continue;
-            if (owners[j] === index(name)) front++;
-            if (owners[j] === index(def.parent)) behind++;
+            if (owners[j] === limbId) front++;
+            if (owners[j] === bodyId) behind++;
           }
           return [
             {
@@ -37,13 +40,12 @@ export function verifyDepth(store: Store, log: Parameters<typeof verifiedExports
               z: pose.depth?.z,
               tilt: pose.depth?.tilt,
               lower: pose.projection?.lower ?? def.lower,
+              length: def.lower * (articulationAt(a, name, i).lower ?? 1),
             },
           ];
         });
-        const crossing = samples.some(
-          (s) => s.front > 0 && samples.some((t) => t.frame !== s.frame && t.behind > 0),
-        );
-        const shortened = samples.some((s) => s.tilt && Math.abs(s.tilt[1]) > 1 && s.lower < def.lower - 0.5);
+        const crossing = samples.some((s) => s.front > s.behind) && samples.some((s) => s.behind > s.front);
+        const shortened = samples.some((s) => s.tilt && Math.abs(s.tilt[1]) > 1 && s.lower < s.length - 0.5);
         const keyed = (a.keys?.depth?.[name]?.length ?? 0) > 1;
         const limits = !!(def.depthLimits?.upper || def.depthLimits?.lower || def.depthLimits?.flex);
         return { name, keyed, limits, crossing, shortened, samples, analysis: stats.motion?.limbs[name] };
