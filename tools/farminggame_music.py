@@ -17,19 +17,27 @@ def register(game, sfx=False):
     folder.mkdir(exist_ok=True)
     target = folder / "config.toml"
     args = [str(ENGINE / "server.js"), str(game / "soundtracks")]
-    block = ('[mcp_servers.music]\ncommand = "node"\nargs = ' +
+    music = ('[mcp_servers.music]\ncommand = "node"\nargs = ' +
              json.dumps(args, ensure_ascii=False) + '\ntool_timeout_sec = 120\n')
+    blocks = [music]
     if sfx:
         args = [str(ENGINE.parent / "sfx" / "server.js"), str(game / "sounds"), str(game / "art" / "pixelart")]
-        block += ('\n[mcp_servers.sfx]\ncommand = "node"\nargs = ' +
-                  json.dumps(args, ensure_ascii=False) + '\ntool_timeout_sec = 120\n')
+        blocks.append('[mcp_servers.sfx]\ncommand = "node"\nargs = ' +
+                      json.dumps(args, ensure_ascii=False) + '\ntool_timeout_sec = 120\n')
     if target.exists():
-        if block in target.read_text(encoding="utf-8"):
+        previous = target.read_text(encoding="utf-8")
+        if sfx and previous == music:
+            with target.open("a", encoding="utf-8") as file:
+                file.write("\n" + blocks[1])
             print(target)
             return
-        raise SystemExit(f"Bestehende Datei bleibt erhalten. Diesen Abschnitt in {target} ergänzen.\n{block}")
+        missing = "\n".join(b for b in blocks if b not in previous)
+        if missing:
+            raise SystemExit(f"Bestehende Datei bleibt erhalten. Abschnitte in {target} prüfen.\n{missing}")
+        print(target)
+        return
     with target.open("x", encoding="utf-8") as file:
-        file.write(block)
+        file.write("\n".join(blocks))
     print(target)
 
 
