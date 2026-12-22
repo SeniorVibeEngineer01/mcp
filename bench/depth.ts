@@ -1,0 +1,72 @@
+import { strict as check } from "node:assert";
+import { joints } from "../src/limbs.js";
+import { inspectClip } from "../src/review.js";
+import type { Store } from "../src/store.js";
+import { verifiedExports } from "./atelier.js";
+
+export const depthPrompt =
+  "Zeichne eine eigene Boxerin in 48 × 48 Pixeln. Animiere, wie sie den hinteren Handschuh von hinter ihrem Oberkörper nach vorn zur Kamera stößt und wieder zurücknimmt. Zeige den Wechsel der Verdeckung und die Verkürzung des Unterarms in einer sauberen Schleife. Prüfe und exportiere den fertigen Clip mit abspielbarer Vorschau. Nutze nur pixelart.";
+export const depthTechnical =
+  " Technischer Test. Verwende für den Schlag keys.depth und räumliche Gelenkgrenzen im Rig.";
+
+export function verifyDepth(store: Store, log: Parameters<typeof verifiedExports>[1], technical: boolean) {
+  const reports = verifiedExports(store, log).map(({ project, animation, p, a, r }) => {
+    const stats = inspectClip(r, p, animation).data!;
+    const index = (name: string) => p.layers.findIndex((l) => l.name === name) + 1;
+    const arms = Object.entries(p.rig ?? {})
+      .filter(([, def]) => def.kind === "arm")
+      .map(([name, def]) => {
+        const samples = a.durations.flatMap((_, i) => {
+          const pose = joints(p, animation, i).limbs.get(name);
+          if (!pose) return [];
+          const owners = r.layerIds(p, animation, i);
+          const limb = r.frame(p, animation, i, name).data;
+          const body = r.frame(p, animation, i, def.parent).data;
+          let front = 0,
+            behind = 0;
+          for (let j = 0; j < owners.length; j++) {
+            if (!limb[j] || !body[j]) continue;
+            if (owners[j] === index(name)) front++;
+            if (owners[j] === index(def.parent)) behind++;
+          }
+          return [
+            {
+              frame: i,
+              front,
+              behind,
+              z: pose.depth?.z,
+              tilt: pose.depth?.tilt,
+              lower: pose.projection?.lower ?? def.lower,
+            },
+          ];
+        });
+        const crossing = samples.some(
+          (s) => s.front > 0 && samples.some((t) => t.frame !== s.frame && t.behind > 0),
+        );
+        const shortened = samples.some((s) => s.tilt && Math.abs(s.tilt[1]) > 1 && s.lower < def.lower - 0.5);
+        const keyed = (a.keys?.depth?.[name]?.length ?? 0) > 1;
+        const limits = !!(def.depthLimits?.upper || def.depthLimits?.lower || def.depthLimits?.flex);
+        return { name, keyed, limits, crossing, shortened, samples, analysis: stats.motion?.limbs[name] };
+      });
+    return {
+      project,
+      animation,
+      frames: a.durations.length,
+      size: [p.width, p.height],
+      clipped: stats.clipped,
+      empty: stats.empty,
+      arms,
+    };
+  });
+  const clips = reports.filter((c) => c.frames > 1 && c.size.every((n) => n === 48));
+  check.ok(clips.length, "No animated 48x48 export");
+  const arms = clips.flatMap((c) => c.arms);
+  const checks = {
+    depth: arms.some((a) => a.keyed),
+    spatialLimits: arms.some((a) => a.limits),
+    foreshortening: arms.some((a) => a.shortened),
+    switchesOcclusion: arms.some((a) => a.crossing),
+    sameArm: arms.some((a) => a.keyed && a.limits && a.shortened && a.crossing),
+  };
+  return { technical, reports, checks };
+}

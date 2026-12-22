@@ -16,24 +16,20 @@ import { boneTasks, boneInstructions, verifyBones } from "./bones.js";
 import { musicPrompt, verifyMusic } from "./music.js";
 import { effectsPrompt, verifyEffects } from "./effects.js";
 import { atelierPrompt, atelierTechnical, verifyAtelier } from "./atelier.js";
+import { depthPrompt, depthTechnical, verifyDepth } from "./depth.js";
+const depthSuite = process.argv.includes("--depth") || process.argv.includes("--depth-auto");
 const atelierSuite = process.argv.includes("--atelier") || process.argv.includes("--atelier-auto");
-const guided = process.argv.includes("--atelier-auto");
+const guided = process.argv.includes("--atelier-auto") || process.argv.includes("--depth-auto");
 const limbSuite = process.argv.includes("--limbs");
 const boneSuite = process.argv.includes("--bones");
 const musicSuite = process.argv.includes("--music");
 const automatic = process.argv.includes("--effects-auto");
 const effectsSuite = automatic || process.argv.includes("--effects");
-if ([limbSuite, boneSuite, musicSuite, effectsSuite, atelierSuite].filter(Boolean).length > 1)
+if ([limbSuite, boneSuite, musicSuite, effectsSuite, atelierSuite, depthSuite].filter(Boolean).length > 1)
   throw Error("Choose one test suite");
 const articulated = limbSuite || boneSuite;
-const tasks =
-  musicSuite || effectsSuite || atelierSuite
-    ? []
-    : boneSuite
-      ? boneTasks
-      : limbSuite
-        ? limbTasks
-        : standardTasks;
+const oneShot = musicSuite || effectsSuite || atelierSuite || depthSuite;
+const tasks = oneShot ? [] : boneSuite ? boneTasks : limbSuite ? limbTasks : standardTasks;
 const [runName, sourceRun] = process.argv
   .slice(2)
   .filter(
@@ -46,10 +42,11 @@ const [runName, sourceRun] = process.argv
         "--effects-auto",
         "--atelier",
         "--atelier-auto",
+        "--depth",
+        "--depth-auto",
       ].includes(s),
   );
-if ((musicSuite || effectsSuite || atelierSuite) && sourceRun)
-  throw Error("One-shot tests always start with an empty store");
+if (oneShot && sourceRun) throw Error("One-shot tests always start with an empty store");
 
 const model = "gpt-6.2-sol",
   effort = "medium";
@@ -310,20 +307,23 @@ json(join(dir, "run.json"), {
   musicSuite,
   effectsSuite,
   atelierSuite,
+  depthSuite,
   guided,
   automatic,
   resumedFrom: sourceRun,
   started: new Date(),
 });
-if (musicSuite || effectsSuite || atelierSuite) {
-  const prompt = atelierSuite
-    ? atelierPrompt + (guided ? atelierTechnical : "")
-    : effectsSuite
-      ? effectsPrompt +
-        (automatic
-          ? " Verwende für Regen, Feuer und Spritzwasser die visuellen Effekte von pixelart. Lass sfx die Geräusche automatisch aus der Animation ableiten."
-          : "")
-      : musicPrompt;
+if (oneShot) {
+  const prompt = depthSuite
+    ? depthPrompt + (guided ? depthTechnical : "")
+    : atelierSuite
+      ? atelierPrompt + (guided ? atelierTechnical : "")
+      : effectsSuite
+        ? effectsPrompt +
+          (automatic
+            ? " Verwende für Regen, Feuer und Spritzwasser die visuellen Effekte von pixelart. Lass sfx die Geräusche automatisch aus der Animation ableiten."
+            : "")
+        : musicPrompt;
   writeFileSync(join(dir, "prompt.txt"), prompt);
   const start = performance.now();
   const result = await execute(prompt);
@@ -333,16 +333,18 @@ if (musicSuite || effectsSuite || atelierSuite) {
   const serverMs = [...log, ...soundLog].reduce((sum, c) => sum + c.elapsedMs, 0);
   json(join(dir, "metrics.json"), { model, effort, elapsedMs, serverMs, ...result });
   check.ok(result.cliToolEvents > 0, "No MCP calls");
-  const report = atelierSuite
-    ? verifyAtelier(store, log, guided)
-    : effectsSuite
-      ? verifyEffects(
-          soundRoot,
-          store.root,
-          log.filter((c) => c.tool === "export" && !c.error).flatMap((c) => c.result ?? []),
-          automatic,
-        )
-      : verifyMusic(store.root);
+  const report = depthSuite
+    ? verifyDepth(store, log, guided)
+    : atelierSuite
+      ? verifyAtelier(store, log, guided)
+      : effectsSuite
+        ? verifyEffects(
+            soundRoot,
+            store.root,
+            log.filter((c) => c.tool === "export" && !c.error).flatMap((c) => c.result ?? []),
+            automatic,
+          )
+        : verifyMusic(store.root);
   json(join(dir, "verified.json"), report);
   if (guided && "checks" in report)
     for (const [name, passed] of Object.entries(report.checks))

@@ -18,18 +18,14 @@ type Call = {
   error: boolean;
   result?: { animation: string; path: string; reviewed: boolean }[];
 };
-export function verifyAtelier(store: Store, log: Call[], technical: boolean) {
-  const tools = new Set(log.filter((c) => !c.error).map((c) => c.tool));
-  const used = ["drawings", "lighting", "action", "secondary_motion", "pixel_checks", "model_sheet"].filter(
-    (k) => tools.has(k),
-  );
+export function verifiedExports(store: Store, log: Call[]) {
   const exported = new Map<string, { animation: string; path: string; reviewed: boolean; project: string }>();
   for (const c of log)
     if (c.tool === "export" && !c.error && c.project)
       for (const result of c.result ?? [])
         exported.set(c.project + "/" + result.animation, { ...result, project: c.project });
   const r = new Renderer(store.load);
-  const reports = Array.from(exported.values(), ({ project, animation, path, reviewed }) => {
+  return Array.from(exported.values(), ({ project, animation, path, reviewed }) => {
     const p = store.load(project),
       a = p.animations[animation];
     check.ok(reviewed, "Missing final review " + animation);
@@ -43,6 +39,15 @@ export function verifyAtelier(store: Store, log: Call[], technical: boolean) {
         "Stale frame " + animation + " " + i,
       );
     }
+    return { project, animation, p, a, r };
+  });
+}
+export function verifyAtelier(store: Store, log: Call[], technical: boolean) {
+  const tools = new Set(log.filter((c) => !c.error).map((c) => c.tool));
+  const used = ["drawings", "lighting", "action", "secondary_motion", "pixel_checks", "model_sheet"].filter(
+    (k) => tools.has(k),
+  );
+  const reports = verifiedExports(store, log).map(({ project, animation, p, a, r }) => {
     const stats = inspectClip(r, p, animation).data!;
     const tracks = Object.values(a.articulation ?? {}).flat();
     return {
