@@ -1,6 +1,6 @@
-# Pixel-Art und Musik mit Codex
+# Pixel-Art und Ton mit Codex
 
-Mit `pixelart` zeichnet und animiert Codex Sprites und ganze Szenen. Mit [`music`](MUSIC.md) komponiert er lokal Musik zu deinen Videos und FarmingGame-Devlogs.
+Mit `pixelart` zeichnet und animiert Codex Sprites und Szenen. [`sfx`](EFFEKTE.md) vertont Schritte und visuelle Effekte, [`music`](MUSIC.md) komponiert die Musik.
 
 ## Schnellstart
 
@@ -12,16 +12,16 @@ npm run build
 codex
 ```
 
-Codex lädt die [MCP-Konfiguration](.codex/config.toml), wenn du dem Projekt vertraust. Mit `/mcp` prüfst du beide Server.
+Codex lädt die [MCP-Konfiguration](.codex/config.toml), wenn du dem Projekt vertraust. Mit `/mcp` prüfst du die drei lokalen Server.
 
-> Nutze pixelart. Animiere einen Ninja, der durch einen See schwimmt. Exportiere die Szene als Schleife und den Ninja zusätzlich als transparenten Sprite.
+> Animiere mit pixelart einen Fisch, der aus dem See springt. Nutze die visuellen Effekte für Regen und Spritzwasser. Lass sfx die Szene automatisch vertonen und liefere die abspielbare HTML-Vorschau.
 
 > Nutze music. Komponiere warmen Pixel-Folk für den 14-Sekunden-Clip von FarmingGame. Lass Platz für den Sprecher und exportiere die Einzelspuren.
 
-Grafiken, Animationen und Exporte liegen in `artwork/`, Musikprojekte und Exporte in `soundtracks/`. Öffne die jeweilige `index.html` für die Offline-Vorschau.
+Die Projekte und Exporte liegen unter `artwork/`, `sounds/` und `soundtracks/`. Öffne die jeweilige `index.html` für die Offline-Vorschau.
 
 ## Tests
 
-`npm test` prüft beide Server lokal. `npm run test:codex -- <laufname>` startet einen Grafiktest mit Sol 6.2 Medium und verbraucht Modellkontingent. Ergänze `--music` für den Musiktest. Verwende für jeden Lauf einen neuen Namen.
+`npm test` prüft alle Server lokal. `npm run test:codex -- <laufname>` startet einen Grafiktest mit Sol 6.2 Medium und verbraucht Modellkontingent. Ergänze `--music` für Musik oder `--effects` für Bild und Ton. Verwende einen neuen Laufnamen.
 
 [2D-Skelette](BONES.md) · [Testbericht](TESTBERICHT.md)

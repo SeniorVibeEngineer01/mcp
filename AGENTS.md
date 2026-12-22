@@ -22,3 +22,4 @@ Der ausführende Agent soll einen gewöhnlichen Nutzerauftrag vollständig ohne 
 - Für Änderungen an Gelenken und Bewegung verwende den spezialisierten Codex-Test `npm run test:codex -- <neuer-laufname> --limbs`.
 - Für Änderungen an Hierarchie, Bewegungsvorlagen und Übertragung prüfe zusätzlich `npm run test:codex -- <neuer-laufname> --bones`.
 - Für Promomusik nutze `music` und prüfe die letzte Fassung mit `review` auf Schnittmarken, Sprache und Pegel. Halte Hörproben und Messwerte auseinander. Teste Änderungen mit `npm run test:codex -- <neuer-laufname> --music`. Musikexporte bleiben lokal. Siehe [MUSIC.md](MUSIC.md).
+- Für Bild- und Toneffekte nutze `pixelart.effects` und `sfx`. Prüfe nach der letzten Änderung Bild und Ton erneut, einschließlich des zeitlichen Zusammenspiels. Teste mit `--effects` für den freien Auftrag und `--effects-auto` für die Automatik. Geräusche und Hörproben bleiben lokal. Siehe [EFFEKTE.md](EFFEKTE.md).

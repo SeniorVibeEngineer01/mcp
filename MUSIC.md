@@ -68,4 +68,4 @@ python tools/farminggame_music.py $spiel --score soundtracks\ufer.json
 python tools/farminggame_music.py $spiel --render "$spiel\tools\devlog-studio\example.json" probe.wav
 ```
 
-`--render` schreibt nur die Musik in eine neue Datei. Für einen isolierten Codex-Test verwende `npm run test:codex -- <neuer-laufname> --music`.
+`--render` schreibt die Tonspur in eine neue Datei. Ergänze `--sfx` für [Umgebung und Aktionstöne](EFFEKTE.md), auch bei ausgeschalteter Musik. Für einen isolierten Codex-Test verwende `npm run test:codex -- <neuer-laufname> --music`.

@@ -192,3 +192,20 @@ Der erste Lauf platzierte die Aktionsakzente 400 ms zu spät. [Devlog Studio](ht
 Alle fünf neuen Hörproben zum [Beispielprojekt](https://github.com/Jochengehtab/FarmingGame/blob/main/tools/devlog-studio/example.json) treffen die Sprungmarke bei 4,00 s und den Landeton bei 4,69 s. Jede WAV umfasst 672.000 Stereo-Samplepaare ohne Übersteuerung. Die gemessene Lautheit lag zwischen −18,8 und −17,2 LUFS. Der Vergleich mit der bisherigen Musik gleicht die Lautheit bei der Wiedergabe an.
 
 Die Prüfung umfasste 84 automatisierte Tests, Offline-Wiedergabe bei 360 und 1.280 Pixeln Breite und den Audioexport des originalen Studios. Die Studio-Brücke erzeugte identische Musikdateien. Der zusätzliche Sprachtest verwendete für die vier Beispielzeilen die lokale Teststimme Microsoft Zira und den FFmpeg-Mix des Studios. Die Synchronisation wurde anhand der Schnittbefehle geprüft. Ein fertiger Gameplay-Film lag für den Vergleich nicht vor.
+
+## Visuelle Effekte und Geräusche am 22. Dezember 2026
+
+Drei neue Sitzungen mit `gpt-6.2-sol` und Reasoning `medium` erhielten den [Auftrag für einen fünfsekündigen Waldsee-Loop](bench/effects.ts). Jede Sitzung hatte leere Projektspeicher und Zugriff auf die damalige `AGENTS.md`. Sol arbeitete allein mit `pixelart` und `sfx`. Die ersten Ergebnisse blieben unverändert. Sichtung, Hörvergleich und technische Galerie folgten separat.
+
+| Lauf | Sekunden | Aufrufe | Fehler | Eingabe | Davon Cache | Ausgabe |
+|---|---:|---:|---:|---:|---:|---:|
+| Erster Versuch mit freier Technikwahl | 115,110 | 8 | 0 | 180.046 | 161.597 | 4.909 |
+| Mit vorgegebener Automatik | 92,232 | 12 | 0 | 297.692 | 264.711 | 3.540 |
+| Automatik nach Anpassung der Wellen | 107,396 | 10 | 0 | 264.684 | 237.523 | 4.111 |
+| Separater Musiktest für FarmingGame | 42,501 | 10 | 0 | 186.792 | 174.898 | 1.317 |
+
+Beim ersten Versuch zeichnete Sol Regen und Feuer selbst und setzte die Töne von Hand. Der dunkle Wald spiegelt sich im See, der Regen ist dezent. Im zweiten Film sind die Tropfen deutlicher und der Spritzer größer. Beim Anhören fiel auf, dass die Ringe auf dem Wasser ein zweites kräftiges Schwimmgeräusch auslösten. Die Engine erhielt dafür einen eigenen, leiseren Klang. Anschließend erstellte Sol den dritten Film von Grund auf. Über dem Lagerfeuer steigen Funken auf, und das leise Plätschern lässt den Spritzer klar hervortreten. Die Entwürfe unterscheiden sich auch im Bildaufbau. Ihre Laufzeiten erlauben keine allgemeine Aussage über die Zeitersparnis.
+
+Alle 50, 50 und 100 Einzelbilder der Player stimmten mit den jeweiligen Grafikexporten überein. Jede Tonspur enthält 240.000 Stereo-Samplepaare ohne Übersteuerung. Im letzten Film beginnen Spritzer und Ton auf Bildindex 53 bei 2,65 s, entsprechend Sampleposition 127.200. Die automatische Kontrolle prüfte die Bilddaten, Ereigniszeiten und WAV-Dateien. Die Hörbeurteilung erfolgte getrennt von Sols Pegelprüfung.
+
+Die Abschlussprüfung umfasste 104 automatisierte Tests, die Offline-Galerie bei 360 und 1.280 Pixeln Breite und den 14-Sekunden-Export im FarmingGame Devlog Studio. Der Studiotest verwendete die vier Beispielzeilen mit Microsoft Zira und den FFmpeg-Sprachmix. Die Version ohne Musik stimmte bytegenau mit dem separaten Geräuscheexport überein. Die Galerie mit 24 Hörproben und 13 visuellen Effekten und die Testläufe bleiben lokal.
