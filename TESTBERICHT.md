@@ -235,3 +235,35 @@ Die technischen Bewegungsaufgaben liefen während der Integration. Beide Reihen 
 Die abschließende Prüfung umfasste 143 automatisierte Tests. Im Vergleich mit `815e827` blieben alle 8.010 Bilder aus 658 Clips in 98 Projekten einschließlich Bildzeiten und Anzahl abgeschnittener Pixel identisch. Fünf ältere Versuchsprojekte mit `focus`, `orders`, `tipPivot` oder `lowerArt` konnte bereits die Ausgangsversion nicht laden. Sie sind in diesen Zahlen nicht enthalten.
 
 Zwei separate Prüfungen verwendeten bereits vorhandene Grafiken. Im Ninja-Clip erkannte `pixel_checks` die Verdeckung des Auges durch den nahen Arm in den Bildern 24 bis 27 von 32, gezählt ab null. Für den [FarmingGame-Helden](https://github.com/Jochengehtab/FarmingGame/tree/61f792de3434180902f0bc8768f90e29fa545d39/art/pixelart) wurden vier Palettenprojekte lokal in 227 Zeichnungen und 64 Platzierungen zusammengeführt. Alle 71 Bilder aus 16 Clips, ihre Bildzeiten und die 238 Farben blieben erhalten. Fünf gezeichnete und drei gespiegelte Richtungen bilden das Modellblatt. Das Spiel blieb unverändert.
+
+## Armbewegung und Laternenflug am 22. Dezember 2026
+
+`gpt-6.2-sol` mit Reasoning `medium` arbeitete jeweils im ersten Versuch mit Zugriff auf die aktuelle `AGENTS.md`. Die technischen Reihen und der freie Ernteauftrag starteten in getrennten, leeren Projektspeichern. Die Folgeaufgaben übernahmen wie bisher die Botin beziehungsweise den Piloten. Für den separaten Änderungsauftrag erhielt Sol eine Kopie des ursprünglichen Laternenflug-Ordners mit Projekt, Film, Ton, Schnitt und Bericht. Der kurze Auftrag nannte die auffälligen Arme und verlangte die Beibehaltung von Geschichte, Länge, Ton und Schnitt. Es gab keine Diagnose, vorgegebenen Posen oder Eingriffe während der Läufe.
+
+| Auftrag | Sekunden | MCP-Aufrufe laut CLI | Fehler | Eingabetokens | Davon im Cache | Ausgabetokens |
+|---|---:|---:|---:|---:|---:|---:|
+| Vier Aufgaben mit `--limbs` | 449,467 | 129 | 4 | 1.947.269 | 1.816.744 | 17.403 |
+| Zwei Aufgaben mit `--bones` | 184,516 | 32 | 3 | 742.018 | 684.544 | 6.928 |
+| Freier Ernteauftrag mit `--atelier` | 153,732 | 15 | 1 | 390.033 | 363.765 | 6.524 |
+| Laternenflug überarbeiten | 264,223 | 17 | 0 | 900.827 | 861.729 | 6.655 |
+
+Alle sechs technischen Aufgaben bestanden ihre Prüfungen. Die beiden Reihen brauchten gegenüber den vorigen Läufen weniger Zeit und Werkzeugaufrufe, aber mehr Eingabetokens und Fehlversuche. Die Läufe überschnitten sich zeitlich. Einzelne Versuche erlauben keine allgemeine Aussage über die Geschwindigkeit. Beim Winken blieb das Gesicht des Piloten frei. Im separaten Signalclip führte die Botin ihre Laterne weit nach hinten. Die Armprüfung markierte drei hohe Ellenbogenpositionen. Sol nutzte in diesen beiden Reihen keinen Variantenvergleich.
+
+Beim freien Ernteauftrag wählte Sol selbst `balance_arms`. Zwischen erster Prüfung und Endfassung sanken die Bilder mit hohem Ellenbogen von zwölf auf null und mit kaum sichtbarer Hand von sieben auf null. Die Hand bleibt beim Herausziehen der Karotte erkennbar. Die Griffprüfung meldet weiterhin die sechs Bilder vor dem Zupacken. Sol korrigierte einen Fehler bei den Zeilenbreiten der Handzeichnung.
+
+### Vergleich über alle 150 Bilder von Laternenflug
+
+| Anzahl Bilder | Original | Separater MCP-Test | Sols Korrektur |
+|---|---:|---:|---:|
+| Laternenarm verdeckt den Augenpunkt | 40 | 0 | 0 |
+| Ellenbogen über Schulter und Laternengriff | 130 | 0 | 0 |
+| Gemeinsame Pixel beider Arme | 123 | 41 | 10 |
+| Weniger als 25 % der freien Hand sichtbar | 11 | 21 | 2 |
+
+Der technische Test prüfte alle vier Beugerichtungen des Armpaars mit und ohne 1,5 Pixel Schultermitbewegung. Die Handbahnen blieben fest. Der MCP meldete die zusätzlichen Verdeckungen der freien Hand. Speichern und Rückgängig wurden auf einer Testkopie geprüft. Diese Variante stand Sol bei der Korrektur nicht als Vorlage zur Verfügung.
+
+Sol verglich die Armhaltungen mit `balance_arms`, änderte mit `animate` selbst beide Ellenbogenrichtungen sowie Bahn und Zeichnungswechsel der freien Hand und führte vor dem Export `review` aus. Bei 12,5 Sekunden steht der Laternenarm vor der Figur, das Auge ist sichtbar. Bei 9,4 und 9,8 Sekunden ist die freie Hand kurz hinter dem vorderen Arm. Der Ellenbogen liegt noch in acht Bildern einen Pixel über der Schulter. Die Prüfung toleriert diese Rundung. Der Drache bleibt wie im Ausgangsfilm beim Anflug in drei Bildern oben angeschnitten.
+
+Alle 150 PNGs und Bildzeiten je Filmfassung stimmten mit dem jeweiligen Projekt überein. Die Laternenebene, die Bahn der tragenden Hand, die Beinposen und die AAC-Tonspur blieben gleich. Beide MP4s dauern 15 Sekunden. Die separate lokale Vergleichsseite und Sols Bericht wurden bei 360 und 1.280 Pixeln Breite geprüft.
+
+Die CLI-Läufe prüften die neue Armsteuerung und den Variantenvergleich. Danach kamen die Zuordnung der verdeckenden Ebenen und die Prüfung auf der Szenenzeitleiste hinzu. Abschließend bestanden 152 automatisierte Tests und der Formatcheck. Alle 8.010 Bilder der 658 älteren Clips aus 98 ladbaren Projekten blieben einschließlich Zeiten und Anschnitt identisch. Die fünf oben genannten älteren Versuchsprojekte blieben ausgenommen.
