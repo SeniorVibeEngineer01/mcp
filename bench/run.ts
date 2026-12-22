@@ -13,12 +13,17 @@ import { instructions as standardInstructions, tasks as standardTasks } from "./
 import { limbPrompt, limbTasks, verifyMotion } from "./limbs.js";
 import { writeGallery, study, gallery } from "./gallery.js";
 import { boneTasks, boneInstructions, verifyBones } from "./bones.js";
+import { musicPrompt, verifyMusic } from "./music.js";
 const limbSuite = process.argv.includes("--limbs");
 const boneSuite = process.argv.includes("--bones");
-if (limbSuite && boneSuite) throw Error("Choose one test suite");
+const musicSuite = process.argv.includes("--music");
+if ([limbSuite, boneSuite, musicSuite].filter(Boolean).length > 1) throw Error("Choose one test suite");
 const articulated = limbSuite || boneSuite;
-const tasks = boneSuite ? boneTasks : limbSuite ? limbTasks : standardTasks;
-const [runName, sourceRun] = process.argv.slice(2).filter((s) => s !== "--limbs" && s !== "--bones");
+const tasks = musicSuite ? [] : boneSuite ? boneTasks : limbSuite ? limbTasks : standardTasks;
+const [runName, sourceRun] = process.argv
+  .slice(2)
+  .filter((s) => !["--limbs", "--bones", "--music"].includes(s));
+if (musicSuite && sourceRun) throw Error("Music tests always start with an empty store");
 
 const model = "gpt-6.2-sol",
   effort = "medium";
@@ -30,9 +35,13 @@ const runDir = (s: string) => {
 const dir = runDir(runId);
 if (existsSync(dir))
   throw Error("Choose a fresh run ID. To resume, supply a new ID followed by the incomplete ID.");
-const store = new Store(join(dir, "artwork"));
+const store = new Store(join(dir, musicSuite ? "soundtracks" : "artwork"));
+const service = musicSuite ? "music" : "pixelart";
 const callsPath = join(store.root, "calls.jsonl");
-const settings = { command: process.execPath, args: [resolve("dist/src/server.js"), store.root, "--trace"] };
+const settings = {
+  command: process.execPath,
+  args: [resolve(musicSuite ? "dist/src/music/server.js" : "dist/src/server.js"), store.root, "--trace"],
+};
 const toml =
   "{command=" +
   JSON.stringify(settings.command) +
@@ -47,7 +56,7 @@ const args = [
   "model_reasoning_effort=" + effort,
   "--ignore-user-config",
   "-c",
-  "mcp_servers.pixelart=" + toml,
+  "mcp_servers." + service + "=" + toml,
   "--sandbox",
   "read-only",
   "--no-subagents",
@@ -103,7 +112,8 @@ async function execute(prompt: string) {
     if (ev.type === "item.completed") {
       const item = ev.item;
       if (item.type === "agent_message") answer = item.text;
-      if (item.type === "mcp_tool_call" && item.server === "pixelart") {
+      if (item.type === "mcp_tool_call" && item.server !== service) unexpected = true;
+      if (item.type === "mcp_tool_call" && item.server === service) {
         tools++;
         const message = item.error?.message ?? item.result?.content?.[0]?.text ?? "";
         if (item.status === "failed" || item.result?.isError || message.startsWith("Input validation error"))
@@ -268,9 +278,21 @@ json(join(dir, "run.json"), {
   effort,
   limbSuite,
   boneSuite,
+  musicSuite,
   resumedFrom: sourceRun,
   started: new Date(),
 });
+if (musicSuite) {
+  writeFileSync(join(dir, "prompt.txt"), musicPrompt);
+  const start = performance.now();
+  const result = await execute(musicPrompt);
+  const elapsedMs = Math.round(performance.now() - start);
+  json(join(dir, "metrics.json"), { model, effort, elapsedMs, ...result });
+  check.ok(result.cliToolEvents > 0, "No music tool calls");
+  const report = verifyMusic(store.root);
+  json(join(dir, "verified.json"), report);
+  console.log(elapsedMs + " ms", result.cliToolEvents + " tool calls", result.usage, report);
+}
 // Reuse only fully verified snapshots. Never overwrite the earlier attempt or its exports.
 let resume = Boolean(sourceRun);
 for (const [i, task] of tasks.entries()) {
