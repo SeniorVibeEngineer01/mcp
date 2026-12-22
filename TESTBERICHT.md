@@ -177,3 +177,18 @@ Die vier Zusatzläufe starteten jeweils außerhalb des Repositories mit leerem P
 Bei der alten Kuriertasche fehlte das Glanzlicht in den Bildern 32, 33 und 88. Mit `rotation: "stable"` blieb es in allen 106 Bildern erhalten. Im isolierten Test mit zwei zehn Pixel langen Knochen und einem Zielabstand von 19 auf 20 Pixel sank der seitliche Kniesprung mit `softness: 3` von drei auf einen Pixel.
 
 Die Abschlussprüfung nach der Korrektur der Poseninterpolation umfasste 76 automatisierte Tests, 24 neue Exporte mit 407 Bildern und den Vergleich von 1.106 Bildern samt Bildzeiten aus 58 früheren Exporten. Sol erstellte in einer eigenen Sitzung aus den Messwerten und Exporten den lokalen Bericht `runs/technik-pruefung/bericht.html`. Alle fünf GIFs und sieben Links wurden offline bei 360 und 1.280 Pixeln Breite geprüft.
+
+## Musik für FarmingGame am 22. Dezember 2026
+
+Zwei unabhängige Sitzungen mit `gpt-6.2-sol`, Reasoning `medium` und dem [gleichen Auftrag](bench/music.ts) starteten mit leerem Musikspeicher. Die damalige `AGENTS.md` stand zur Verfügung. Beide Sitzungen verwendeten ausschließlich den Musik-MCP. Sol wählte jeweils Motiv, Tonart, Tempo und Mix und prüfte die Messwerte. Die Hörkontrolle erfolgte separat.
+
+| Entwurf | Sekunden | Aufrufe | Fehler | Eingabe | Davon Cache | Ausgabe |
+|---|---:|---:|---:|---:|---:|---:|
+| Weiter Himmel | 27,077 | 4 | 0 | 101.516 | 93.681 | 586 |
+| Über Wasser und Wiesen | 26,120 | 5 | 0 | 103.546 | 83.991 | 749 |
+
+Der erste Lauf platzierte die Aktionsakzente 400 ms zu spät. [Devlog Studio](https://github.com/Jochengehtab/FarmingGame/blob/61f792de3434180902f0bc8768f90e29fa545d39/tools/devlog-studio/studio.py#L656-L716) entfernt den Vorlauf bei Social-Szenen unter 30 Sekunden. Nach der Korrektur folgte der zweite Lauf. Im lokalen Hörvergleich wurde auch das erste Projekt mit der korrigierten Engine neu gerendert. Die ursprünglichen Läufe blieben unverändert.
+
+Alle fünf neuen Hörproben zum [Beispielprojekt](https://github.com/Jochengehtab/FarmingGame/blob/main/tools/devlog-studio/example.json) treffen die Sprungmarke bei 4,00 s und den Landeton bei 4,69 s. Jede WAV umfasst 672.000 Stereo-Samplepaare ohne Übersteuerung. Die gemessene Lautheit lag zwischen −18,8 und −17,2 LUFS. Der Vergleich mit der bisherigen Musik gleicht die Lautheit bei der Wiedergabe an.
+
+Die Prüfung umfasste 84 automatisierte Tests, Offline-Wiedergabe bei 360 und 1.280 Pixeln Breite und den Audioexport des originalen Studios. Die Studio-Brücke erzeugte identische Musikdateien. Der zusätzliche Sprachtest verwendete für die vier Beispielzeilen die lokale Teststimme Microsoft Zira und den FFmpeg-Mix des Studios. Die Synchronisation wurde anhand der Schnittbefehle geprüft. Ein fertiger Gameplay-Film lag für den Vergleich nicht vor.

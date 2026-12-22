@@ -21,3 +21,4 @@ Der ausführende Agent soll einen gewöhnlichen Nutzerauftrag vollständig ohne 
 - Nutze `review` vor dem Export für die aktuelle Fassung jedes Clips und jeder betroffenen Szene. Kontrolliere Vorschau und Skelett am Schleifenübergang, Bodenkontakt, Gelenkwinkel, Griffe und Verdeckungen. Prüfe Korrekturen erneut. Vergleiche bei verlustfreien Änderungen alle Bilder und Bildzeiten mit `compare`.
 - Für Änderungen an Gelenken und Bewegung verwende den spezialisierten Codex-Test `npm run test:codex -- <neuer-laufname> --limbs`.
 - Für Änderungen an Hierarchie, Bewegungsvorlagen und Übertragung prüfe zusätzlich `npm run test:codex -- <neuer-laufname> --bones`.
+- Für Promomusik nutze `music` und prüfe die letzte Fassung mit `review` auf Schnittmarken, Sprache und Pegel. Halte Hörproben und Messwerte auseinander. Teste Änderungen mit `npm run test:codex -- <neuer-laufname> --music`. Musikexporte bleiben lokal. Siehe [MUSIC.md](MUSIC.md).
