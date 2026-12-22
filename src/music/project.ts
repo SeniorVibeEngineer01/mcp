@@ -71,7 +71,9 @@ const extras = {
   overrides: channelMap(z.array(note).max(512).nullable())
     .describe("Replace all notes of listed tracks. [] mutes, null restores generation.")
     .optional(),
-  levels: channelMap(z.number().min(-60).max(9)).describe("Per-track gain in dB. -60 mutes.").optional(),
+  levels: channelMap(z.number().min(-60).max(9))
+    .describe("Track gain in dB. 0 unchanged, -6 quieter, +3 louder, -60 mutes.")
+    .optional(),
   duck: z
     .array(z.strictObject({ fromMs: ms, toMs: ms, db: z.number().min(-24).max(0).optional() }))
     .max(80)

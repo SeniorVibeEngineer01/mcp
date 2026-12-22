@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,6 +64,22 @@ test("Music MCP imports an editor document, protects project files and delivers 
   assert.ok(!doc.includes("window.bad=1</script>") && doc.includes("&lt;test &amp; cue&gt;"));
   const first = await call("export", { project, stems: true });
   assert.ok(readFileSync(first.outputs.audio).equals(readFileSync(review.outputs.audio)));
+  const bridge = fileURLToPath(new URL("../src/music/studio.js", import.meta.url));
+  const source = join(root, "studio project.json");
+  const output = join(root, "sound track.wav");
+  const fromStudio = (...extra: string[]) =>
+    execFileSync(process.execPath, [bridge, source, output, ...extra], { stdio: "pipe" });
+  writeFileSync(source, "\uFEFF" + JSON.stringify(farmDemo));
+  fromStudio();
+  assert.ok(readFileSync(output).equals(readFileSync(first.outputs.audio)));
+  assert.throws(() => fromStudio(), /EEXIST/);
+  rmSync(output);
+  writeFileSync(source, JSON.stringify({ ...farmDemo, style: "classic" }));
+  assert.throws(() => fromStudio(first.outputs.project), /andere Dauer/);
+  assert.ok(!existsSync(output));
+  writeFileSync(source, JSON.stringify({ ...farmDemo, music_style: "chip" }));
+  fromStudio(first.outputs.project);
+  assert.ok(readFileSync(output).equals(readFileSync(first.outputs.audio)));
   for (const part of parts) assert.equal(readFileSync(first.outputs[part]).length, 672000 * 4 + 44);
   const originalNotes = (await call("inspect", { project, part: "melody" })).notes;
   await call("edit", { project, settings: { overrides: { melody: [{ ...originalNotes[0], midi: 63 }] } } });
