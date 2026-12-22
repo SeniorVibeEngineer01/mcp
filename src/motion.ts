@@ -7,6 +7,7 @@ import { travel } from "./timing.js";
 import { footPixels, tipRadius } from "./feet.js";
 import { articulationAt, handPixels } from "./hands.js";
 import { armReview } from "./arm-review.js";
+import { planarRange } from "./depth.js";
 
 export function skeleton(img: Raster, p: Project, key: string, i: number, anchors?: Anchors) {
   const a = clip(p, key),
@@ -109,7 +110,12 @@ function turn(prev: JointPose, now: JointPose) {
       dy = prev[b][1] - prev[a][1];
     const x = now[b][0] - now[a][0],
       y = now[b][1] - now[a][1];
-    max = Math.max(max, Math.atan2(Math.abs(dx * y - dy * x), dx * x + dy * y));
+    const j = a === "root" ? 0 : 1;
+    const dz = prev.depth ? prev.depth.z[j + 1] - prev.depth.z[j] : 0;
+    const z = now.depth ? now.depth.z[j + 1] - now.depth.z[j] : 0;
+    const cross =
+      dz || z ? Math.hypot(dy * z - dz * y, dz * x - dx * z, dx * y - dy * x) : Math.abs(dx * y - dy * x);
+    max = Math.max(max, Math.atan2(cross, dx * x + dy * y + dz * z));
   }
   return max;
 }
@@ -126,7 +132,12 @@ function nearby(
   down: number,
 ) {
   const [x, y] = pose.end;
-  const chain = pose.projection ? { ...def, ...pose.projection } : def;
+  if (pose.depth?.adjusted || pose.depth?.conflict) return;
+  const chain = pose.depth
+    ? { ...def, ...pose.projection, spatial: pose.depth, flex: planarRange(def, pose.depth.tilt) }
+    : pose.projection
+      ? { ...def, ...pose.projection }
+      : def;
   const reach = chain.upper + chain.lower,
     radius = Math.min(8, Math.ceil(reach / 2));
   const pad = Math.floor((def.taper?.[1] ?? def.width) / 2);
@@ -151,6 +162,19 @@ function nearby(
       }
     }
   return best;
+}
+
+function depthRanges(path: (JointPose | null | undefined)[]) {
+  const samples = path.flatMap((pose) => (pose?.depth ? [pose.depth] : []));
+  if (!samples.length) return;
+  const range = (values: number[]) =>
+    [Math.min(...values), Math.max(...values)].map((v) => Math.round(v * 100) / 100);
+  return {
+    root: range(samples.map((d) => d.z[0])),
+    joint: range(samples.map((d) => d.z[1])),
+    end: range(samples.map((d) => d.z[2])),
+    flex: range(samples.map((d) => d.flex)),
+  };
 }
 
 export function motion(renderer: Renderer, p: Project, key: string, armsOnly = false) {
@@ -243,9 +267,13 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
       if (prev && turn(prev, pose) > Math.PI / 2) abrupt.push(i);
       // When the endpoint almost reaches the root, a single pixel may flip the entire pose.
       const chain = pose.projection ?? def;
+      const z = pose.depth?.z;
+      const reach = z
+        ? Math.hypot(chain.upper, z[1] - z[0]) + Math.hypot(chain.lower, z[2] - z[1])
+        : chain.upper + chain.lower;
       if (
-        Math.hypot(pose.end[0] - pose.root[0], pose.end[1] - pose.root[1]) <
-        (chain.upper + chain.lower) * 0.2
+        Math.hypot(pose.end[0] - pose.root[0], pose.end[1] - pose.root[1], z ? z[2] - z[0] : 0) <
+        reach * 0.2
       )
         folded.push(i);
       if (pose.miss > 1e-6) unreachable.push(i);
@@ -281,6 +309,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
           slip.push(i);
       }
     const path = poses.map((map) => map.get(k));
+    const depth = depthRanges(path);
     const floor = def.kind === "leg" && a.ground ? a.ground.y : p.height;
     for (const i of new Set([...unreachable, ...folded, ...abrupt])) {
       if (armsOnly || suggestions.length >= 8) break;
@@ -329,6 +358,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
         ...(projectionAdjusted.length ? { projectionAdjusted } : {}),
         ...(depthClamped.length ? { depthClamped } : {}),
         ...(depthConflict.length ? { depthConflict } : {}),
+        ...(depth ? { depth } : {}),
       },
     ] as const;
   });

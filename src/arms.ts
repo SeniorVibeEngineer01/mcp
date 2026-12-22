@@ -94,7 +94,14 @@ function checkVariant(p: Project, next: Project, key: string, before: Analysis, 
     for (const k of Object.keys(before.limbs)) {
       const a = current.get(k),
         b = candidate.get(k);
-      if (a && b && (a.end[0] !== b.end[0] || a.end[1] !== b.end[1] || a.angle !== b.angle))
+      if (
+        a &&
+        b &&
+        (a.end[0] !== b.end[0] ||
+          a.end[1] !== b.end[1] ||
+          a.angle !== b.angle ||
+          a.depth?.z[2] !== b.depth?.z[2])
+      )
         blocked.add(k + ".wrist");
     }
   }

@@ -30,7 +30,10 @@ export class Renderer {
   private rotations = new WeakMap<Animation, Map<Layer, StableRotation>>();
   private cachedPixels = 0;
   private drawings: DrawingCache;
-  constructor(private load: (key: string) => Project) {
+  constructor(
+    private load: (key: string) => Project,
+    private readonly depthView = false,
+  ) {
     this.drawings = new DrawingCache(load);
   }
 
@@ -118,10 +121,11 @@ export class Renderer {
     const img = new Raster(p.width, p.height, owners);
     if (trace && owners) img.owner = 81;
     const rig = joints(p, key, i, anchors);
-    const depth = solo ? undefined : depthBuffer(p, rig);
-    const sources = a.lights ? emitters(a, i, (e) => effectPosition(this, p, key, i, e, rig)) : [];
+    const depth = solo && !this.depthView ? undefined : depthBuffer(p, rig, this.depthView);
+    const sources =
+      a.lights && !this.depthView ? emitters(a, i, (e) => effectPosition(this, p, key, i, e, rig)) : [];
     if (sceneLights) sources.push(...sceneLights);
-    if (!solo && a.effects?.length) drawEffects(this, img, p, key, i, rig, "back");
+    if (!solo && !this.depthView && a.effects?.length) drawEffects(this, img, p, key, i, rig, "back");
     for (const [id, l] of p.layers.entries()) {
       if (!included(l, key, a, i) || (solo ? l.name !== solo : l.visible === false)) continue;
       const limb = rig.limbs.get(l.name),
@@ -177,6 +181,10 @@ export class Renderer {
         const base = (l.z ?? 0) + (held?.depth?.z[2] ?? bone?.z ?? 0);
         const labels = zMap ? depthLabels(layer, project, !!(angle || x || y || a.action)) : undefined;
         depth.blit(img, ink, base, zMap, labels);
+      } else if (this.depthView) {
+        const placed = project(layer);
+        for (let j = 0; j < placed.data.length; j++) if (placed.data[j]) placed.data[j] = 0xff40362e;
+        img.blit(placed, 0, 0);
       } else if (sources.length && p.materials)
         img.blit(illuminate(project(layer), p, l.name, sources), 0, 0);
       else if (angle) img.blit(project(layer), 0, 0);
@@ -185,7 +193,7 @@ export class Renderer {
     }
     if (solo) return img;
     img.owner = trace && owners ? 81 : 0;
-    if (a.effects?.length) drawEffects(this, img, p, key, i, rig, "middle");
+    if (!this.depthView && a.effects?.length) drawEffects(this, img, p, key, i, rig, "middle");
     for (const [actorIndex, actor] of (a.actors ?? []).entries()) {
       if (trace && owners) img.owner = 65 + actorIndex;
       const { sprite, samples } = this.playback(a, actor);
@@ -224,6 +232,7 @@ export class Renderer {
       for (const source of frame.clippedSources) img.clippedSources.add(source);
       if (img.clipped > before + frame.clipped) img.clippedSources.add("actor/" + actor.project);
     }
+    if (this.depthView) return img;
     if (trace && owners) img.owner = 81;
     if (a.effects?.length) drawEffects(this, img, p, key, i, rig, "front");
     if (trace && owners) img.owner = 82;

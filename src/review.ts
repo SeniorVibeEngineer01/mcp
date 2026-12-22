@@ -12,11 +12,18 @@ export type Check = keyof Evidence;
 
 export function reviewFrames(key: string, a: Animation, focus: number[] = []) {
   const n = a.durations.length;
-  if ((!focus.length && !a.effects?.length && !a.action && !a.articulation) || n <= 16)
+  const depthPaths = [...Object.values(a.keys?.depth ?? {}), ...Object.values(a.keys?.boneZ ?? {})];
+  if ((!focus.length && !a.effects?.length && !a.action && !a.articulation && !depthPaths.length) || n <= 16)
     return previewFrames(key, n).frames;
   // Keep the seam and the start of even a single-frame effect in the contact sheet.
   const picked = new Set([0, n - 1]);
   for (const i of focus.slice(0, 4)) if (i >= 0 && i < n) picked.add(i);
+  for (const path of depthPaths)
+    if (path.length && picked.size < 10) {
+      // Include a representative extreme, even with dense transition curves.
+      const extreme = path.reduce((a, b) => (Math.abs(a.at(-1)!) >= Math.abs(b.at(-1)!) ? a : b));
+      picked.add(extreme[0]);
+    }
   if (a.action) {
     const { start, contact, follow, recovery, end, smears } = a.action;
     for (const i of [start, contact, follow, recovery, end, ...(smears ?? []).map((s) => s.frame)])

@@ -31,7 +31,7 @@ export function spatialFlex(tilt: Point, angle: number) {
 
 // Translate 3D flex bounds into a range for the existing planar IK/FK solver.
 // The dot product is monotone in planar flex over the interval 0..180.
-function planarRange(def: Limb, tilt: Point): Point | undefined {
+export function planarRange(def: Limb, tilt: Point): Point | undefined {
   const bounds = def.depthLimits?.flex;
   const [lo, hi] = def.flex ?? [0, 180];
   if (!bounds) return [lo, hi];

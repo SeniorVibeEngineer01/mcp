@@ -5,9 +5,20 @@ import { projectLabels } from "./detail-track.js";
 
 type State = ReturnType<typeof joints>;
 
+// Fixed across frames and actors so moving the hand doesn't recolor the torso.
+// Neutral white, cooler with negative Z, warmer with positive Z.
+export function depthColor(z: number) {
+  const t = Math.tanh(z / 6),
+    amount = Math.abs(t);
+  const red = 255 - Math.round(211 * Math.max(0, -t));
+  const green = 255 - Math.round((t > 0 ? 141 : 103) * amount);
+  const blue = 255 - Math.round(205 * Math.max(0, t));
+  return (0xff000000 | (blue << 16) | (green << 8) | red) >>> 0;
+}
+
 // A depth buffer spans the character, not the backdrop or overlays. Ordinary
 // layers between the two outermost participating layers lie at Z=0.
-export function depthBuffer(p: Project, state: State) {
+export function depthBuffer(p: Project, state: State, diagnostic = false) {
   const members = new Set<string>();
   for (const [k, limb] of state.limbs)
     if (limb?.depth) {
@@ -44,7 +55,7 @@ export function depthBuffer(p: Project, state: State) {
         // Equal depths (including small trig errors) keep authored order.
         if (z < buffer[i] - 1e-8) continue;
         buffer[i] = z;
-        img.set(i % p.width, Math.floor(i / p.width), color);
+        img.set(i % p.width, Math.floor(i / p.width), diagnostic ? depthColor(z) : color);
       }
       img.clipped += layer.clipped;
     },

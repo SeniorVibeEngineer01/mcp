@@ -6,7 +6,8 @@ import { motion } from "../src/motion.js";
 import { Renderer } from "../src/render.js";
 import { rgba } from "../src/pixels.js";
 import { depthSample } from "../src/bones.js";
-import { inspectClip, Reviews } from "../src/review.js";
+import { inspectClip, reviewFrames, Reviews } from "../src/review.js";
+import { depthColor } from "../src/depth-buffer.js";
 import { capture, insertPoses, transfer } from "../src/library.js";
 import { posePlan } from "../src/poseplan.js";
 import { transition } from "../src/transition.js";
@@ -282,6 +283,52 @@ test("Retargeting scales each rise independently, including camera-axis IK with 
   verify(d);
   assert.deepEqual(arm(d, 0, "copy").end, [8, 20]);
   assert.deepEqual(arm(d, 0, "copy").depth!.z, [3, 8, 23]);
+});
+
+test("Depth view uses actual winners, can reveal a hidden layer and keeps regular colors intact", () => {
+  const p = puppet(),
+    r = new Renderer(() => p, true);
+  p.rig!.arm.z = [-6, 0, 6];
+  const f = r.frame(p, "reach");
+  assert.equal(f.get(12, 20), depthColor(0));
+  assert.equal(f.get(24, 20), depthColor(6));
+  assert.equal(r.frame(p, "reach", 0, "arm").get(8, 20), depthColor(-6));
+  assert.equal(new Renderer(() => p).frame(p, "reach").get(24, 20), rgba(p.palette.D));
+  assert.notEqual(depthColor(6), depthColor(-6));
+  assert.notEqual(f.get(0, 0), depthColor(0));
+  assert.notEqual(f.get(0, 0), 0);
+});
+
+test("Spatial turns detect a depth reversal and do not flag a straight arm toward the camera as folded", () => {
+  const p = puppet();
+  animate(p, "reach", {
+    keys: {
+      interpolation: "step",
+      depth: {
+        arm: [
+          [0, 0, 10, 20],
+          [2, 0, -10, -20],
+        ],
+      },
+    },
+  });
+  verify(p);
+  const m = motion(new Renderer(() => p), p, "reach")!.limbs.arm;
+  assert.deepEqual(m.abrupt, [0, 2]);
+  assert.deepEqual(m.folded, []);
+  assert.deepEqual(m.depth!.end, [-20, 20]);
+  animate(p, "reach", {
+    durations: Array(45).fill(60),
+    keys: {
+      depth: {
+        arm: [
+          [0, 0, 0, 0],
+          [19, 0, 9, 18],
+        ],
+      },
+    },
+  });
+  assert.ok(reviewFrames("reach", p.animations.reach).includes(19));
 });
 
 test("Invalid depths, bad limits, unknown drivers and ambiguous frames are rejected", () => {

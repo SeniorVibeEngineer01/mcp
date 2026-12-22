@@ -650,12 +650,18 @@ function createServer() {
       scale: z.int().min(1).max(16).optional(),
       onion: z.boolean().optional(),
       skeleton: z.boolean().optional(),
+      depth: z
+        .boolean()
+        .optional()
+        .describe(
+          "Depth map of sprite layers. Orange = near (+Z), white = zero, blue = far, dark grey = outside depth stack. Omits effects and final overlays. Does not count as final review.",
+        ),
       layer: name.optional(),
       region: area.optional(),
     },
     (a) => {
       const p = store.load(a.project),
-        renderer = new Renderer(store.load),
+        renderer = new Renderer(store.load, a.depth),
         images: Buffer[] = [];
       const checked: ReturnType<typeof inspectClip>[] = [];
       const data = selected(a).map((key) => {
@@ -666,6 +672,7 @@ function createServer() {
           !a.layer &&
           !a.region &&
           !a.onion &&
+          !a.depth &&
           selection.frames.includes(0) &&
           selection.frames.includes(n - 1)
         )
@@ -721,8 +728,15 @@ function createServer() {
           Object.values(by).map((indices) => indices[0]),
         );
         const sceneFocus = inspection.data?.scene?.flatMap((actor) => actor.arms?.focus ?? []) ?? [];
+        const depthFocus = Object.values(inspection.data?.motion?.limbs ?? {}).flatMap((l) =>
+          l.depth
+            ? [l.depthConflict?.[0], l.depthClamped?.[0], l.projectionAdjusted?.[0]].filter(
+                (i): i is number => i !== undefined,
+              )
+            : [],
+        );
         const frames = reviewFrames(key, timeline, [
-          ...new Set([...(arms?.focus ?? []), ...sceneFocus, ...hidden]),
+          ...new Set([...depthFocus, ...(arms?.focus ?? []), ...sceneFocus, ...hidden]),
         ]);
         const sheets = inspection.signatures.skeleton ? [false, true] : [false];
         for (const skeleton of sheets)

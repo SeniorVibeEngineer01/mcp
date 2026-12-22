@@ -1,4 +1,4 @@
-# 2D-Skelette für Pixel-Art
+# Skelette für Pixel-Art
 
 Beginne in Codex mit einer Grundzeichnung in der endgültigen Auflösung. Der Rumpf, der Kopf und bewegliche Accessoires brauchen eigene Ebenen. Für jeden Arm und jedes Bein reicht eine leere Ebene. Codex kann dann den Körper über Knochen bewegen, einzelne Hände gezielt platzieren und die Füße während einer Standphase am Boden halten.
 
@@ -55,7 +55,8 @@ Die folgenden Blöcke sind die Argumente der jeweiligen MCP-Aufrufe. Der [Integr
 - `pivot` und `root` liegen immer in den absoluten Koordinaten der Grundzeichnung. Beim Animieren erbt ein Kind die Drehung und Verschiebung der Eltern.
 - `limit` begrenzt die lokale Drehung eines Knochens. `swing` begrenzt den Winkel des ersten Segments zur lokalen Senkrechten nach unten. `flex` begrenzt die Beugung von 0° für eine gerade Gliedmaße bis 180° für eine vollständig gefaltete.
 - `lag` verzögert die geerbte Drehung um eine Bildanzahl. `drag` addiert Grad pro Pixel horizontaler Verschiebung während dieser Zeit. Ohne Angabe von `lag` nutzt `drag` ein Bild. Der Ansatz bleibt am aktuellen Elternknochen. Der Effekt eignet sich für einen Zopf, Schal oder Schwanz.
-- Die Bindung einer Ebene ist eindeutig. Lege für einen gehaltenen Gegenstand eine Ebene mit dem Drehpunkt am Griff an und benenne sie im Arm über `held`. `tip` bleibt ein zentriertes, aufrechtes Pixelraster. Für wechselnde Fingerstellungen und perspektivische Verkürzung verwende [`hands` und `animate.articulation`](HANDS.md). Die Reihenfolge der Ebenen bestimmt die Verdeckung.
+- Die Bindung einer Ebene ist eindeutig. Lege für einen gehaltenen Gegenstand eine Ebene mit dem Drehpunkt am Griff an und benenne sie im Arm über `held`. `tip` bleibt ein zentriertes, aufrechtes Pixelraster. Für wechselnde Fingerstellungen und manuelle Verkürzung verwende [`hands` und `animate.articulation`](HANDS.md).
+- Die Reihenfolge der Ebenen bestimmt die Verdeckung. Für Bewegungen aus der Bildebene ermöglicht [2,5D mit `keys.depth`](DEPTH.md) eine automatische Verkürzung und pixelgenaue Verdeckung.
 
 ### 3. Gehen
 

@@ -470,6 +470,29 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   ];
   assert.equal(steps.length, actions.length);
   for (const [i, action] of actions.entries()) await call(action, steps[i]);
+  const depthDoc = readFileSync(new URL("../../DEPTH.md", import.meta.url), "utf8");
+  const command = JSON.parse(/`{3}json\s+([^\x60]+)`{3}/.exec(depthDoc)![1]);
+  const reach = { project: "robo", animation: "reach" };
+  await call("animate", command);
+  const pose3d = (await call("inspect", { ...reach, frame: 6 })).data.timeline.joints.farArm;
+  assert.deepEqual(pose3d.depth.z, [-2, 1, 6]);
+  assert.ok(pose3d.projection.lower < 4);
+  await call("animate", { ...reach, keys: { depth: { farArm: [[12, 0, 1, 2]] } } }, true);
+  await call("analyze", reach);
+  for (const skeleton of [false, true])
+    assert.equal((await call("preview", { ...reach, depth: true, skeleton })).image.type, "image");
+  const reachExport = { project: reach.project, animations: [reach.animation] };
+  assert.match((await call("export", reachExport, true)).data, /preview/);
+  const review = (await call("review", reach)).data;
+  assert.deepEqual(review.motion.limbs.farArm.depth.end, [-2, 6]);
+  assert.equal((await call("export", reachExport)).data[0].reviewed, true);
+  await call("animate", { ...reach, keys: { depth: { farArm: [] } } });
+  await call("export", reachExport, true);
+  await call("undo", { project: "robo" });
+  assert.deepEqual(
+    (await call("inspect", { ...reach, frame: 6 })).data.timeline.joints.farArm.depth.z,
+    [-2, 1, 6],
+  );
   const follow = await call("transition", {
     project: "robo",
     animation: "folge",

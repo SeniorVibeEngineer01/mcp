@@ -73,7 +73,7 @@ export function verifyMotion(renderer: Renderer, p: Project, key: string) {
   const starts = (indices: number[]) => indices.filter((i) => !indices.includes((i + total - 1) % total));
   for (const k of keys) {
     check.ok(p.animations.base.targets?.[k], "Missing rest pose for " + k);
-    const limb: Record<string, number[]> = report.limbs[k];
+    const limb: (typeof report.limbs)[string] = report.limbs[k];
     for (const field of [
       "unreachable",
       "detached",
