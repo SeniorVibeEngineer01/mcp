@@ -109,7 +109,7 @@ function createServer() {
         }
         const elapsedMs = Math.round((performance.now() - started) * 100) / 100;
         if (trace) {
-          const { project, animation, animations, onion, skeleton } = args as Record<string, unknown>;
+          const { project, animation, animations, onion, skeleton, depth } = args as Record<string, unknown>;
           const audit = {
             tool: key,
             project,
@@ -117,6 +117,7 @@ function createServer() {
             animations,
             onion,
             skeleton,
+            depth,
             elapsedMs,
             error,
             image: Boolean(response.images?.length),

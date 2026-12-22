@@ -267,3 +267,29 @@ Sol verglich die Armhaltungen mit `balance_arms`, änderte mit `animate` selbst 
 Alle 150 PNGs und Bildzeiten je Filmfassung stimmten mit dem jeweiligen Projekt überein. Die Laternenebene, die Bahn der tragenden Hand, die Beinposen und die AAC-Tonspur blieben gleich. Beide MP4s dauern 15 Sekunden. Die separate lokale Vergleichsseite und Sols Bericht wurden bei 360 und 1.280 Pixeln Breite geprüft.
 
 Die CLI-Läufe prüften die neue Armsteuerung und den Variantenvergleich. Danach kamen die Zuordnung der verdeckenden Ebenen und die Prüfung auf der Szenenzeitleiste hinzu. Abschließend bestanden 152 automatisierte Tests und der Formatcheck. Alle 8.010 Bilder der 658 älteren Clips aus 98 ladbaren Projekten blieben einschließlich Zeiten und Anschnitt identisch. Die fünf oben genannten älteren Versuchsprojekte blieben ausgenommen.
+
+## 2,5D und Kameraschlag am 22. Dezember 2026
+
+`gpt-6.2-sol` mit Reasoning `medium` hatte in allen Läufen Zugriff auf die `AGENTS.md`. Jede Reihe begann in einem leeren Projektspeicher. Folgeaufgaben in `--limbs` und `--bones` nutzten wie bisher die zuvor erstellte Botin und Pilotin. Es gab keine mitgelieferten Grafiken, Posen, Diagnosen oder manuellen Änderungen an Sols Ergebnissen.
+
+| Auftrag | Sekunden | MCP-Aufrufe laut CLI | Fehler | Eingabetokens | Davon im Cache | Ausgabetokens |
+|---|---:|---:|---:|---:|---:|---:|
+| Vier Aufgaben mit `--limbs` | 412,127 | 99 | 6 | 1.695.798 | 1.592.508 | 15.221 |
+| Zwei Aufgaben mit `--bones` | 182,555 | 38 | 2 | 805.190 | 758.755 | 6.541 |
+| Freie Boxanimation mit `--depth` | 134,784 | 19 | 1 | 347.161 | 317.512 | 5.502 |
+| Technischer Erstversuch mit `--depth-auto` | 111,102 | 10 | 1 | 307.220 | 284.289 | 4.651 |
+| Technische Wiederholung nach Renderer-Korrektur | 123,709 | 19 | 2 | 396.614 | 357.351 | 5.134 |
+
+Alle sechs bisherigen Aufgaben bestanden beim ersten Versuch. Gegenüber dem vorigen Durchlauf brauchte die Gliedmaßenreihe 30 Aufrufe weniger, die Knochenreihe sechs mehr. Die Läufe überschnitten sich zeitlich. Aus einzelnen Versuchen lässt sich kein verlässlicher Geschwindigkeitsvorteil ableiten. Die Pilotin winkt mit freiem Gesicht. Beim Sprint markierte die Prüfung zwei Bilder mit hohem Ellenbogen, bei der Laterne vier. Die technische Prüfung schließt solche Posen nicht aus.
+
+### Boxerin in 48 × 48 Pixeln
+
+Die drei separaten Aufträge verlangten einen Schlag aus der Verdeckung zur Kamera und zurück. Nur die beiden technischen Aufträge nannten `keys.depth` und räumliche Gelenkgrenzen. Die Kontrolle verglich die sichtbaren Pixel des Schlagarms und des Rumpfs in den Überlappungsbereichen mit den einzeln gerenderten Ebenen.
+
+- **Frei** wählte Sol selbst Tiefenwerte, ohne Winkelgrenzen zu setzen. Der Unterarm verkürzt sich von 8,9 auf 3,2 Pixel. Im ersten Bild verdeckt der Rumpf 82 Armpixel, im siebten liegt der Arm auf 93 gemeinsamen Pixeln vorne. Am Übergang der 13 Bilder unterscheiden sich 13 Pixel. Den Fehler bei der zeitlichen Auflösung korrigierte Sol selbst.
+- **Technischer Erstversuch** mit 13 Bildern und räumlichen Grenzen. Der Handschuh überdeckt in vier Bildern das untere Gesicht. Die Augen bleiben frei. Der Schlag wirkt dadurch eher wie eine Deckung. Sol korrigierte eine unvollständige Tiefenkurve. Die anschließende Korrektur der Tiefenwahl bei übereinanderliegenden Segmenten im Renderer betrifft fünf Pixel in drei Bildern. Der ursprüngliche Export blieb unverändert.
+- **Technische Wiederholung** mit demselben Auftrag und leerem Speicher. Sol korrigierte ungleich breite Zeilen einer Handzeichnung und unvollständige Knochenwerte. Alle fünf technischen Kriterien sind erfüllt. In 860 ms führt Sol das Handgelenk von Z = −6 bis +11 und zurück. Der Unterarm verkürzt sich von 7,9 auf 3,9 Pixel. In acht der zwölf Bilder ist weniger als ein Viertel des hinteren Handschuhs sichtbar. Der Wechsel nach vorn ist kurz, das Gesicht bleibt frei. Erstes und letztes Bild sind pixelgleich.
+
+Die freie Animation und die Wiederholung stimmen mit dem abschließenden Renderer einschließlich aller PNGs und Bildzeiten überein. Alle drei gespeicherten GIFs stimmen mit ihren jeweiligen PNG-Folgen und Bildzeiten überein. Wiedergabe und Gelenkansicht der lokalen HTML-Player funktionierten in Chrome. Die Layouts wurden mit 360 und 1.280 Pixeln Breite geprüft.
+
+Die 166 automatisierten Tests und der Formatcheck bestanden. Darin enthalten sind 3.087 Kombinationen aus Tiefen und Beugewinkeln, eine gespiegelte Szene mit Fußfixierung und der dokumentierte Ablauf über MCP. Alle 8.010 Bilder der 658 älteren Clips aus 98 ladbaren Projekten blieben einschließlich Zeiten und Anschnitt identisch. Die fünf bereits inkompatiblen Versuchsprojekte blieben ausgenommen.

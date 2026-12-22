@@ -15,7 +15,9 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     rmSync(root, { recursive: true, force: true });
   });
   const entry = fileURLToPath(new URL("../src/server.js", import.meta.url));
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [entry, root] }));
+  await client.connect(
+    new StdioClientTransport({ command: process.execPath, args: [entry, root, "--trace"] }),
+  );
   const tools = await client.listTools();
   const catalog = new Set(tools.tools.map((tool) => tool.name));
   assert.equal(catalog.size, tools.tools.length);
@@ -482,6 +484,15 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   for (const skeleton of [false, true])
     assert.equal((await call("preview", { ...reach, depth: true, skeleton })).image.type, "image");
   const reachExport = { project: reach.project, animations: [reach.animation] };
+  const views = readFileSync(join(root, "calls.jsonl"), "utf8")
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => JSON.parse(s))
+    .filter((c) => c.tool === "preview" && c.depth);
+  assert.deepEqual(
+    views.map((c) => c.skeleton),
+    [false, true],
+  );
   assert.match((await call("export", reachExport, true)).data, /preview/);
   const review = (await call("review", reach)).data;
   assert.deepEqual(review.motion.limbs.farArm.depth.end, [-2, 6]);

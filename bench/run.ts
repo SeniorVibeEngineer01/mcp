@@ -100,6 +100,7 @@ type Call = {
   error: boolean;
   image: boolean;
   skeleton?: boolean;
+  depth?: boolean;
   result?: { path: string; animation: string; reviewed: boolean }[];
 };
 function calls(path = callsPath): Call[] {
@@ -216,7 +217,7 @@ function verify(i: number, log: Call[], out: string) {
       c.animations ? c.animations.includes(key) : (c.animation ?? "base") === key,
     );
     check.ok(
-      checks.some((c) => (c.tool === "preview" || c.tool === "review") && c.image),
+      checks.some((c) => (c.tool === "preview" || c.tool === "review") && c.image && !c.depth),
       "Missing preview " + key,
     );
     check.ok(
@@ -266,11 +267,11 @@ function verify(i: number, log: Call[], out: string) {
         : undefined;
     if (articulated) {
       check.ok(
-        checks.some((c) => c.image && (c.skeleton || c.tool === "review")),
+        checks.some((c) => c.image && !c.depth && (c.skeleton || c.tool === "review")),
         "No skeleton check on " + key,
       );
       check.ok(
-        checks.some((c) => c.image && !c.skeleton),
+        checks.some((c) => c.image && !c.depth && !c.skeleton),
         "No clean preview on " + key,
       );
       check.deepEqual(analysis.clipped, [], key + " clipped: " + analysis.clippedSources);
