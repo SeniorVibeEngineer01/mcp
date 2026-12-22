@@ -75,7 +75,31 @@ export function synchronize(r: Renderer, p: Art, link: Link, loop: boolean) {
 
   function effects(sprite: Art, animation: string, placed: Sample[], tag: string, actor?: Actor) {
     const src = clip(sprite, animation);
-    if (!src.effects?.length || link.effects === false) return;
+    if (link.effects === false) return;
+    const firstCue = out.length;
+    // Score the first displayed sample of the contact phase in each cycle.
+    // A fitted or offset actor can skip its nominal contact frame.
+    const action = src.action;
+    if (action?.cue) {
+      let sequence = 0;
+      for (const [frame, s] of placed.entries()) {
+        if (s.frame < action.contact || s.frame >= action.follow) continue;
+        const prev = placed[frame - 1];
+        if (prev && prev.frame >= action.contact && prev.frame <= s.frame) continue;
+        if (
+          actor &&
+          (s.x + sprite.width <= 0 || s.x >= p.width || s.y + sprite.height <= 0 || s.y >= p.height)
+        )
+          continue;
+        out.push({
+          id: `action-${tag}-${++sequence}`,
+          kind: action.cue,
+          frame,
+          pan: actor ? pan(s.x + (sprite.width - 1) / 2) : 0,
+        });
+      }
+    }
+    if (!src.effects?.length) return;
     const ms = starts(src.durations);
     for (const e of src.effects) {
       const kind = sounds[e.kind];
@@ -122,7 +146,13 @@ export function synchronize(r: Renderer, p: Art, link: Link, loop: boolean) {
             pan: local ? pan(x) : 0,
             gainDb: gainDb[e.kind] ?? (bed ? -3 : 0),
           };
-          out.push(active);
+          if (
+            !action?.cue ||
+            !out
+              .slice(firstCue)
+              .some((e) => e.id.startsWith("action-") && e.frame === frame && e.kind === kind)
+          )
+            out.push(active);
         }
         if (bed) active.durationMs = (active.durationMs ?? 0) + a.durations[frame];
         phase = cycle;

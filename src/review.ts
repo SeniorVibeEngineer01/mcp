@@ -5,17 +5,25 @@ import { analyze, type Renderer } from "./render.js";
 import { motion } from "./motion.js";
 import { sceneAnalysis } from "./scene.js";
 import { Raster } from "./pixels.js";
+import { pixelSummary } from "./details.js";
 
 type Evidence = { preview?: string; skeleton?: string; analysis?: string };
 export type Check = keyof Evidence;
 
 export function reviewFrames(key: string, a: Animation) {
   const n = a.durations.length;
-  if (!a.effects?.length || n <= 16) return previewFrames(key, n).frames;
+  if ((!a.effects?.length && !a.action && !a.articulation) || n <= 16) return previewFrames(key, n).frames;
   // Keep the seam and the start of even a single-frame effect in the contact sheet.
   const picked = new Set([0, n - 1]);
-  for (const e of a.effects) if (picked.size < 16) picked.add(e.start ?? 0);
-  for (const e of a.effects)
+  if (a.action) {
+    const { start, contact, follow, recovery, end, smears } = a.action;
+    for (const i of [start, contact, follow, recovery, end, ...(smears ?? []).map((s) => s.frame)])
+      if (picked.size < 16) picked.add(i);
+  }
+  for (const e of a.effects ?? []) if (picked.size < 16) picked.add(e.start ?? 0);
+  for (const path of Object.values(a.articulation ?? {}))
+    for (const k of path) if (picked.size < 16) picked.add(k.frame);
+  for (const e of a.effects ?? [])
     if (picked.size < 16) picked.add(Math.floor(((e.start ?? 0) + (e.end ?? n - 1)) / 2));
   // Fill the widest remaining gaps for a balanced overview.
   while (picked.size < 16) {
@@ -52,7 +60,12 @@ export function inspectClip(r: Renderer, p: Project, key: string, includeAnalysi
   }
   const preview = pixels.digest("hex");
   const data = includeAnalysis
-    ? { ...analyze(frames), motion: motion(r, p, key), scene: sceneAnalysis(r, p, key) }
+    ? {
+        ...analyze(frames),
+        motion: motion(r, p, key),
+        scene: sceneAnalysis(r, p, key),
+        pixels: pixelSummary(r, p, key, frames),
+      }
     : undefined;
   const signatures: Evidence = { preview };
   if (guides) signatures.skeleton = preview + guides.digest("hex");

@@ -7,10 +7,15 @@ import { posePlanOptions, posePlan, poseSheet } from "./poseplan.js";
 import { trailOptions, motionTrails } from "./trails.js";
 import { subpixel } from "./subpixel.js";
 import { effects, effectWindow } from "./vfx.js";
+import { drawingOptions, editDrawings } from "./drawings.js";
+import { actionOptions, applyAction } from "./action.js";
+import { springOptions, bakeSpring } from "./spring.js";
+import { detailOptions, checkDetails } from "./details.js";
 import { Store } from "./store.js";
 import { compareClips } from "./compare.js";
 import {
   animate,
+  articulation,
   actor,
   cels,
   clip,
@@ -59,6 +64,8 @@ function summary(p: Project) {
     limbs: p.rig && Object.keys(p.rig),
     boneNames: p.bones && Object.keys(p.bones),
     poses: p.poses && Object.keys(p.poses),
+    drawings: p.drawings && Object.keys(p.drawings),
+    placements: p.placements?.length,
   };
 }
 type Response = { data: unknown; images?: Buffer[] };
@@ -179,6 +186,18 @@ function createServer() {
   );
 
   tool(
+    "drawings",
+    "Reuse original pixel drawings across frames, layers and projects. define={eye:{width:3,height:1,ops:['grid 0 0 AAA']}}. place=[{id:'blink',layer:'head',drawing:'eye',at:[3,4]}]. Placements stay linked, before per-layer cels and motion. Supply a sequence for animation. Each drawing can use its own palette page. detach copies the current pixels' source for named placements. Inspect allLayers for definitions.",
+    { project: id, ...drawingOptions.shape },
+    ({ project, ...input }) => {
+      let data;
+      store.change(project, (p) => {
+        data = editDrawings(p, input, store.load);
+      });
+      return { data };
+    },
+  );
+  tool(
     "rig",
     "Define a bone tree and/or limbs. limbs keyed by existing whole-limb layers. parent is torso layer, root=[x,y] shoulder/hip on base art. upper/lower lengths in px. bend right puts knee right for a downward limb, left for elbow. width in px (3 or 5). colors is FOUR palette letters: outline, shade, main, light. tip is a centered / separated pixel grid for glove/boot. held names a prop layer with grip pivot. Use onlyIn on the prop for clip-specific visibility. rest maps limbs to absolute [x,y] wrist/ankle base positions. Optional softness for free IK, correctives for pose-dependent drawings. Use animate with keys for hierarchy or targets for simple clips.",
     {
@@ -259,6 +278,7 @@ function createServer() {
       cels: cels.optional(),
       layerCels: layerCels.optional(),
       subpixel: subpixel.optional(),
+      articulation: articulation.optional(),
       replace: z.boolean().optional(),
     },
     (a) =>
@@ -272,6 +292,7 @@ function createServer() {
               durations,
               tracks: a.tracks,
               subpixel: a.subpixel,
+              articulation: a.articulation,
               keys: a.poses ? insertPoses(p, a.animation, a.poses, a.keys, a.replace, durations) : a.keys,
               cels: a.cels,
               layerCels: a.layerCels,
@@ -284,6 +305,40 @@ function createServer() {
       ),
   );
 
+  tool(
+    "action",
+    "Time anticipation, contact, follow-through and recovery on an existing clip (4+ frames). Add anchored squash/stretch, a smear and an optional sfx contact cue. Replaces prior action. Review again. clear keeps the resulting durations.",
+    { project: id, animation: name, ...actionOptions.shape },
+    ({ project, animation, ...input }) => {
+      let data;
+      store.change(project, (p) => {
+        data = applyAction(p, animation, input);
+      });
+      return { data };
+    },
+  );
+  tool(
+    "secondary_motion",
+    "Damped spring follow-through for hair, scarf or tail on an existing keyed clip. Use a parent-to-tip bone chain. previewOnly shows the result without saving. Otherwise bakes editable bone keys. Undo before retrying or give explicit rest angles.",
+    { project: id, animation: name, previewOnly: z.boolean().optional(), ...springOptions.shape },
+    ({ project, animation, previewOnly, ...options }) => {
+      let result;
+      const apply = (p: Project) => {
+        result = bakeSpring(p, animation, options);
+      };
+      const p = previewOnly ? store.load(project) : store.change(project, apply);
+      if (previewOnly) apply(p);
+      const indices = reviewFrames(animation, clip(p, animation));
+      const r = new Renderer(store.load);
+      return {
+        data: { saved: !previewOnly, simulation: result, frames: indices },
+        images: [
+          preview(r, p, animation, indices, {}).image,
+          preview(r, p, animation, indices, { skeleton: true }).image,
+        ],
+      };
+    },
+  );
   tool(
     "effects",
     "Add palette-based animated VFX to an existing sprite clip or scene. Send full effect definitions. Matching ids are updated in place, new effects stack above earlier ones. remove deletes by id, replace=true resets the list. start/end are inclusive frame indices. Use short windows for impact, splash, ripple, dust and magic. Other effects loop. plane=middle places effects above the background and behind actors. Use sfx.compose with clip to hear matching sounds. Review again after changes.",
@@ -486,6 +541,8 @@ function createServer() {
           rig: p.rig,
           bones: p.bones,
           library: p.poses,
+          drawingSources: a.allLayers ? p.drawings : undefined,
+          instances: a.allLayers ? p.placements : p.placements?.filter((i) => i.layer === a.layer),
           pivots: p.layers.map((l) => l.pivot ?? null),
           source: a.allLayers ? p.layers : selected,
           timeline:
@@ -494,6 +551,7 @@ function createServer() {
               : {
                   frame,
                   ms: timeline.durations[frame],
+                  action: timeline.action,
                   effects: timeline.effects?.filter(
                     (e) => frame >= (e.start ?? 0) && frame <= (e.end ?? Infinity),
                   ),
@@ -562,6 +620,14 @@ function createServer() {
     true,
   );
 
+  tool(
+    "pixel_checks",
+    "Inspect contour and cluster issues, flicker and visibility. Follow protected or named details e.g. details:[{name:'eye',layer:'head',at:[12,7]}]. Zooms into nearby frames. Review suggestions in context. Never edits the artwork.",
+    { project: id, animation: name.optional(), ...detailOptions },
+    ({ project, animation, ...options }) =>
+      checkDetails(new Renderer(store.load), store.load(project), animation ?? "base", options),
+    true,
+  );
   tool(
     "analyze",
     "Check scene actors for foot slips, missed locks and changes on loop reset. Report empty, clipped, duplicates, jumps, single-frame colors. Check unreachable, detached, grip, contacts, below, slip, airborne, limited (limb angles), boneLimits and lockMiss. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; overlap may be intended). motion.suggestions are optional fixes for reach and sudden turns. Update the full keys.ik curve or targets array via animate and recheck. Up to four clips.",

@@ -384,6 +384,39 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   await call("review", staged);
   const clip = (await call("export", { project: "bote", animations: ["keys"] })).data[0];
   assert.ok(clip.reviewed);
+  const poseTest = { project: "pet", animation: "long" };
+  await call("drawings", {
+    project: "pet",
+    define: { eye: { width: 1, height: 1, ops: ["dot A 0 0"] } },
+    place: [{ id: "blink", layer: "fin", drawing: ["eye", false], animation: "long", at: [7, 7] }],
+  });
+  await call("drawings", { project: "pet", drop: ["eye"] }, true);
+  const detached = await call("drawings", { project: "pet", detach: ["blink"], drop: ["eye"] });
+  assert.equal(detached.data.detached.blink[0], "blink_copy1");
+  await call("action", {
+    ...poseTest,
+    contact: 12,
+    follow: 14,
+    recovery: 18,
+    cue: "land",
+    deform: [{ layer: "fin", strength: 12 }],
+  });
+  assert.equal((await call("inspect", poseTest)).data.timeline.action.contact, 12);
+  assert.ok((await call("review", poseTest)).data.previewFrames.includes(12));
+  const detail = await call("pixel_checks", {
+    ...poseTest,
+    details: [{ name: "eye", layer: "fin", at: [7, 7] }],
+  });
+  assert.equal(detail.data.details[0].name, "eye");
+  await call("rig", { project: "bote", bones: { scarf: { pivot: [10, 14], parent: "body" } } });
+  const followThrough = { project: "bote", animation: "gehen", chain: ["scarf"] };
+  assert.equal((await call("secondary_motion", { ...followThrough, previewOnly: true })).data.saved, false);
+  assert.ok(!(await call("inspect", { project: "bote", animation: "gehen" })).data.timeline.keys.bones.scarf);
+  assert.equal((await call("secondary_motion", followThrough)).data.saved, true);
+  assert.equal(
+    (await call("inspect", { project: "bote", animation: "gehen" })).data.timeline.keys.bones.scarf.length,
+    12,
+  );
   assert.deepEqual([...catalog], []);
   const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
   const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));

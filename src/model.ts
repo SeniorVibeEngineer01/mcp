@@ -1,21 +1,12 @@
 import { z } from "zod";
 import { subpixel, validateSubpixel } from "./subpixel.js";
 import { paint, Raster } from "./pixels.js";
+import { drawings, placements, validateDrawings } from "./drawings.js";
+import { actionState, validateAction } from "./action.js";
+import { validateArticulation, validateHands } from "./hands.js";
 
-export const name = z
-  .string()
-  .regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/)
-  .refine((s) => !(s in Object.prototype) && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s), "Reserved name");
-export const id = name.refine((s) => s === s.toLowerCase(), "Use lowercase project IDs");
-export const coord = z.int().min(-2048).max(2048);
-export const size = z.int().min(1).max(512);
-// Publish numeric array items as well as a length. Some clients drop prefixItems for tuples.
-export const point = z
-  .array(coord)
-  .length(2)
-  .pipe(z.tuple([coord, coord]));
-export const palette = z.record(z.string().regex(/^[a-zA-Z0-9]$/), z.string().regex(/^#?[0-9a-fA-F]{6}$/));
-export const commands = z.array(z.string().min(1).max(8192)).max(2048);
+import { name, id, coord, size, point, palette, commands, index } from "./fields.js";
+export { name, id, coord, size, point, palette, commands, index };
 export const layer = z.strictObject({
   name,
   pivot: point.optional(),
@@ -33,7 +24,6 @@ export const layer = z.strictObject({
   onlyIn: z.array(name).max(32).optional(),
 });
 export const count = z.int().min(1).max(180);
-export const index = z.int().min(0).max(179);
 export const duration = z.int().min(20).max(5000).multipleOf(10);
 const pose = z.union([z.array(coord).min(2).max(3), z.literal(false)]);
 export const tracks = z.record(name, z.array(pose).min(1).max(180));
@@ -97,7 +87,49 @@ const savedPose = z.strictObject({
   fk: channels,
   ends: channels.optional(),
 });
+const thickness = z.int().min(1).max(20);
+const handDrawing = z.strictObject({
+  grid: z
+    .string()
+    .min(1)
+    .max(1024)
+    .regex(/^[A-Za-z0-9.]+(\/[A-Za-z0-9.]+)*$/),
+  pivot: point.optional().describe("Wrist [column,row] in the drawing, starting at zero. Default center."),
+  follow: z
+    .enum(["lower", "angle", "fixed"])
+    .optional()
+    .describe(
+      "Default lower follows the forearm from down. angle follows the prop angle. fixed stays upright.",
+    ),
+});
+const fraction = z.number().min(0.1).max(1);
+export const articulation = z
+  .record(
+    name,
+    z
+      .array(
+        z.strictObject({
+          frame: index,
+          hand: name.nullable().optional(),
+          angle: coord.optional().describe("Additional clockwise hand rotation in degrees."),
+          upper: fraction.optional(),
+          lower: fraction.optional(),
+        }),
+      )
+      .max(180),
+  )
+  .describe(
+    "Per-limb held keys. Each field holds until changed. hand selects an arm drawing, null restores the rig default. upper/lower shorten projected lengths (0.1 to 1). [] clears one track.",
+  );
 export const limb = z.strictObject({
+  hands: z
+    .record(name, handDrawing)
+    .optional()
+    .describe(
+      "Named arm poses. Each grid uses palette pixels, . transparent, / next row. Use hand or animate.articulation to select.",
+    ),
+  hand: name.optional().describe("Default drawing from hands. Overrides tip."),
+  taper: z.array(thickness).length(3).optional().describe("Widths [root, joint, wrist or ankle] in pixels."),
   softness: z
     .number()
     .min(0)
@@ -243,6 +275,8 @@ export const posePlanState = z.strictObject({
   breakdowns: z.array(poseMark).max(48),
 });
 const animation = z.strictObject({
+  action: actionState.optional(),
+  articulation: articulation.optional(),
   posePlan: posePlanState.optional(),
   subpixel: subpixel.optional(),
   effects: effects.optional(),
@@ -257,6 +291,8 @@ const animation = z.strictObject({
   keys: keys.optional(),
 });
 export const projectSchema = z.strictObject({
+  drawings: drawings.optional(),
+  placements: placements.optional(),
   version: z.literal(1),
   id,
   width: size,
@@ -321,7 +357,15 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
   const layerSources = patch.layerSources ?? prev?.layerSources;
   const ground = patch.ground ?? prev?.ground;
   const targets = { ...prev?.targets, ...patch.targets };
-  const keyed = prev?.keys || patch.keys ? mergeKeys(prev?.keys, patch.keys) : undefined;
+  const controls = { ...prev?.articulation, ...patch.articulation };
+  for (const [k, list] of Object.entries(controls)) if (!list.length) delete controls[k];
+  const articulated = Object.keys(controls).length > 0;
+  const keyed =
+    prev?.keys || patch.keys
+      ? mergeKeys(prev?.keys, patch.keys)
+      : articulated && !Object.keys(targets).length
+        ? {}
+        : undefined;
   for (const k of Object.keys(patch.targets ?? {})) {
     if (patch.keys?.ik?.[k] || patch.keys?.fk?.[k]) throw Error("Choose one of targets, ik or fk for " + k);
     if (keyed?.ik) delete keyed.ik[k];
@@ -337,8 +381,11 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
   }
   const shade = patch.subpixel ?? prev?.subpixel;
   const fx = patch.effects ?? prev?.effects;
+  const action = patch.action ?? prev?.action;
   p.animations[key] = {
+    ...(action ? { action } : {}),
     durations,
+    ...(articulated ? { articulation: controls } : {}),
     ...(prev?.posePlan ? { posePlan: prev.posePlan } : {}),
     ...(shade?.length ? { subpixel: shade } : {}),
     ...(fx?.length ? { effects: fx } : {}),
@@ -521,6 +568,7 @@ function validateEffects(p: Project, a: Animation, load: (id: string) => Project
 export function validate(p: Project, load: (id: string) => Project) {
   const names = new Set(p.layers.map((l) => l.name));
   if (names.size !== p.layers.length) throw Error("Duplicate layer name");
+  if (p.drawings || p.placements) validateDrawings(p, load, names);
   if (Object.keys(p.animations).length > 32 || !p.animations.base)
     throw Error("Expected base and at most 32 animations");
   if (p.layers.length * p.width * p.height > 8_000_000) throw Error("Too many large layers");
@@ -545,6 +593,7 @@ export function validate(p: Project, load: (id: string) => Project) {
         throw Error("Held layer needs its own grip pivot and only one owner: " + def.held);
       driven.add(def.held);
     }
+    if (def.hands || def.hand) validateHands(p, key, def);
     if (def.tip) {
       const rows = def.tip.split("/");
       if (rows.length > 31 || rows.some((row) => row.length > 31)) throw Error("Max tip size 31x31");
@@ -566,7 +615,8 @@ export function validate(p: Project, load: (id: string) => Project) {
       seen.add(i);
     }
   }
-  for (const a of Object.values(p.animations)) {
+  for (const [key, a] of Object.entries(p.animations)) {
+    if (a.action) validateAction(p, key);
     const n = a.durations.length;
     if (a.layerSources && a.layerSources.length !== n)
       throw Error("Keep the transition length or regenerate it");
@@ -593,6 +643,7 @@ export function validate(p: Project, load: (id: string) => Project) {
       if (!active.has(k) || p.rig?.[k]?.kind !== "leg" || path.length !== n)
         throw Error("Roll requires one angle per frame for an active leg: " + k);
     }
+    if (a.articulation) validateArticulation(p, a, active);
     for (const k of active) {
       const def = p.rig?.[k];
       if (!def) throw Error("Define the limb with rig before setting targets: " + k);

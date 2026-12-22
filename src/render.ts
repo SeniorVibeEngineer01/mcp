@@ -7,6 +7,8 @@ import { StableRotation } from "./rotation.js";
 import { applySubpixel } from "./subpixel.js";
 import { correctLimb } from "./correctives.js";
 import { drawEffects } from "./vfx.js";
+import { DrawingCache } from "./drawings.js";
+import { deformLayer, drawSmear } from "./action.js";
 
 // An inspection can project a labelled mask through the very same transforms
 // as a painted layer, even when two overlapping layers use the same color.
@@ -25,7 +27,10 @@ export class Renderer {
   private frames = new Map<string, Raster>();
   private rotations = new WeakMap<Animation, Map<Layer, StableRotation>>();
   private cachedPixels = 0;
-  constructor(private load: (key: string) => Project) {}
+  private drawings: DrawingCache;
+  constructor(private load: (key: string) => Project) {
+    this.drawings = new DrawingCache(load);
+  }
 
   // Sample rotations in clip order even for single-frame/random-access previews.
   private rotation(p: Project, key: string, l: Layer) {
@@ -129,6 +134,7 @@ export class Renderer {
           this.cachedPixels += layer.data.length;
         }
       }
+      if (p.placements) layer = this.drawings.stamp(p, key, l.name, i, layer);
       const ops = a.layerCels?.[l.name]?.[i];
       const shade = a.subpixel?.some((s) => s.layer === l.name);
       if (ops?.length || shade) {
@@ -147,7 +153,9 @@ export class Renderer {
           : pose;
       const before = img.clipped;
       if (owners) img.owner = id + 1;
+      const deform = (source: Raster) => (a.action ? deformLayer(source, p, key, i, l.name) : source);
       const project = (source: Raster) => {
+        source = deform(source);
         if (angle && l.rotation === "stable")
           return this.rotation(p, key, l).rotate(source, i, pivot, x, y, l.protect);
         if (angle) return source.rotated(angle, pivot, x, y);
@@ -157,7 +165,7 @@ export class Renderer {
       };
       trace?.(l, layer, project, { pivot, x, y, angle });
       if (angle) img.blit(project(layer), 0, 0);
-      else img.blit(layer, x, y);
+      else img.blit(deform(layer), x, y);
       if (img.clipped > before) img.clippedSources.add(p.id + "/" + l.name);
     }
     if (solo) return img;
@@ -185,6 +193,7 @@ export class Renderer {
     if (a.effects?.length) drawEffects(this, img, p, key, i, rig, "front");
     if (trace && owners) img.owner = 82;
     const before = img.clipped;
+    if (a.action) drawSmear(img, p, key, i);
     paint(img, p.palette, a.cels[i] ?? []);
     if (img.clipped > before) img.clippedSources.add(p.id + "/@overlay");
     return img;
