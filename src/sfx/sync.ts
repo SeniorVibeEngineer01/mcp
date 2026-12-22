@@ -17,11 +17,13 @@ const sounds: Record<Effect["kind"], Kind | undefined> = {
   smoke: undefined,
   sparks: undefined,
   splash: "splash",
-  ripple: "swim",
+  ripple: "ripple",
   dust: "land",
   impact: "hit",
   magic: "magic",
 };
+// Give the onset to the impact. Surface motion and insects stay further back.
+const gainDb: Partial<Record<Effect["kind"], number>> = { splash: -3, ripple: -14, fireflies: -11, dust: -5 };
 type Sample = ReturnType<Renderer["playback"]>["samples"][number];
 const starts = (durations: number[]) => {
   let t = 0;
@@ -118,7 +120,7 @@ export function synchronize(r: Renderer, p: Art, link: Link, loop: boolean) {
             kind,
             frame,
             pan: local ? pan(x) : 0,
-            gainDb: bed ? -3 : 0,
+            gainDb: gainDb[e.kind] ?? (bed ? -3 : 0),
           };
           out.push(active);
         }

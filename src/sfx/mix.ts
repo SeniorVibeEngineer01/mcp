@@ -31,7 +31,7 @@ export function mix(p: Project, { durationMs, events }: Timeline) {
   for (const e of events) {
     const target = e.bed ? ambience : actions;
     const bus = e.bed ? p.ambienceDb : p.actionsDb;
-    const volume = gain(e.gainDb) * gain(bus ?? 0) * (e.bed ? 0.46 : 0.83);
+    const volume = gain(e.gainDb) * gain(p.cueDb?.[e.id] ?? 0) * gain(bus ?? 0) * (e.bed ? 0.46 : 0.83);
     if (!volume) continue;
     const seamless = p.loop && e.bed && e.durationMs === durationMs;
     const sound = synth(e.kind, e.durationMs, e.seed, e.pitch, seamless);

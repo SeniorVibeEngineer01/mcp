@@ -123,6 +123,7 @@ function createServer() {
       return {
         ...summary(project, p, prepare(p, art).timeline, offset),
         actionsDb: p.actionsDb,
+        cueDb: p.cueDb,
         ambienceDb: p.ambienceDb,
         mute: p.mute,
         duck: p.duck,

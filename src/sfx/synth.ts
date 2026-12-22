@@ -11,6 +11,7 @@ export const kinds = [
   "land",
   "splash",
   "swim",
+  "ripple",
   "chop",
   "harvest",
   "coin",
@@ -33,6 +34,7 @@ const lengths = {
   land: 440,
   splash: 920,
   swim: 720,
+  ripple: 640,
   chop: 460,
   harvest: 560,
   coin: 630,
@@ -293,6 +295,18 @@ export function synth(kind: Kind, durationMs: number, seed: number, pitch = 0, l
       noise(0, 416, 46, 158, 0.43, 10);
       scatter(28, 220, 38, 3430, 0.17);
       break;
+    case "ripple": {
+      // Small concentric waves after an impact, without a second broad splash.
+      noise(0, 615, 156, 620, 0.27, 55, 2.7);
+      for (let i = 0; i < 5; i++) {
+        const x = pan() * 0.45;
+        const at = i * 96 + between(0, 34);
+        const f = between(375, 765);
+        tone(at, between(35, 91), f, f * 1.52, 0.11 - i * 0.013, 4, 3.8, x);
+        noise(at, 127, 460, 2600, 0.061 - i * 0.009, 14, 4, x);
+      }
+      break;
+    }
     case "splash":
     case "swim": {
       const splash = kind === "splash";

@@ -42,6 +42,10 @@ const controls = {
     ),
   ambienceDb: db.optional(),
   actionsDb: db.optional(),
+  cueDb: z
+    .record(eventId, db)
+    .optional()
+    .describe("Additional dB per cue ID, including live automatic cues. Replaces the map. {} clears."),
   duck: z
     .array(z.strictObject({ fromMs: ms, toMs: ms, db: db.max(0).optional() }))
     .max(80)
@@ -230,6 +234,8 @@ export function resolve(p: Project, auto: Cue[] = [], frames?: number[]) {
   const events: Event[] = [];
   const warnings: string[] = [];
   const muted = new Set(p.mute);
+  for (const key of Object.keys(p.cueDb ?? {}))
+    if (!cues.has(key)) warnings.push("Gain refers to absent cue: " + key);
   for (const key of muted) if (!cues.has(key)) warnings.push("Muted cue no longer present: " + key);
   let cost = 0;
   for (const e of cues.values()) {

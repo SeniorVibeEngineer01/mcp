@@ -52,7 +52,7 @@ test("SFX MCP links current visuals and audio, protects saved timelines and expo
   };
   const project = "pond",
     clip = { project: "lake", animation: "rain" };
-  assert.equal((await call("inspect", {})).library.length, 23);
+  assert.equal((await call("inspect", {})).library.length, 24);
   await call("compose", { project: "../escape", kind: "jump" }, true);
   await call("compose", { project, clip: { ...clip, project: "../escape" } }, true);
   const created = await call("compose", { project, clip, events: [{ kind: "click", frame: 3, id: "end" }] });

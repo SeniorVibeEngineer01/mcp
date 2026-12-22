@@ -21,6 +21,7 @@ const sounds = new Map(
     land: "Landung",
     splash: "Wasserspritzer",
     swim: "Schwimmen",
+    ripple: "Wellenringe",
     chop: "Holzhacken",
     harvest: "Ernte",
     coin: "Münze",

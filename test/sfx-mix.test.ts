@@ -72,3 +72,15 @@ test("Stereo sync wraps tails, preserves the stereo field and ducking, stems sum
   assert.equal(resolve(single).events[1].durationMs, 90);
   assert.equal(resolve(single).warnings.length, 1);
 });
+
+test("Gain trims keep live automatic cues synchronized when an artist retimes the clip", () => {
+  const clip = { project: "water", animation: "loop" };
+  const p = create("water", { clip });
+  const auto = [{ id: "fx-clip-wave-1", kind: "ripple" as const, frame: 1 }];
+  const soft = edit(p, { cueDb: { "fx-clip-wave-1": -10 } });
+  const a = resolve(p, auto, [200, 800]),
+    b = resolve(soft, auto, [300, 700]);
+  assert.equal(b.events[0].atMs, 300);
+  assert.equal(b.events[0].automatic, true);
+  assert.ok(Math.abs(mix(p, a).stats.peakDbfs - mix(soft, b).stats.peakDbfs - 10) < 0.11);
+});
