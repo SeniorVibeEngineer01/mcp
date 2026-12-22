@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { animate, clip, ground, keys, posePlanState, type Project } from "./model.js";
-import { insertPoses, tweenRoll } from "./library.js";
+import { insertArticulation, insertPoses, tweenRoll } from "./library.js";
 import { times, timing, previewFrames } from "./timing.js";
 import type { Renderer } from "./render.js";
 import { Raster, rgba } from "./pixels.js";
@@ -65,7 +65,8 @@ export function posePlan(p: Project, key: string, input: Options) {
       true,
       durations,
     );
-    animate(p, key, { durations, ground, keys: controls }, true);
+    const articulation = insertArticulation(p, key, main, undefined, true);
+    animate(p, key, { durations, ground, keys: controls, articulation }, true);
     p.animations[key].posePlan = { stage, main, breakdowns: [] };
     return;
   }
@@ -80,7 +81,7 @@ export function posePlan(p: Project, key: string, input: Options) {
     const all = [...combined.values()].sort((a, b) => a.frame - b.frame);
     const next = posePlanState.parse({ ...plan, stage, breakdowns: all });
     const controls = insertPoses(p, key, breakdowns, { interpolation: "step", ...(locks ? { locks } : {}) });
-    animate(p, key, { ground, keys: controls });
+    animate(p, key, { ground, keys: controls, articulation: insertArticulation(p, key, breakdowns) });
     p.animations[key].posePlan = next;
     return;
   }

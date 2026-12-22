@@ -1,4 +1,4 @@
-import { rad } from "./bones.js";
+import { rad, shortest } from "./bones.js";
 import type { JointPose } from "./limbs.js";
 import type { Animation, Limb, Project } from "./model.js";
 
@@ -57,11 +57,50 @@ export function validateArticulation(p: Project, a: Animation, active: Set<strin
   }
 }
 
-// Missing properties hold independently. Before a channel's first key the
-// drawing and both projected lengths come from the rig.
+// Snapshots include neutral values to stop earlier changes leaking through.
+export function fullControl(def: Limb, value: Control = {}): Control {
+  const hand = value.hand ?? def.hand ?? null;
+  return {
+    upper: value.upper ?? 1,
+    lower: value.lower ?? 1,
+    ...(def.kind === "arm" ? { hand } : {}),
+    ...(hand ? { angle: value.angle ?? 0 } : {}),
+  };
+}
+
+export function blendControl(a: Control, b: Control, t: number, hand = t < 0.5 ? a.hand : b.hand): Control {
+  const mix = (x = 1, y = 1) => Math.max(0.1, Math.min(1, x + (y - x) * t));
+  const start = a.angle ?? 0;
+  return {
+    upper: mix(a.upper, b.upper),
+    lower: mix(a.lower, b.lower),
+    ...(hand !== undefined ? { hand } : {}),
+    ...(hand ? { angle: Math.round(shortest(start + t * shortest((b.angle ?? 0) - start))) } : {}),
+  };
+}
+
+// Missing properties hold independently. Only full pose-plan snapshots
+// interpolate numeric controls. The drawing changes exactly at its key.
 export function articulationAt(a: Animation, key: string, frame: number): Control {
+  const track = a.articulation?.[key] ?? [];
+  if (a.posePlan && track.length && track.every((k) => k.upper !== undefined && k.lower !== undefined)) {
+    const n = a.durations.length;
+    if (!Number.isInteger(frame) || frame < 0 || frame >= n || track.at(-1)!.frame >= n)
+      throw Error("Articulation frame outside timeline: " + key);
+    const next = track.findIndex((k) => k.frame > frame);
+    const start = track.at(next < 0 ? -1 : next - 1)!,
+      end = track[Math.max(0, next)];
+    const elapsed = (until: number) => {
+      let sum = 0;
+      for (let j = start.frame; j !== until; j = (j + 1) % n) sum += a.durations[j];
+      return sum;
+    };
+    const t = a.posePlan.stage === "tween" && start !== end ? elapsed(frame) / elapsed(end.frame) : 0;
+    const u = a.keys?.interpolation === "smooth" ? t * t * (3 - 2 * t) : t;
+    return blendControl(start, end, u, start.hand);
+  }
   const result: Control = {};
-  for (const mark of a.articulation?.[key] ?? []) {
+  for (const mark of track) {
     if (mark.frame > frame) break;
     if (mark.hand !== undefined) result.hand = mark.hand;
     if (mark.angle !== undefined) result.angle = mark.angle;

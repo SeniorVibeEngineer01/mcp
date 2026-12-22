@@ -5,6 +5,9 @@ import { joints, soleOffset } from "../src/limbs.js";
 import { motion } from "../src/motion.js";
 import { Renderer } from "../src/render.js";
 import { rgba } from "../src/pixels.js";
+import { capture, insertArticulation, insertPoses, transfer } from "../src/library.js";
+import { posePlan } from "../src/poseplan.js";
+import { transition } from "../src/transition.js";
 
 function puppet() {
   const p = newProject({
@@ -225,4 +228,123 @@ test("Invalid poses, dimensions, references, timing and scales are rejected", ()
     animate(bad, "bad", { durations: [100], targets: { arm: [[24, 38]] }, articulation: { arm: track } });
     assert.throws(() => check(bad));
   }
+});
+
+function library() {
+  const p = puppet();
+  animate(p, "source", {
+    durations: [80, 80, 80],
+    keys: { fk: { arm: [[0, 0, 0]] } },
+    articulation: {
+      arm: [
+        { frame: 0, hand: "fist", angle: 170, lower: 0.5 },
+        { frame: 1, hand: "swim", angle: -170, lower: 1 },
+        { frame: 2, hand: "hold", angle: 0, lower: 0.25 },
+      ],
+    },
+  });
+  capture(p, "source", 0, "close");
+  capture(p, "source", 1, "extend");
+  capture(p, "source", 2, "center");
+  return p;
+}
+
+test("Saved poses insert the wrist drawing, twist and reach by value, with explicit overrides", () => {
+  const p = library();
+  const marks = [
+    { frame: 0, pose: "close" },
+    { frame: 2, pose: "extend" },
+  ];
+  animate(p, "copy", {
+    durations: [80, 80, 80],
+    keys: insertPoses(p, "copy", marks),
+    articulation: insertArticulation(p, "copy", marks),
+  });
+  capture(p, "source", 2, "close", true);
+  check(p);
+  const r = new Renderer(() => p);
+  assert.deepEqual(r.frame(p, "copy", 1).data, r.frame(p, "source", 0).data);
+  assert.deepEqual(r.frame(p, "copy", 2).data, r.frame(p, "source", 1).data);
+  assert.deepEqual(insertArticulation(p, "copy", marks, { arm: [] }), { arm: [] });
+});
+
+test("Pose plans hold drawings, tween projected lengths in actual time, and re-block a changed breakdown", () => {
+  const p = library();
+  posePlan(p, "plan", {
+    stage: "block",
+    main: [
+      { frame: 1, pose: "close" },
+      { frame: 3, pose: "extend" },
+    ],
+    durations: [40, 30, 90, 60, 60],
+  });
+  assert.equal(pose(p, "plan", 0).hand?.name, "swim");
+  assert.deepEqual(pose(p, "plan", 2).end, [24, 34]);
+  posePlan(p, "plan", { stage: "tween" });
+  const mid = pose(p, "plan", 2);
+  assert.equal(mid.hand?.name, "fist");
+  assert.equal(mid.hand?.angle, 175);
+  assert.deepEqual(mid.end, [24, 35]);
+  posePlan(p, "plan", { stage: "breakdown", breakdowns: [{ frame: 2, pose: "center" }] });
+  assert.equal(pose(p, "plan", 2).hand?.name, "hold");
+  assert.deepEqual(pose(p, "plan", 2).end, [24, 32]);
+  posePlan(p, "plan", { stage: "tween", interpolation: "smooth" });
+  capture(p, "source", 1, "center", true);
+  check(p);
+  assert.equal(pose(p, "plan", 2).hand?.name, "hold");
+  const other = puppet();
+  transfer(p, other, { sourceAnimation: "plan", animation: "mirror" });
+  check(other);
+  const r = new Renderer(() => p),
+    dst = new Renderer(() => other);
+  for (let i = 0; i < 5; i++)
+    assert.deepEqual(r.frame(p, "plan", i).data, dst.frame(other, "mirror", i).data);
+});
+
+test("A transition preserves both cuts, chooses a drawing and blends length and twist over the shorter arc", () => {
+  const p = library();
+  const info = transition(p, "join", {
+    from: "source",
+    fromFrame: 0,
+    to: "source",
+    toFrame: 1,
+    frames: 3,
+    ms: 80,
+    easing: "linear",
+    loop: false,
+  });
+  check(p);
+  const r = new Renderer(() => p);
+  assert.deepEqual(r.frame(p, "join", 0).data, r.frame(p, "source", 0).data);
+  assert.deepEqual(r.frame(p, "join", info.secondClip).data, r.frame(p, "source", 1).data);
+  assert.deepEqual(r.frame(p, "join", info.secondClip + 1).data, r.frame(p, "source", 2).data);
+  assert.equal(pose(p, "join", 1).hand?.name, "fist");
+  assert.equal(pose(p, "join", 3).hand?.name, "swim");
+  assert.equal(Math.abs(pose(p, "join", 2).hand!.angle), 180);
+  assert.equal(pose(p, "join", 2).projection?.lower, 6);
+});
+
+test("Retargeting maps hand tracks, rescales IK by projected reach and checks named drawings", () => {
+  const p = puppet(),
+    dst = puppet();
+  animate(p, "try", {
+    durations: [70],
+    keys: { ik: { arm: [[0, 24, 34]] } },
+    articulation: { arm: [{ frame: 0, hand: "fist", lower: 0.5 }] },
+  });
+  const arm = dst.rig!.arm;
+  arm.upper = 8;
+  arm.lower = 6;
+  dst.layers.find((layer) => layer.name === "arm")!.name = "other";
+  dst.rig!.other = arm;
+  delete dst.rig!.arm;
+  const opts = { sourceAnimation: "try", animation: "copy", limbMap: { arm: "other" } };
+  transfer(p, dst, opts);
+  check(dst);
+  const copied = pose(dst, "copy", 0, "other");
+  assert.equal(copied.hand?.name, "fist");
+  assert.deepEqual(copied.end, [24, 35]);
+  assert.notEqual(p.animations.try.articulation!.arm, dst.animations.copy.articulation!.other);
+  delete arm.hands!.fist;
+  assert.throws(() => transfer(p, dst, { ...opts, animation: "other" }), /Missing hand drawing/);
 });

@@ -5,6 +5,7 @@ import { animate, clip, index, name, type Animation, type Project, type Keys } f
 import { joints, soleOffset, track } from "./limbs.js";
 import { activeCurves, sample, shortest } from "./bones.js";
 import { times, timing } from "./timing.js";
+import { articulationAt, blendControl, fullControl } from "./hands.js";
 
 export const transitionOptions = {
   from: name,
@@ -48,7 +49,10 @@ function wrist(left: Pose, right: Pose, k: string, t: number, reach: number) {
   let turn = Math.atan2(x * dy - y * dx, x * (x + dx) + y * (y + dy));
   // For antipodal poses take the lower arc in both directions.
   if (Math.abs(turn) === Math.PI) turn = x < 0 ? -Math.PI : Math.PI;
-  const radius = Math.min(reach - Math.SQRT1_2, (1 - t) * Math.hypot(x, y) + t * Math.hypot(x + dx, y + dy));
+  const radius = Math.min(
+    Math.max(0, reach - Math.SQRT1_2),
+    (1 - t) * Math.hypot(x, y) + t * Math.hypot(x + dx, y + dy),
+  );
   return [
     mix(a.root[0], b.root[0], t) + Math.round(radius * Math.cos(start + t * turn)),
     mix(a.root[1], b.root[1], t) + Math.round(radius * Math.sin(start + t * turn)),
@@ -140,6 +144,13 @@ export function transition(p: Project, key: string, options: Options) {
   const legs = [...limbs].filter((k) => p.rig![k].kind === "leg");
   for (const k of limbs) {
     const def = p.rig![k];
+    if (from.articulation?.[k] || to.articulation?.[k]) {
+      const state = (v: Pose) => fullControl(def, articulationAt(v.a, k, v.i));
+      (out.articulation ??= {})[k] = timeline.map(({ left, right, t }, frame) => ({
+        frame,
+        ...(t ? blendControl(state(left), state(right), t) : state(left)),
+      }));
+    }
     if (from.keys?.roll?.[k] || to.keys?.roll?.[k]) {
       const angle = (v: Pose) => v.a.keys?.roll?.[k]?.[v.i] ?? 0;
       (keys.roll ??= {})[k] = timeline.map(({ left, right, t }) => mix(angle(left), angle(right), t));
@@ -159,11 +170,13 @@ export function transition(p: Project, key: string, options: Options) {
           )
         : [...(joint.requested ?? joint.end), joint.angle];
     };
-    const path = timeline.map(({ left, right, t }) => {
+    const path = timeline.map(({ left, right, t }, i) => {
       const x = control(left),
         y = control(right);
       if (t && !fk && def.kind === "arm") {
-        const arc = wrist(left, right, k, t, def.upper + def.lower);
+        const mark = out.articulation?.[k]?.[i];
+        const reach = def.upper * (mark?.upper ?? 1) + def.lower * (mark?.lower ?? 1);
+        const arc = wrist(left, right, k, t, reach);
         if (arc) return arc;
       }
       // A grounded foot changes stance by lifting and stepping. Stagger the legs.

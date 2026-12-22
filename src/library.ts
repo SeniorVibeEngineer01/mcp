@@ -13,6 +13,7 @@ import { rolledFoot } from "./feet.js";
 import { motion } from "./motion.js";
 import { Renderer } from "./render.js";
 import { compareClips } from "./compare.js";
+import { articulationAt, fullControl } from "./hands.js";
 
 const endpoint = (l: JointPose) => [...(l.requested ?? l.end), Math.round(l.angle)];
 
@@ -28,6 +29,8 @@ export function capture(p: Project, key: string, frame: number, name: string, re
     pose.bones[k] = state.bones.get(k)?.local.map(Math.round) ?? [0, 0, 0];
   for (const [k, l] of state.limbs)
     if (l) {
+      if (a.articulation?.[k] || l.hand)
+        (pose.articulation ??= {})[k] = fullControl(p.rig![k], articulationAt(a, k, frame));
       if (l.foot) (pose.roll ??= {})[k] = l.foot.angle;
       const fk = a.keys?.fk?.[k];
       if (fk && l.fk) {
@@ -44,6 +47,39 @@ export function capture(p: Project, key: string, frame: number, name: string, re
     }
   if (!Object.keys(pose.bones).length && !state.limbs.size) throw Error("No skeleton pose to capture");
   (p.poses ??= {})[name] = pose;
+}
+
+// Insert a complete held state at each touched limb, retaining existing
+// keys elsewhere and giving explicit animate tracks precedence.
+export function insertArticulation(
+  p: Project,
+  animation: string,
+  stamps: { frame: number; pose: string }[],
+  patch?: Animation["articulation"],
+  replace = false,
+) {
+  const prev = replace ? undefined : p.animations[animation]?.articulation;
+  const out: NonNullable<Animation["articulation"]> = { ...patch };
+  const poses = stamps.map(({ frame, pose }) => {
+    const saved = p.poses?.[pose];
+    if (!saved) throw Error("Unknown saved pose " + pose);
+    return { frame, saved };
+  });
+  const limbs = new Set([
+    ...Object.keys(prev ?? {}),
+    ...poses.flatMap(({ saved }) => Object.keys(saved.articulation ?? {})),
+  ]);
+  for (const key of limbs) {
+    if (out[key]) continue;
+    const def = p.rig?.[key];
+    if (!def) throw Error("Missing articulated limb " + key);
+    const marks = new Map(prev?.[key]?.map((mark) => [mark.frame, mark]));
+    for (const { frame, saved } of poses)
+      if (saved.ik[key] || saved.fk[key])
+        marks.set(frame, { frame, ...fullControl(def, saved.articulation?.[key]) });
+    out[key] = [...marks.values()].sort((a, b) => a.frame - b.frame);
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 // A roll track is dense. Resample only the marked poses when leaving a stepped plan.
@@ -267,7 +303,7 @@ type Transfer = {
   scale?: number;
   replace?: boolean;
 };
-const lengthOf = (l: Limb) => l.upper + l.lower;
+const lengthOf = (l: Limb, upper = 1, lower = 1) => l.upper * upper + l.lower * lower;
 export function transfer(src: Project, dst: Project, opt: Transfer) {
   const a = clip(src, opt.sourceAnimation);
   if (!a.keys || a.actors?.length)
@@ -309,6 +345,7 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
   // Resolve the destination hierarchy by itself to find moving shoulder/hip anchors.
   const temp = structuredClone(dst);
   const mapping = new Map<string, string>();
+  const articulation: Animation["articulation"] = {};
   for (const k of states[0].limbs.keys()) {
     const to = opt.limbMap?.[k] ?? k,
       def = dst.rig?.[to];
@@ -322,12 +359,25 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
   for (const [to, from] of mapping) {
     const def = dst.rig![to],
       original = src.rig![from];
-    const factor = lengthOf(def) / lengthOf(original);
+    const track = a.articulation?.[from];
+    if (track) {
+      // The target has no pose plan. Bake its numeric tween, including the loop.
+      const copied = a.posePlan
+        ? a.durations.map((_, frame) => ({ frame, ...fullControl(original, articulationAt(a, from, frame)) }))
+        : structuredClone(track);
+      for (const mark of copied)
+        if (mark.hand && !def.hands?.[mark.hand])
+          throw Error("Missing hand drawing " + mark.hand + " on destination " + to);
+      articulation[to] = copied;
+    }
     const path = states.map(({ limbs }, i) => {
       const s = limbs.get(from),
         d = anchors[i].get(to);
       if (!s || !d) throw Error("Cannot transfer invisible limb " + from + " in frame " + i);
       const turn = ((d.parentAngle ?? 0) - (s.parentAngle ?? 0)) * rad;
+      const upper = (s.projection?.upper ?? original.upper) / original.upper;
+      const lower = (s.projection?.lower ?? original.lower) / original.lower;
+      const factor = lengthOf(def, upper, lower) / lengthOf(original, upper, lower);
       const endpoint = s.requested ?? s.end;
       const x = (endpoint[0] - s.root[0]) * factor,
         y = (endpoint[1] - s.root[1]) * factor;
@@ -361,5 +411,5 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
       return { start, end, x: path[start][0] - shift };
     });
   }
-  animate(dst, opt.animation, { durations: [...a.durations], keys, ground }, true);
+  animate(dst, opt.animation, { durations: [...a.durations], keys, ground, articulation }, true);
 }
