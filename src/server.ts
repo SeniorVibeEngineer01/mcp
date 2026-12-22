@@ -12,6 +12,7 @@ import { actionOptions, applyAction } from "./action.js";
 import { springOptions, bakeSpring } from "./spring.js";
 import { detailOptions, checkDetails } from "./details.js";
 import { sheetOptions, useSheet } from "./sheets.js";
+import { lightingOptions, setLighting } from "./lighting.js";
 import { Store } from "./store.js";
 import { compareClips } from "./compare.js";
 import {
@@ -42,7 +43,7 @@ import { exportClip, preview } from "./export.js";
 import { rig, targets, ground, bones, keys } from "./model.js";
 import { inspectClip, reviewFrames, Reviews } from "./review.js";
 import { joints } from "./limbs.js";
-import { capture, compressTargets, insertPoses, transfer } from "./library.js";
+import { capture, compressTargets, insertPoses, insertArticulation, transfer } from "./library.js";
 import { gait, gaitOptions } from "./gait.js";
 import { transition, transitionOptions } from "./transition.js";
 import { budget, frameChoice, planTiming, previewFrames, times, timing } from "./timing.js";
@@ -300,7 +301,9 @@ function createServer() {
               durations,
               tracks: a.tracks,
               subpixel: a.subpixel,
-              articulation: a.articulation,
+              articulation: a.poses
+                ? insertArticulation(p, a.animation, a.poses, a.articulation, a.replace)
+                : a.articulation,
               keys: a.poses ? insertPoses(p, a.animation, a.poses, a.keys, a.replace, durations) : a.keys,
               cels: a.cels,
               layerCels: a.layerCels,
@@ -345,6 +348,18 @@ function createServer() {
           preview(r, p, animation, indices, { skeleton: true }).image,
         ],
       };
+    },
+  );
+  tool(
+    "lighting",
+    "Define material color ramps on a sprite. Add local or world lights on a clip or scene, moving with an effect or at [x,y]. A scene lights actors using their own materials, including mirrored sprites. Mask by layer or by material. No new colors are generated.",
+    { project: id, ...lightingOptions.shape },
+    ({ project, ...input }) => {
+      let data;
+      store.change(project, (p) => {
+        data = setLighting(p, input);
+      });
+      return { data };
     },
   );
   tool(
@@ -546,6 +561,7 @@ function createServer() {
         data: {
           ...summary(p),
           palette: p.palette,
+          materials: p.materials,
           rig: p.rig,
           bones: p.bones,
           library: p.poses,

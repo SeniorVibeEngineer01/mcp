@@ -6,7 +6,8 @@ import { skeleton } from "./motion.js";
 import { StableRotation } from "./rotation.js";
 import { applySubpixel } from "./subpixel.js";
 import { correctLimb } from "./correctives.js";
-import { drawEffects } from "./vfx.js";
+import { drawEffects, effectPosition } from "./vfx.js";
+import { emitters, illuminate, type Emitter } from "./lighting.js";
 import { DrawingCache } from "./drawings.js";
 import { deformLayer, drawSmear } from "./action.js";
 
@@ -107,6 +108,7 @@ export class Renderer {
     owners?: Uint8Array,
     anchors?: Anchors,
     trace?: LayerTrace,
+    sceneLights?: Emitter[],
   ): Raster {
     const a = clip(p, key);
     if (!Number.isInteger(i) || i < 0 || i >= a.durations.length) throw Error("Frame out of bounds " + i);
@@ -115,6 +117,8 @@ export class Renderer {
     const img = new Raster(p.width, p.height, owners);
     if (trace && owners) img.owner = 81;
     const rig = joints(p, key, i, anchors);
+    const sources = a.lights ? emitters(a, i, (e) => effectPosition(this, p, key, i, e, rig)) : [];
+    if (sceneLights) sources.push(...sceneLights);
     if (!solo && a.effects?.length) drawEffects(this, img, p, key, i, rig, "back");
     for (const [id, l] of p.layers.entries()) {
       if (!included(l, key, a, i) || (solo ? l.name !== solo : l.visible === false)) continue;
@@ -164,7 +168,8 @@ export class Renderer {
         return placed;
       };
       trace?.(l, layer, project, { pivot, x, y, angle });
-      if (angle) img.blit(project(layer), 0, 0);
+      if (sources.length && p.materials) img.blit(illuminate(project(layer), p, l.name, sources), 0, 0);
+      else if (angle) img.blit(project(layer), 0, 0);
       else img.blit(deform(layer), x, y);
       if (img.clipped > before) img.clippedSources.add(p.id + "/" + l.name);
     }
@@ -176,10 +181,30 @@ export class Renderer {
       const { sprite, samples } = this.playback(a, actor);
       const { frame: n, x, y, anchors: locks } = samples[i];
       const k = [sprite.id, actor.animation, n].join("/");
-      let frame = locks ? undefined : this.frames.get(k);
+      // Reusing a sprite frame at another world position would freeze the scene light.
+      const localLights =
+        sprite.materials && sources.length
+          ? sources.map((light) => ({
+              ...light,
+              x: actor.flip ? sprite.width - 1 - (light.x - x) : light.x - x,
+              y: light.y - y,
+            }))
+          : undefined;
+      const cacheable = !locks && !localLights;
+      let frame = cacheable ? this.frames.get(k) : undefined;
       if (!frame) {
-        frame = this.frame(sprite, actor.animation, n, undefined, true, undefined, locks);
-        if (!locks && this.cachedPixels + frame.data.length <= 12_000_000) {
+        frame = this.frame(
+          sprite,
+          actor.animation,
+          n,
+          undefined,
+          true,
+          undefined,
+          locks,
+          undefined,
+          localLights,
+        );
+        if (cacheable && this.cachedPixels + frame.data.length <= 12_000_000) {
           this.frames.set(k, frame);
           this.cachedPixels += frame.data.length;
         }

@@ -4,6 +4,7 @@ import { paint, Raster } from "./pixels.js";
 import { drawings, placements, validateDrawings } from "./drawings.js";
 import { actionState, validateAction } from "./action.js";
 import { sheets, resolveViews } from "./views.js";
+import { lights, materials, validateLights, validateMaterials } from "./lighting.js";
 import { validateArticulation, validateHands } from "./hands.js";
 
 import { name, id, coord, size, point, palette, commands, index } from "./fields.js";
@@ -287,6 +288,7 @@ export const posePlanState = z.strictObject({
   breakdowns: z.array(poseMark).max(48),
 });
 const animation = z.strictObject({
+  lights: lights.optional(),
   action: actionState.optional(),
   articulation: articulation.optional(),
   posePlan: posePlanState.optional(),
@@ -303,6 +305,7 @@ const animation = z.strictObject({
   keys: keys.optional(),
 });
 export const projectSchema = z.strictObject({
+  materials: materials.optional(),
   sheets: sheets.optional(),
   drawings: drawings.optional(),
   placements: placements.optional(),
@@ -395,7 +398,9 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
   const shade = patch.subpixel ?? prev?.subpixel;
   const fx = patch.effects ?? prev?.effects;
   const action = patch.action ?? prev?.action;
+  const lighting = patch.lights ?? prev?.lights;
   p.animations[key] = {
+    ...(lighting?.length ? { lights: lighting } : {}),
     ...(action ? { action } : {}),
     durations,
     ...(articulated ? { articulation: controls } : {}),
@@ -581,6 +586,7 @@ function validateEffects(p: Project, a: Animation, load: (id: string) => Project
 export function validate(p: Project, load: (id: string) => Project) {
   const names = new Set(p.layers.map((l) => l.name));
   if (names.size !== p.layers.length) throw Error("Duplicate layer name");
+  if (p.materials) validateMaterials(p, names);
   if (Object.keys(p.sheets ?? {}).length > 32) throw Error("At most 32 model sheets");
   for (const rows of Object.values(p.sheets ?? {})) resolveViews(p, rows, load);
   if (p.drawings || p.placements) validateDrawings(p, load, names);
@@ -632,6 +638,7 @@ export function validate(p: Project, load: (id: string) => Project) {
   }
   for (const [key, a] of Object.entries(p.animations)) {
     if (a.action) validateAction(p, key);
+    if (a.lights) validateLights(a);
     const n = a.durations.length;
     if (a.layerSources && a.layerSources.length !== n)
       throw Error("Keep the transition length or regenerate it");

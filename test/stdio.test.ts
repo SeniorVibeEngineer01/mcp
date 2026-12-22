@@ -434,6 +434,22 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.equal(viewed.image.type, "image");
   assert.equal(viewed.data.rows.length, 2);
   assert.ok(existsSync(join(viewed.data.path, "model.png")));
+  await call("draw", { project: "pet", layers: [{ name: "fin", ops: [] }], palette: { B: "fef032" } });
+  await call("lighting", {
+    project: "pet",
+    materials: { skin: { ramp: "AB", layers: ["fin"] } },
+    animation: "swim",
+    lights: [{ at: [3, 3], radius: 7, steps: 1 }],
+  });
+  assert.equal(
+    (await call("inspect", { project: "pet", animation: "swim" })).data.timeline.lights[0].steps,
+    1,
+  );
+  await call(
+    "lighting",
+    { project: "pet", animation: "swim", lights: [{ effect: "lost", radius: 3, steps: 1 }] },
+    true,
+  );
   assert.deepEqual([...catalog], []);
   const manual = readFileSync(new URL("../../BONES.md", import.meta.url), "utf8");
   const steps = [...manual.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) => JSON.parse(m[1]));
