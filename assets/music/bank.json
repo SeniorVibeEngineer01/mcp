@@ -1,0 +1,322 @@
+[
+  {
+    "voice": "harp",
+    "midi": 48,
+    "cents": -6,
+    "start": 0,
+    "samples": 40800,
+    "path": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C2_v2_RR1.wav"
+  },
+  {
+    "voice": "harp",
+    "midi": 54,
+    "cents": 3,
+    "start": 40800,
+    "samples": 40800,
+    "path": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#2_v2_RR1.wav"
+  },
+  {
+    "voice": "harp",
+    "midi": 60,
+    "cents": -3,
+    "start": 81600,
+    "samples": 40800,
+    "path": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C3_v2_RR1.wav"
+  },
+  {
+    "voice": "harp",
+    "midi": 66,
+    "cents": 6,
+    "start": 122400,
+    "samples": 40800,
+    "path": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#3_v2_RR1.wav"
+  },
+  {
+    "voice": "harp",
+    "midi": 72,
+    "cents": -1,
+    "start": 163200,
+    "samples": 40800,
+    "path": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C4_v2_RR1.wav"
+  },
+  {
+    "voice": "harp",
+    "midi": 78,
+    "cents": 0,
+    "start": 204000,
+    "samples": 40800,
+    "path": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#4_v2_RR1.wav"
+  },
+  {
+    "voice": "harp",
+    "midi": 84,
+    "cents": -1,
+    "start": 244800,
+    "samples": 40800,
+    "path": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C5_v2_RR1.wav"
+  },
+  {
+    "voice": "strumstick",
+    "midi": 50,
+    "cents": 2,
+    "start": 285600,
+    "samples": 30000,
+    "path": "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_D2_vl1_rr1.wav"
+  },
+  {
+    "voice": "strumstick",
+    "midi": 57,
+    "cents": -11,
+    "start": 315600,
+    "samples": 30000,
+    "path": "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_A2_vl1_rr1.wav"
+  },
+  {
+    "voice": "strumstick",
+    "midi": 64,
+    "cents": 0,
+    "start": 345600,
+    "samples": 30000,
+    "path": "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_E3_vl1_rr1.wav"
+  },
+  {
+    "voice": "strumstick",
+    "midi": 69,
+    "cents": -1,
+    "start": 375600,
+    "samples": 30000,
+    "path": "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_A3_vl1_rr1.wav"
+  },
+  {
+    "voice": "strumstick",
+    "midi": 74,
+    "cents": -1,
+    "start": 405600,
+    "samples": 30000,
+    "path": "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_D4_vl1_rr1.wav"
+  },
+  {
+    "voice": "strumstick",
+    "midi": 81,
+    "cents": -7,
+    "start": 435600,
+    "samples": 30000,
+    "path": "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_A4_vl1_rr1.wav"
+  },
+  {
+    "voice": "ocarina",
+    "midi": 69,
+    "cents": -1,
+    "start": 465600,
+    "samples": 39600,
+    "path": "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_A3.wav"
+  },
+  {
+    "voice": "ocarina",
+    "midi": 74,
+    "cents": 3,
+    "start": 505200,
+    "samples": 39600,
+    "path": "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_D4.wav"
+  },
+  {
+    "voice": "ocarina",
+    "midi": 78,
+    "cents": 7,
+    "start": 544800,
+    "samples": 39600,
+    "path": "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_F#4.wav"
+  },
+  {
+    "voice": "ocarina",
+    "midi": 81,
+    "cents": 9,
+    "start": 584400,
+    "samples": 39600,
+    "path": "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_A4.wav"
+  },
+  {
+    "voice": "piano",
+    "midi": 36,
+    "cents": 7,
+    "start": 624000,
+    "samples": 42000,
+    "path": "Chordophones/Zithers/Upright Piano, Yamaha/Sustains/Upright1_Sus_C1_vl1_rr1.wav"
+  },
+  {
+    "voice": "piano",
+    "midi": 43,
+    "cents": -7,
+    "start": 666000,
+    "samples": 42000,
+    "path": "Chordophones/Zithers/Upright Piano, Yamaha/Sustains/Upright1_Sus_G1_vl1_rr1.wav"
+  },
+  {
+    "voice": "piano",
+    "midi": 48,
+    "cents": 1,
+    "start": 708000,
+    "samples": 42000,
+    "path": "Chordophones/Zithers/Upright Piano, Yamaha/Sustains/Upright1_Sus_C2_vl1_rr1.wav"
+  },
+  {
+    "voice": "piano",
+    "midi": 55,
+    "cents": 0,
+    "start": 750000,
+    "samples": 42000,
+    "path": "Chordophones/Zithers/Upright Piano, Yamaha/Sustains/Upright1_Sus_G2_vl1_rr1.wav"
+  },
+  {
+    "voice": "piano",
+    "midi": 60,
+    "cents": 3,
+    "start": 792000,
+    "samples": 42000,
+    "path": "Chordophones/Zithers/Upright Piano, Yamaha/Sustains/Upright1_Sus_C3_vl1_rr1.wav"
+  },
+  {
+    "voice": "piano",
+    "midi": 67,
+    "cents": -2,
+    "start": 834000,
+    "samples": 42000,
+    "path": "Chordophones/Zithers/Upright Piano, Yamaha/Sustains/Upright1_Sus_G3_vl1_rr1.wav"
+  },
+  {
+    "voice": "piano",
+    "midi": 72,
+    "cents": -1,
+    "start": 876000,
+    "samples": 42000,
+    "path": "Chordophones/Zithers/Upright Piano, Yamaha/Sustains/Upright1_Sus_C4_vl1_rr1.wav"
+  },
+  {
+    "voice": "piano",
+    "midi": 79,
+    "cents": -2,
+    "start": 918000,
+    "samples": 42000,
+    "path": "Chordophones/Zithers/Upright Piano, Yamaha/Sustains/Upright1_Sus_G4_vl1_rr1.wav"
+  },
+  {
+    "voice": "piano",
+    "midi": 84,
+    "cents": -2,
+    "start": 960000,
+    "samples": 42000,
+    "path": "Chordophones/Zithers/Upright Piano, Yamaha/Sustains/Upright1_Sus_C5_vl1_rr1.wav"
+  },
+  {
+    "voice": "marimba",
+    "midi": 55,
+    "cents": -5,
+    "start": 1002000,
+    "samples": 26400,
+    "path": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_G2_soft_01.wav"
+  },
+  {
+    "voice": "marimba",
+    "midi": 59,
+    "cents": 3,
+    "start": 1028400,
+    "samples": 26400,
+    "path": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_B2_soft_01.wav"
+  },
+  {
+    "voice": "marimba",
+    "midi": 65,
+    "cents": 0,
+    "start": 1054800,
+    "samples": 26400,
+    "path": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_F3_soft_01.wav"
+  },
+  {
+    "voice": "marimba",
+    "midi": 72,
+    "cents": 5,
+    "start": 1081200,
+    "samples": 26400,
+    "path": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_C4_soft_01.wav"
+  },
+  {
+    "voice": "marimba",
+    "midi": 79,
+    "cents": -2,
+    "start": 1107600,
+    "samples": 26400,
+    "path": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_G4_soft_01.wav"
+  },
+  {
+    "voice": "marimba",
+    "midi": 83,
+    "cents": 0,
+    "start": 1134000,
+    "samples": 26400,
+    "path": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_B4_soft_01.wav"
+  },
+  {
+    "voice": "bell",
+    "midi": 79,
+    "cents": 8,
+    "start": 1160400,
+    "samples": 40800,
+    "path": "Idiophones/Struck Idiophones/Glockenspiel/glock_soft_G4_01.wav"
+  },
+  {
+    "voice": "bell",
+    "midi": 84,
+    "cents": 13,
+    "start": 1201200,
+    "samples": 40800,
+    "path": "Idiophones/Struck Idiophones/Glockenspiel/glock_soft_C5_02.wav"
+  },
+  {
+    "voice": "bell",
+    "midi": 91,
+    "cents": 12,
+    "start": 1242000,
+    "samples": 40800,
+    "path": "Idiophones/Struck Idiophones/Glockenspiel/glock_soft_G5_01.wav"
+  },
+  {
+    "voice": "cajon",
+    "midi": 0,
+    "cents": 0,
+    "start": 1282800,
+    "samples": 9360,
+    "path": "Idiophones/Struck Idiophones/Cajon/Cajon_hit1_mp_rr1.wav"
+  },
+  {
+    "voice": "cajon",
+    "midi": 1,
+    "cents": 0,
+    "start": 1292160,
+    "samples": 9360,
+    "path": "Idiophones/Struck Idiophones/Cajon/Cajon_hit2_mp_rr1.wav"
+  },
+  {
+    "voice": "cajon",
+    "midi": 2,
+    "cents": 0,
+    "start": 1301520,
+    "samples": 9360,
+    "path": "Idiophones/Struck Idiophones/Cajon/Cajon_hit3_mp_rr1.wav"
+  },
+  {
+    "voice": "shaker",
+    "midi": 0,
+    "cents": 0,
+    "start": 1310880,
+    "samples": 4368,
+    "path": "Idiophones/Struck Idiophones/Shaker - Legacy/shake1.wav"
+  },
+  {
+    "voice": "shaker",
+    "midi": 1,
+    "cents": 0,
+    "start": 1315248,
+    "samples": 4548,
+    "path": "Idiophones/Struck Idiophones/Shaker - Legacy/shake2.wav"
+  }
+]
