@@ -7,7 +7,8 @@ import {
   type SavedPose,
   type Limb,
 } from "./model.js";
-import { activeCurves, rad, sample, transform, type Transform } from "./bones.js";
+import { activeCurves, depthSample, rad, sample, transform, type Transform } from "./bones.js";
+import { limbDepth } from "./depth.js";
 import { joints, track, type JointPose } from "./limbs.js";
 import { rolledFoot } from "./feet.js";
 import { motion } from "./motion.js";
@@ -25,10 +26,16 @@ export function capture(p: Project, key: string, frame: number, name: string, re
     throw Error("Capture a keyed skeleton clip or base pose");
   const state = joints(p, key, frame),
     pose: SavedPose = { bones: {}, ik: {}, fk: {} };
-  for (const k of Object.keys(p.bones ?? {}))
+  for (const k of Object.keys(p.bones ?? {})) {
     pose.bones[k] = state.bones.get(k)?.local.map(Math.round) ?? [0, 0, 0];
+    const z = depthSample(a, frame, a.keys?.boneZ?.[k]);
+    if (z) (pose.boneZ ??= {})[k] = z[0];
+  }
   for (const [k, l] of state.limbs)
     if (l) {
+      // Capture local inputs, before contact correction or inherited offsets.
+      const z = limbDepth(a, k, frame, p.rig![k]);
+      if (z) (pose.depth ??= {})[k] = [...z];
       if (a.articulation?.[k] || l.hand)
         (pose.articulation ??= {})[k] = fullControl(p.rig![k], articulationAt(a, k, frame));
       if (l.foot) (pose.roll ??= {})[k] = l.foot.angle;
@@ -150,6 +157,24 @@ export function insertPoses(
     ...poses.flatMap(({ snapshot }) => Object.keys(snapshot.roll ?? {})),
   ]);
   const result = { ...curves, ...patch };
+  for (const field of ["depth", "boneZ"] as const) {
+    const names = new Set([
+      ...Object.keys(prev?.[field] ?? {}),
+      ...poses.flatMap(({ snapshot }) => Object.keys(snapshot[field] ?? {})),
+    ]);
+    for (const k of names) {
+      if (patch?.[field]?.[k]) continue;
+      const path = new Map(prev?.[field]?.[k]?.map((row) => [row[0], row]));
+      for (const { frame, snapshot } of poses) {
+        if (field === "boneZ") {
+          if (snapshot.bones[k]) path.set(frame, [frame, snapshot.boneZ?.[k] ?? 0]);
+        } else if (snapshot.ik[k] || snapshot.fk[k]) {
+          path.set(frame, [frame, ...(snapshot.depth?.[k] ?? p.rig?.[k]?.z ?? [0, 0, 0])]);
+        }
+      }
+      result[field] = { ...result[field], [k]: [...path.values()].sort((a, b) => a[0] - b[0]) };
+    }
+  }
   for (const k of feet) {
     if (patch?.roll?.[k]) continue;
     if (!times) throw Error("Supply durations for saved rolling feet");
@@ -312,10 +337,14 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
   const scale = opt.scale ?? dst.height / src.height;
   const keys: Keys = { bones: {}, ik: {}, fk: {}, locks: {}, interpolation: a.keys.interpolation };
   const named = new Set<string>();
-  for (const [from, curve] of Object.entries(a.keys.bones ?? {})) {
+  for (const from of new Set([...Object.keys(a.keys.bones ?? {}), ...Object.keys(a.keys.boneZ ?? {})])) {
     const to = opt.boneMap?.[from] ?? from;
     if (!dst.bones?.[to] || named.has(to)) throw Error("Missing or repeated destination bone " + to);
     named.add(to);
+    const z = a.keys.boneZ?.[from];
+    if (z) (keys.boneZ ??= {})[to] = z.map(([i, value]) => [i, value * scale]);
+    const curve = a.keys.bones?.[from];
+    if (!curve) continue;
     const segments = activeCurves(a)?.bones?.[from];
     if (segments) {
       const shape = structuredClone(segments);
@@ -359,6 +388,14 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
   for (const [to, from] of mapping) {
     const def = dst.rig![to],
       original = src.rig![from];
+    // Scale each rise by its own segment length to preserve out-of-plane tilt.
+    const depths = a.keys.depth?.[from] ?? (original.z ? [[0, ...original.z]] : undefined);
+    if (depths)
+      (keys.depth ??= {})[to] = depths.map(([i, root, joint, end]) => {
+        const z0 = root * scale;
+        const z1 = z0 + (joint - root) * (def.upper / original.upper);
+        return [i, z0, z1, z1 + (end - joint) * (def.lower / original.lower)];
+      });
     const track = a.articulation?.[from];
     if (track) {
       // The target has no pose plan. Bake its numeric tween, including the loop.
@@ -377,7 +414,8 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
       const turn = ((d.parentAngle ?? 0) - (s.parentAngle ?? 0)) * rad;
       const upper = (s.projection?.upper ?? original.upper) / original.upper;
       const lower = (s.projection?.lower ?? original.lower) / original.lower;
-      const factor = lengthOf(def, upper, lower) / lengthOf(original, upper, lower);
+      const reach = lengthOf(original, upper, lower);
+      const factor = reach ? lengthOf(def, upper, lower) / reach : 0;
       const endpoint = s.requested ?? s.end;
       const origin = s.socketRoot ?? s.root;
       const x = (endpoint[0] - origin[0]) * factor,

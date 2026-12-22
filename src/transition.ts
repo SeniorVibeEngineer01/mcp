@@ -3,7 +3,8 @@ import { joinSubpixel } from "./subpixel.js";
 import { rolledFoot } from "./feet.js";
 import { animate, clip, index, name, type Animation, type Project, type Keys } from "./model.js";
 import { joints, soleOffset, track } from "./limbs.js";
-import { activeCurves, sample, shortest } from "./bones.js";
+import { activeCurves, depthSample, sample, shortest } from "./bones.js";
+import { limbDepth } from "./depth.js";
 import { times, timing } from "./timing.js";
 import { articulationAt, blendControl, fullControl } from "./hands.js";
 
@@ -106,6 +107,12 @@ export function transition(p: Project, key: string, options: Options) {
   const keyed = !!(from.keys || to.keys);
   const keys: Keys = {};
   if (keyed) out.keys = keys;
+  const blendDepth = (get: (v: Pose) => number[]) =>
+    timeline.map(({ left, right, t }, frame) => {
+      const a = get(left),
+        b = get(right);
+      return [frame, ...a.map((z, i) => z + t * (b[i] - z))];
+    });
   const nearest = ({ left, right, t }: Moment) => (t < 0.5 ? left : right);
   if (p.placements?.length)
     out.drawingFrames = timeline.map((m) => {
@@ -135,6 +142,8 @@ export function transition(p: Project, key: string, options: Options) {
   }
   if (keyed)
     for (const k of Object.keys(p.bones ?? {})) {
+      if (from.keys?.boneZ?.[k] || to.keys?.boneZ?.[k])
+        (keys.boneZ ??= {})[k] = blendDepth((v) => depthSample(v.a, v.i, v.a.keys?.boneZ?.[k]) ?? [0]);
       const control = (v: Pose) => v.state.bones.get(k)?.local ?? [0, 0, 0];
       (keys.bones ??= {})[k] = timeline.map(({ left, right, t }, i) => [
         i,
@@ -149,6 +158,8 @@ export function transition(p: Project, key: string, options: Options) {
   const legs = [...limbs].filter((k) => p.rig![k].kind === "leg");
   for (const k of limbs) {
     const def = p.rig![k];
+    if (from.keys?.depth?.[k] || to.keys?.depth?.[k])
+      (keys.depth ??= {})[k] = blendDepth((v) => limbDepth(v.a, k, v.i, def) ?? [0, 0, 0]);
     if (from.articulation?.[k] || to.articulation?.[k]) {
       const state = (v: Pose) => fullControl(def, articulationAt(v.a, k, v.i));
       (out.articulation ??= {})[k] = timeline.map(({ left, right, t }, frame) => ({

@@ -7,6 +7,9 @@ import { Renderer } from "../src/render.js";
 import { rgba } from "../src/pixels.js";
 import { depthSample } from "../src/bones.js";
 import { inspectClip, Reviews } from "../src/review.js";
+import { capture, insertPoses, transfer } from "../src/library.js";
+import { posePlan } from "../src/poseplan.js";
+import { transition } from "../src/transition.js";
 
 function puppet() {
   const p = newProject({
@@ -219,6 +222,66 @@ test("Bone depths inherit, add to keyed offsets and drive sockets during body ro
   assert.deepEqual(arm(p, 1).depth!.z, [3, 9, 15]);
   assert.deepEqual(arm(p, 1).end, [8, 36]);
   assert.deepEqual(arm(p, 0, "base").end, [28, 20]);
+});
+
+function staged() {
+  const p = puppet();
+  p.bones = { body: { layers: ["coat"], pivot: [8, 20], z: 2 } };
+  animate(p, "flat", { durations: [40], keys: { fk: { arm: [[0, -90, 0]] } } });
+  animate(p, "reach", { keys: { depth: { arm: [[0, -2, 4, 10]] }, boneZ: { body: [[0, 1.5]] } } });
+  return p;
+}
+
+test("Saved depth is local, stays independent of pose edits and tweens with a flat pose", () => {
+  const p = staged();
+  capture(p, "flat", 0, "back");
+  capture(p, "reach", 0, "front");
+  assert.deepEqual(p.poses!.front.depth!.arm, [-2, 4, 10]);
+  assert.equal(p.poses!.front.boneZ!.body, 1.5);
+  const main = [
+    { frame: 0, pose: "back" },
+    { frame: 2, pose: "front" },
+  ];
+  posePlan(p, "plan", { stage: "block", frames: 4, ms: 40, main });
+  assert.deepEqual(arm(p, 1, "plan").depth!.z, [2, 2, 2]);
+  p.poses!.front.depth!.arm[0] = -5;
+  posePlan(p, "plan", { stage: "tween" });
+  verify(p);
+  for (const i of [1, 3]) assert.deepEqual(arm(p, i, "plan").depth!.z, [1.75, 4.75, 7.75]);
+  const keys = insertPoses(p, "plan", [{ frame: 3, pose: "front" }], { boneZ: { body: [] } });
+  assert.deepEqual(keys.depth!.arm, [
+    [0, 0, 0, 0],
+    [2, -2, 4, 10],
+    [3, -5, 4, 10],
+  ]);
+  assert.deepEqual(keys.boneZ!.body, []);
+});
+
+test("Transitions preserve original depth at cuts and blend fractional Z both ways", () => {
+  const p = staged();
+  transition(p, "bridge", { from: "flat", to: "reach", bridgeOnly: true, frames: 1, ms: 40, loop: true });
+  verify(p);
+  assert.deepEqual(arm(p, 2, "bridge").depth, arm(p).depth);
+  for (const i of [1, 3]) assert.deepEqual(arm(p, i, "bridge").depth!.z, [1.75, 4.75, 7.75]);
+});
+
+test("Retargeting scales each rise independently, including camera-axis IK with zero screen reach", () => {
+  const p = staged(),
+    d = puppet();
+  d.bones = { chest: { layers: ["coat"], pivot: [8, 20] } };
+  d.rig!.arm.upper = 5;
+  d.rig!.arm.lower = 15;
+  const options = { sourceAnimation: "reach", animation: "copy", boneMap: { body: "chest" }, scale: 2 };
+  transfer(p, d, options);
+  verify(d);
+  assert.deepEqual(d.animations.copy.keys!.boneZ!.chest, [[0, 3]]);
+  assert.deepEqual(d.animations.copy.keys!.depth!.arm, [[0, -4, -1, 8]]);
+  assert.deepEqual(arm(d, 0, "copy").depth!.tilt, arm(p).depth!.tilt);
+  animate(p, "reach", { keys: { ik: { arm: [[0, 8, 20]] }, depth: { arm: [[0, 0, 10, 20]] } } });
+  transfer(p, d, { ...options, replace: true });
+  verify(d);
+  assert.deepEqual(arm(d, 0, "copy").end, [8, 20]);
+  assert.deepEqual(arm(d, 0, "copy").depth!.z, [3, 8, 23]);
 });
 
 test("Invalid depths, bad limits, unknown drivers and ambiguous frames are rejected", () => {
