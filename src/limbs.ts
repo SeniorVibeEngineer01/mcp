@@ -19,6 +19,7 @@ import {
 type Chain = Pick<Limb, "upper" | "lower" | "bend" | "swing" | "flex" | "softness">;
 export type JointPose = {
   root: Point;
+  socketRoot?: Point;
   joint: Point;
   end: Point;
   angle: number;
@@ -83,7 +84,8 @@ export function solve(root: Point, target: number[], def: Chain, parent = 0, exa
     miss = Math.abs(hard - distance);
   if (def.swing || def.flex) {
     const raw = Math.atan2(-jx, jy) / rad - parent;
-    const swing = ((((raw + 180) % 360) + 360) % 360) - 180;
+    const wrapped = ((((raw + 180) % 360) + 360) % 360) - 180;
+    const swing = wrapped === -180 && def.swing?.[1] === 180 ? 180 : wrapped;
     const flex = Math.acos(Math.max(-1, Math.min(1, (reach * reach - u * u - v * v) / (2 * u * v)))) / rad;
     const result = forward(root, [swing, flex, angle], def, parent);
     if (result.limited) return { ...result, fk: false, miss, ...original };
@@ -128,6 +130,37 @@ export function activeLimbs(p: Project, a: Animation) {
 
 export type Anchors = Map<string, Point>;
 
+// Side-view drawing defaults, mirrored around local down. Preserve custom
+// constraints and the unrestricted range of rigs without an explicit profile.
+export function armDefinition(def: Limb, bend = def.bend): Limb {
+  if (!def.humanFacing) return bend === def.bend ? def : { ...def, bend };
+  return {
+    ...def,
+    bend,
+    swing: def.swing ?? (def.humanFacing === "right" ? [-180, 75] : [-75, 180]),
+    flex: def.flex ?? [0, 155],
+  };
+}
+
+// Elevate when reaching up and protract only near the outside of the reach.
+// Evaluate in the torso's frame so a lean is not mistaken for a shrug.
+function shoulderRoot(root: Point, goal: number[], angle: number, reach: number, amount: number): Point {
+  const c = Math.cos(angle * rad),
+    s = Math.sin(angle * rad);
+  const dx = (goal[0] - root[0]) / reach,
+    dy = (goal[1] - root[1]) / reach;
+  const side = c * dx + s * dy,
+    up = s * dx - c * dy;
+  const ramp = (v: number) => {
+    const t = Math.min(1, Math.max(0, v));
+    return t * t * (3 - 2 * t);
+  };
+  const max = Math.min(amount, reach / 6);
+  const x = max * Math.sign(side) * ramp((Math.abs(side) - 0.55) / 0.45);
+  const y = -max * ramp((up + 0.1) / 0.85);
+  return rounded([root[0] + c * x - s * y, root[1] + s * x + c * y]);
+}
+
 // An artist may shorten both segments on screen, but the support point of
 // a planted shoe or a grip takes priority. Restore only the missing reach.
 function protectTarget(
@@ -167,8 +200,10 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
   const limbs = new Map<string, JointPose | null>();
   const props = new Map<string, JointPose | null>();
   for (const key of activeLimbs(p, a)) {
-    const def = p.rig?.[key];
-    if (!def) throw Error("Missing limb " + key);
+    const base = p.rig?.[key];
+    if (!base) throw Error("Missing limb " + key);
+    const control = a.articulation?.[key] ? articulationAt(a, key, frame) : undefined;
+    const def = armDefinition(base, control?.bend ?? base.bend);
     const parent = p.layers.find((l) => l.name === def.parent);
     if (!parent) throw Error("Missing parent " + def.parent);
     const pose = track(a, parent.name, frame);
@@ -187,11 +222,11 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
       const t: Transform = (def.socket && a.keys
         ? state.bones.get(def.socket)
         : state.layers.get(parent.name)) ?? { pivot, origin: [pivot[0] + dx, pivot[1] + dy], angle: degrees };
-      const root = rounded(transform(t, def.root));
+      const socketRoot = rounded(transform(t, def.root));
+      let root = socketRoot;
       const pitch = a.keys?.roll?.[key]?.[frame];
       const foot = pitch === undefined ? undefined : rolledFoot(def, pitch);
       const lock = anchors?.get(key) ?? lockedTarget(a, key, frame, def);
-      const control = a.articulation?.[key] ? articulationAt(a, key, frame) : undefined;
       const upper = def.upper * (control?.upper ?? 1),
         lower = def.lower * (control?.lower ?? 1);
       const chain = upper !== def.upper || lower !== def.lower ? { ...def, upper, lower } : def;
@@ -213,6 +248,8 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
             (rest ? rounded(transform(t, [rest[0], rest[1]])) : undefined));
         if (!lock && !target) throw Error("Missing rest or targets for " + key);
         const goal = lock ?? target!;
+        if (control?.shoulder && !lock && def.kind === "arm")
+          root = shoulderRoot(socketRoot, goal, t.angle, def.upper + def.lower, control.shoulder);
         // A pinned ankle and a hand holding a prop must reach the requested point.
         // Unlocked but intentionally grounded IK samples get the same protection.
         const exact =
@@ -228,6 +265,7 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
           joint = protectTarget(root, goal, def, chain, t.angle, joint);
         if (lock) joint.locked = lock;
       }
+      if (root !== socketRoot) joint.socketRoot = socketRoot;
       if (chain !== def && !joint.projection) joint.projection = { upper, lower };
       if (def.hand || control?.hand) joint.hand = handPose(def, joint, control);
       if (foot) joint.foot = foot;

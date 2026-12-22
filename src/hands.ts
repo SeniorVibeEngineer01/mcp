@@ -49,6 +49,9 @@ export function validateArticulation(p: Project, a: Animation, active: Set<strin
       if (mark.frame <= last || mark.frame >= a.durations.length)
         throw Error("Articulation needs increasing frames inside clip: " + key);
       last = mark.frame;
+      if (def.kind !== "arm" && (mark.bend !== undefined || mark.shoulder !== undefined))
+        throw Error("Elbow and shoulder controls require an arm: " + key);
+      if (mark.shoulder && a.keys?.fk?.[key]) throw Error("Shoulder follow requires an IK target: " + key);
       if (mark.hand !== undefined) {
         hand = mark.hand ?? def.hand;
         if (def.kind !== "arm" || (hand && !def.hands?.[hand]))
@@ -57,6 +60,8 @@ export function validateArticulation(p: Project, a: Animation, active: Set<strin
       if (mark.angle !== undefined && !hand) throw Error("Select a hand before changing its angle: " + key);
       if (
         mark.hand === undefined &&
+        mark.bend === undefined &&
+        mark.shoulder === undefined &&
         mark.angle === undefined &&
         mark.upper === undefined &&
         mark.lower === undefined
@@ -72,7 +77,7 @@ export function fullControl(def: Limb, value: Control = {}): Control {
   return {
     upper: value.upper ?? 1,
     lower: value.lower ?? 1,
-    ...(def.kind === "arm" ? { hand } : {}),
+    ...(def.kind === "arm" ? { hand, bend: value.bend ?? null, shoulder: value.shoulder ?? 0 } : {}),
     ...(hand ? { angle: value.angle ?? 0 } : {}),
   };
 }
@@ -83,6 +88,10 @@ export function blendControl(a: Control, b: Control, t: number, hand = t < 0.5 ?
   return {
     upper: mix(a.upper, b.upper),
     lower: mix(a.lower, b.lower),
+    ...(a.bend !== undefined || b.bend !== undefined ? { bend: (t < 0.5 ? a.bend : b.bend) ?? null } : {}),
+    ...(a.shoulder !== undefined || b.shoulder !== undefined
+      ? { shoulder: (a.shoulder ?? 0) * (1 - t) + (b.shoulder ?? 0) * t }
+      : {}),
     ...(hand !== undefined ? { hand } : {}),
     ...(hand ? { angle: Math.round(shortest(start + t * shortest((b.angle ?? 0) - start))) } : {}),
   };
@@ -112,6 +121,8 @@ export function articulationAt(a: Animation, key: string, frame: number): Contro
   for (const mark of track) {
     if (mark.frame > frame) break;
     if (mark.hand !== undefined) result.hand = mark.hand;
+    if (mark.bend !== undefined) result.bend = mark.bend;
+    if (mark.shoulder !== undefined) result.shoulder = mark.shoulder;
     if (mark.angle !== undefined) result.angle = mark.angle;
     if (mark.upper !== undefined) result.upper = mark.upper;
     if (mark.lower !== undefined) result.lower = mark.lower;

@@ -1,11 +1,11 @@
-import { joints, solve, tipPixels, type JointPose, type Anchors } from "./limbs.js";
+import { armDefinition, joints, solve, tipPixels, type JointPose, type Anchors } from "./limbs.js";
 import { clip, included, type Limb, type Project } from "./model.js";
 import { line, rgba, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
 import { rounded } from "./bones.js";
 import { travel } from "./timing.js";
 import { footPixels, tipRadius } from "./feet.js";
-import { handPixels } from "./hands.js";
+import { articulationAt, handPixels } from "./hands.js";
 
 export function skeleton(img: Raster, p: Project, key: string, i: number, anchors?: Anchors) {
   const a = clip(p, key),
@@ -270,7 +270,8 @@ export function motion(renderer: Renderer, p: Project, key: string) {
         next = path[(i + 1) % path.length];
       if (!current.miss && !folded.includes(i) && prev && turn(prev, current) <= Math.PI / 2) continue;
       const neighbors = [prev, next].filter((v): v is JointPose => !!v && v !== current);
-      const best = nearby(p, def, current, neighbors, floor, side, down);
+      const chain = armDefinition(def, articulationAt(a, k, i).bend ?? def.bend);
+      const best = nearby(p, chain, current, neighbors, floor, side, down);
       if (!best) continue;
       path[i] = best;
       suggestions.push({ limb: k, frame: i, target: [...(best.requested ?? best.end), ...target.slice(2)] });

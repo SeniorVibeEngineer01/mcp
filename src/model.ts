@@ -82,11 +82,25 @@ export const keys = z.strictObject({
   interpolation: z.enum(["linear", "smooth", "step"]).optional(),
 });
 const channels = z.record(name, z.array(coord).min(2).max(3));
+const armControls = {
+  bend: z
+    .enum(["left", "right"])
+    .nullable()
+    .optional()
+    .describe("Elbow side for this clip. null restores rig bend."),
+  shoulder: z
+    .number()
+    .min(0)
+    .max(3)
+    .optional()
+    .describe("IK shoulder follow in pixels (0–3). Zero keeps the socket fixed."),
+};
 const savedPose = z.strictObject({
   articulation: z
     .record(
       name,
       z.strictObject({
+        ...armControls,
         hand: name.nullable().optional(),
         angle: coord.optional(),
         upper: z.number().min(0.1).max(1).optional(),
@@ -126,6 +140,7 @@ export const articulation = z
       .array(
         z.strictObject({
           frame: index,
+          ...armControls,
           hand: name.nullable().optional(),
           angle: coord.optional().describe("Additional clockwise hand rotation in degrees."),
           upper: fraction.optional(),
@@ -174,6 +189,12 @@ export const limb = z.strictObject({
     ),
   parent: name,
   kind: z.enum(["arm", "leg"]),
+  humanFacing: z
+    .enum(["left", "right"])
+    .optional()
+    .describe(
+      "Optional human arm limits for a side view. Direction the character faces. Explicit swing/flex take precedence.",
+    ),
   root: point,
   upper: size,
   lower: size,
@@ -487,6 +508,7 @@ function validateBones(p: Project, names: Set<string>, driven: Set<string>) {
     }
   }
   for (const [k, l] of Object.entries(p.rig ?? {})) {
+    if (l.humanFacing && l.kind !== "arm") throw Error("Human arm limits require an arm: " + k);
     range(l.swing, k);
     range(l.flex, k, 0);
     if (l.socket && !bones[l.socket]) throw Error("Unknown socket bone: " + l.socket);

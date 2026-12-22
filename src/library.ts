@@ -379,8 +379,9 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
       const lower = (s.projection?.lower ?? original.lower) / original.lower;
       const factor = lengthOf(def, upper, lower) / lengthOf(original, upper, lower);
       const endpoint = s.requested ?? s.end;
-      const x = (endpoint[0] - s.root[0]) * factor,
-        y = (endpoint[1] - s.root[1]) * factor;
+      const origin = s.socketRoot ?? s.root;
+      const x = (endpoint[0] - origin[0]) * factor,
+        y = (endpoint[1] - origin[1]) * factor;
       return [
         Math.round(d.root[0] + x * Math.cos(turn) - y * Math.sin(turn)),
         Math.round(d.root[1] + x * Math.sin(turn) + y * Math.cos(turn)),
