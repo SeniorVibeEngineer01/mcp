@@ -177,6 +177,65 @@ export const actor = z.strictObject({
     .max(180)
     .optional(),
 });
+export const kinds = [
+  "rain",
+  "snow",
+  "leaves",
+  "fog",
+  "fireflies",
+  "fire",
+  "smoke",
+  "sparks",
+  "splash",
+  "ripple",
+  "dust",
+  "impact",
+  "magic",
+] as const;
+export const effect = z.strictObject({
+  id: name.describe("Stable, unique effect name in this clip."),
+  kind: z.enum(kinds),
+  start: index.optional().describe("First frame, zero-based. Default 0."),
+  end: index.optional().describe("Last frame, inclusive. Default last clip frame."),
+  at: point.optional().describe("Origin [x,y], default canvas center. With anchor, local offset instead."),
+  actor: z
+    .int()
+    .min(0)
+    .max(15)
+    .optional()
+    .describe("Zero-based scene actor. Anchor to its center, bone or limb."),
+  bone: name.optional().describe("Follow a bone pivot. The offset rotates with it."),
+  limb: name.optional().describe("Follow a driven limb. Hidden poses hide the effect."),
+  joint: z.enum(["root", "joint", "end"]).optional().describe("Limb location. Default end (hand or ankle)."),
+  plane: z
+    .enum(["back", "middle", "front"])
+    .optional()
+    .describe("Behind layers, between layers and actors, or above actors (default). Cels stay on top."),
+  colors: z
+    .string()
+    .regex(/^[A-Za-z0-9]{1,8}$/)
+    .optional()
+    .describe("Palette letters from dark to bright. Omit for built-in colors."),
+  count: z.int().min(1).max(256).optional().describe("Particle count. Omit for the preset's density."),
+  radius: z
+    .int()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe("Size in pixels. Weather covers the canvas if omitted and unanchored."),
+  wind: z.int().min(-128).max(128).optional().describe("Horizontal drift in pixels, negative left."),
+  cycles: z
+    .int()
+    .min(1)
+    .max(32)
+    .optional()
+    .describe(
+      "Complete repetitions over the window. Bursts default to one, ambient effects adapt to the duration.",
+    ),
+  seed: z.int().min(0).max(4294967295).optional().describe("Defaults to a stable seed from id."),
+});
+export const effects = z.array(effect).max(24);
+export type Effect = z.infer<typeof effect>;
 export const poseMark = z.strictObject({ frame: index, pose: name });
 export const posePlanState = z.strictObject({
   stage: z.enum(["block", "breakdown", "tween"]),
@@ -186,6 +245,7 @@ export const posePlanState = z.strictObject({
 const animation = z.strictObject({
   posePlan: posePlanState.optional(),
   subpixel: subpixel.optional(),
+  effects: effects.optional(),
   durations: z.array(duration).min(1).max(180),
   layerSources: z.array(name).min(1).max(180).optional(),
   tracks,
@@ -276,10 +336,12 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
     patches[layer] = { ...patches[layer], ...frames };
   }
   const shade = patch.subpixel ?? prev?.subpixel;
+  const fx = patch.effects ?? prev?.effects;
   p.animations[key] = {
     durations,
     ...(prev?.posePlan ? { posePlan: prev.posePlan } : {}),
     ...(shade?.length ? { subpixel: shade } : {}),
+    ...(fx?.length ? { effects: fx } : {}),
     tracks: { ...prev?.tracks, ...patch.tracks },
     cels: { ...prev?.cels, ...patch.cels },
     ...(actors ? { actors } : {}),
@@ -416,6 +478,46 @@ function validateKeys(p: Project, a: Animation, bound: Set<string>) {
   }
 }
 
+function validateEffects(p: Project, a: Animation, load: (id: string) => Project) {
+  const seen = new Set<string>();
+  const sprites = new Map<string, Project>();
+  for (const e of a.effects ?? []) {
+    if (seen.has(e.id)) throw Error("Duplicate effect id " + e.id);
+    seen.add(e.id);
+    const first = e.start ?? 0,
+      last = e.end ?? a.durations.length - 1;
+    if (first > last || last >= a.durations.length) throw Error("Effect window outside clip: " + e.id);
+    if ((e.cycles ?? 1) > last - first + 1) throw Error("More cycles than frames for effect " + e.id);
+    for (const c of e.colors ?? "")
+      if (!p.palette[c]) throw Error("Unknown effect color " + c + " in " + e.id);
+    if (e.limb && e.bone) throw Error("Choose either bone or limb for effect " + e.id);
+    if (e.joint && !e.limb) throw Error("An effect joint requires a limb: " + e.id);
+    let sprite = p,
+      source = a;
+    if (e.actor !== undefined) {
+      const actor = a.actors?.[e.actor];
+      if (!actor) throw Error("Unknown actor for effect " + e.id);
+      sprite = sprites.get(actor.project) ?? load(actor.project);
+      sprites.set(actor.project, sprite);
+      source = clip(sprite, actor.animation);
+    }
+    if (e.bone && !sprite.bones?.[e.bone]) throw Error("Unknown effect bone " + e.bone);
+    const k = e.limb;
+    if (
+      k &&
+      !(
+        sprite.rig?.[k] &&
+        (source.targets?.[k] ||
+          source.keys?.ik?.[k] ||
+          source.keys?.fk?.[k] ||
+          source.keys?.locks?.[k]?.length ||
+          (source.keys && !source.tracks[k] && sprite.animations.base.targets?.[k]))
+      )
+    )
+      throw Error("Unknown or inactive effect limb " + k);
+  }
+}
+
 export function validate(p: Project, load: (id: string) => Project) {
   const names = new Set(p.layers.map((l) => l.name));
   if (names.size !== p.layers.length) throw Error("Duplicate layer name");
@@ -471,6 +573,7 @@ export function validate(p: Project, load: (id: string) => Project) {
     if (a.ground && a.ground.y >= p.height) throw Error("Ground must be inside the canvas");
     validateKeys(p, a, bound);
     validateSubpixel(p, a);
+    if (a.effects?.length) validateEffects(p, a, load);
     if (a.posePlan) {
       if (!a.keys) throw Error("A pose plan requires keyed animation");
       const used = new Set<number>();

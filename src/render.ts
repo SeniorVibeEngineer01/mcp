@@ -6,6 +6,7 @@ import { skeleton } from "./motion.js";
 import { StableRotation } from "./rotation.js";
 import { applySubpixel } from "./subpixel.js";
 import { correctLimb } from "./correctives.js";
+import { drawEffects } from "./vfx.js";
 
 // Caches only live for one request so external sprite edits appear on the next preview.
 export class Renderer {
@@ -98,6 +99,7 @@ export class Renderer {
     if (solo && !p.layers.some((l) => l.name === solo)) throw Error("Unknown layer " + solo);
     const img = new Raster(p.width, p.height, owners);
     const rig = joints(p, key, i, anchors);
+    if (!solo && a.effects?.length) drawEffects(this, img, p, key, i, rig, "back");
     for (const [id, l] of p.layers.entries()) {
       if (!included(l, key, a, i) || (solo ? l.name !== solo : l.visible === false)) continue;
       const limb = rig.limbs.get(l.name),
@@ -142,6 +144,7 @@ export class Renderer {
     }
     if (solo) return img;
     img.owner = 0;
+    if (a.effects?.length) drawEffects(this, img, p, key, i, rig, "middle");
     for (const actor of a.actors ?? []) {
       const { sprite, samples } = this.playback(a, actor);
       const { frame: n, x, y, anchors: locks } = samples[i];
@@ -159,6 +162,7 @@ export class Renderer {
       for (const source of frame.clippedSources) img.clippedSources.add(source);
       if (img.clipped > before + frame.clipped) img.clippedSources.add("actor/" + actor.project);
     }
+    if (a.effects?.length) drawEffects(this, img, p, key, i, rig, "front");
     const before = img.clipped;
     paint(img, p.palette, a.cels[i] ?? []);
     if (img.clipped > before) img.clippedSources.add(p.id + "/@overlay");
