@@ -21,7 +21,16 @@ export function verifyMusic(root: string) {
     [0, 4000, 7000, 11000],
   );
   check.ok(p.voiceover || p.duck?.length, "Missing speech arrangement");
-  const m = render(p, compose(p));
+  const c = compose(p);
+  for (const [kind, atMs] of [
+    ["ripple", 0],
+    ["rise", 4000],
+    ["land", 4690],
+    ["resolve", 12500],
+  ]) {
+    check.equal(c.hits.find((h) => h.kind === kind)?.atMs, atMs, "Misaligned " + kind);
+  }
+  const m = render(p, c);
   const pcm = readFileSync(join(folder, "music.wav"));
   check.equal(pcm.length, 44 + 672000 * 4);
   check.ok(wav(m).equals(pcm), "Stale export");

@@ -23,7 +23,13 @@ test("PCM audio keeps studio timing, headroom and the theme in mono for each sty
     assert.equal(bytes.readUInt32LE(44), 0);
     assert.equal(bytes.readUInt32LE(bytes.length - 4), 0);
     const rise = c.notes
-      .filter((n) => n.part === "accents" && n.start >= frame(4400) && n.start < frame(4800))
+      .filter(
+        (n) =>
+          n.part === "accents" &&
+          n.voice === (style === "chip" ? "pulse" : "harp") &&
+          n.start >= frame(4000) &&
+          n.start < frame(4400),
+      )
       .map((n) => n.midi);
     assert.equal(rise.length, 4);
     assert(rise.every((v, i) => !i || v > rise[i - 1]));

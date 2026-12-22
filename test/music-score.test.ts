@@ -22,13 +22,44 @@ test("Studio social project places the CTA, capture actions and cuts at their so
     ],
   );
   const music = compose(score);
-  for (const time of [0, 400, 4000, 4400, 4500, 4790, 5090, 7000, 11000, 12500]) {
+  for (const time of [0, 145, 355, 4000, 4100, 4250, 4390, 4690, 7000, 11000, 12500]) {
     assert(music.hits.some((h) => h.sample === frame(time)));
     assert(music.notes.some((n) => n.part === "accents" && n.start === time * 48));
   }
   assert(!("base" in score));
   assert.deepEqual(music, compose(score));
   assert.notDeepEqual(compose(change(score, { seed: 1 })).notes, music.notes);
+});
+test("Devlog encode_clip trims action pre-roll only on social scenes shorter than 30 seconds", () => {
+  for (const style of ["social", "classic"] as const) {
+    for (const seconds of [3, 29, 30]) {
+      const p = create({
+        devlog: {
+          style,
+          scenes: [
+            { id: "jump", seconds },
+            { id: "swim", seconds },
+          ],
+        },
+      });
+      const { hits } = compose(p);
+      const action = style === "classic" ? 2400 : seconds === 30 ? 400 : 0;
+      assert.equal(hits.find((h) => h.kind === "rise")?.atMs, action);
+      assert.equal(hits.find((h) => h.kind === "land")?.atMs, action + 690);
+      assert.equal(hits.find((h) => h.kind === "ripple")?.atMs, action + seconds * 1000);
+    }
+  }
+  const p = create({
+    durationMs: 16000,
+    settings: {
+      cues: [
+        { atMs: 6800, kind: "jump", actionDelayMs: 120 },
+        { atMs: 10500, kind: "cut" },
+      ],
+    },
+  });
+  assert.equal(compose(p).hits.find((h) => h.kind === "rise")?.atMs, 6920);
+  assert.throws(() => change(p, { cues: [{ atMs: 15900, kind: "swim", actionDelayMs: 100 }] }));
 });
 test("Studio classic intro, repeated shots, subtitled projects and music off are handled", () => {
   const demo = {

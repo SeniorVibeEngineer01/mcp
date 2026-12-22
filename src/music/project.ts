@@ -45,6 +45,7 @@ export const marker = z.strictObject({
   atMs: ms,
   kind: z.enum([...sceneIds, "title", "hit", "lift", "resolve", "cut"]),
   label: z.string().max(80).optional(),
+  actionDelayMs: ms.optional().describe("Delay the jump or swim action relative to the scene cut."),
 });
 export type Cue = z.infer<typeof marker>;
 export type Part = (typeof parts)[number];
@@ -168,7 +169,10 @@ function timeline(d: Devlog) {
   let offset = social ? 0 : 2000;
   const cues: Cue[] = social ? [] : [{ atMs: 0, kind: "title" }];
   for (const s of d.scenes) {
-    cues.push({ kind: s.id, atMs: offset, label: s.text?.trim().slice(0, 80) || undefined });
+    const cue: Cue = { kind: s.id, atMs: offset, label: s.text?.trim().slice(0, 80) || undefined };
+    // encode_clip trims the 24-frame wait, except at the 30 s capture limit.
+    if (social && s.seconds === 30 && (s.id === "jump" || s.id === "swim")) cue.actionDelayMs = 400;
+    cues.push(cue);
     offset += s.seconds * 1000;
   }
   if (social && (d.cta ?? "CTA").trim() && !d.scenes.some((s) => s.subtitles?.length)) {
@@ -244,6 +248,11 @@ export function validate(data: unknown): Score {
   for (const c of p.cues) {
     if (c.atMs >= p.durationMs || times.has(c.atMs))
       throw Error("Cue times must be distinct and inside the clip");
+    if (
+      c.actionDelayMs !== undefined &&
+      (!(c.kind === "swim" || c.kind === "jump") || c.atMs + c.actionDelayMs >= p.durationMs)
+    )
+      throw Error("Only swim and jump cues accept an action delay, and the action must be inside the clip");
     times.add(c.atMs);
   }
   p.cues.sort((a, b) => a.atMs - b.atMs);

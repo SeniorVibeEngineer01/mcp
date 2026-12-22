@@ -287,7 +287,9 @@ if (musicSuite) {
   const start = performance.now();
   const result = await execute(musicPrompt);
   const elapsedMs = Math.round(performance.now() - start);
-  json(join(dir, "metrics.json"), { model, effort, elapsedMs, ...result });
+  const log = calls();
+  const serverMs = log.reduce((sum, c) => sum + c.elapsedMs, 0);
+  json(join(dir, "metrics.json"), { model, effort, elapsedMs, serverMs, ...result });
   check.ok(result.cliToolEvents > 0, "No music tool calls");
   const report = verifyMusic(store.root);
   json(join(dir, "verified.json"), report);

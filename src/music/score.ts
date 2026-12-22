@@ -287,8 +287,8 @@ export function compose(p: Score) {
       280,
       0.4,
     );
-    // Recorded actions in FarmingGame start 24 frames after the cut at 60 fps.
-    const action = t + (p.source === "custom" ? 0 : 400);
+    // Classic exports keep the game's 400 ms lead-in. Normal social clips trim it.
+    const action = t + (cue.actionDelayMs ?? (p.source === "classic" ? 400 : 0));
     if (cue.kind === "jump" || cue.kind === "lift") {
       const launch = cue.kind === "jump" ? action : t;
       for (const [i, delay] of [0, 100, 250, 390].entries())

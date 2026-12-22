@@ -82,7 +82,7 @@ function createServer() {
           appendFileSync(
             join(root, "calls.jsonl"),
             JSON.stringify({
-              name,
+              tool: name,
               project: (args as { project?: string }).project,
               elapsedMs: Math.round(performance.now() - start),
               error,
@@ -99,7 +99,7 @@ function createServer() {
   const project = projectName.describe("Local project ID in lowercase.");
   tool(
     "compose",
-    "Compose an original instrumental soundtrack. Choose one: preset=farminggame (14 s), devlog (inline FarmingGame Devlog Studio JSON), or durationMs for a custom clip. Set style, cuts, motif or narration in settings. Devlog swim/jump actions start 400 ms after their cuts. Then review or export.",
+    "Compose an original instrumental soundtrack. Choose one: preset=farminggame (14 s), devlog (inline FarmingGame Devlog Studio JSON), or durationMs for a custom clip. Set style, cuts, motif or narration in settings. Devlog timings include the editor's jump/swim trim. Then review or export.",
     { project, ...request.shape },
     ({ project, ...input }) => save(project, create(input)),
   );
