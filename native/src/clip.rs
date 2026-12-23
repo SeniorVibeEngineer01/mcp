@@ -3,8 +3,10 @@
 use crate::geometry::{round, Capsule, V};
 use crate::ik::{Pose, Setup};
 use serde::Deserialize;
+use std::sync::Arc;
 
-pub type Path = Vec<Vec<Option<V>>>;
+// Each trial changes only a few tracks. Share all other limbs even in long clips.
+pub type Path = Vec<Arc<[Option<V>]>>;
 type State = Vec<Option<Pose>>;
 pub type Site = (usize, usize); // limb, frame
 type Event = (Site, f64);

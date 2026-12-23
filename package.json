@@ -10,7 +10,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "build:native": "node tools/native.mjs",
-    "test:native": "node tools/native.mjs --test",
+    "test:native": "node tools/native.mjs --test && npm run build:native && npm run build && node --test dist/test/native-motion.test.js dist/test/optimize.test.js",
+    "bench:motion": "npm run build:native && npm run build && node dist/bench/motion.js",
     "start": "node dist/src/server.js",
     "start:music": "node dist/src/music/server.js",
     "start:sfx": "node dist/src/sfx/server.js",

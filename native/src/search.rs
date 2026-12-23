@@ -29,7 +29,7 @@ fn evaluate(clip: &Clip, path: Path) -> Option<Arc<Trial>> {
     let m = clip.evaluate(&path)?;
     let mut travel = 0.;
     for &k in &clip.selected {
-        for (key, control) in path[k].iter().zip(&clip.edit[k]) {
+        for (key, control) in path[k].iter().zip(clip.edit[k].iter()) {
             if let (Some(key), Some(control)) = (key, control) {
                 let d = *key - *control;
                 travel += d.0 * d.0;
@@ -76,7 +76,7 @@ fn change(clip: &Clip, path: &mut Path, (k, i): Site, delta: V) -> bool {
     if next == current || !next.bounded() || d.dot(d) > clip.weights.radius.powi(2) {
         return false;
     }
-    path[k][i] = Some(next);
+    Arc::make_mut(&mut path[k])[i] = Some(next);
     true
 }
 

@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -39,9 +39,13 @@ if (!test) {
   const dir = join(root, "dist", "native");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "pixelart-motion.node");
-  const temp = join(dir, process.pid + ".tmp");
-  copyFileSync(join(target, "release", lib), temp);
-  renameSync(temp, file);
+  const compiled = join(target, "release", lib);
+  // Windows may keep the binary of a running MCP session locked.
+  if (!existsSync(file) || !readFileSync(file).equals(readFileSync(compiled))) {
+    const temp = join(dir, process.pid + ".tmp");
+    copyFileSync(compiled, temp);
+    renameSync(temp, file);
+  }
   const core = createRequire(import.meta.url)(file);
   console.log("Loaded pixelart-motion ABI", core.motionAbi());
 }
