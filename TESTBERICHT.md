@@ -293,3 +293,34 @@ Die drei separaten Aufträge verlangten einen Schlag aus der Verdeckung zur Kame
 Die freie Animation und die Wiederholung stimmen mit dem abschließenden Renderer einschließlich aller PNGs und Bildzeiten überein. Alle drei gespeicherten GIFs stimmen mit ihren jeweiligen PNG-Folgen und Bildzeiten überein. Wiedergabe und Gelenkansicht der lokalen HTML-Player funktionierten in Chrome. Die Layouts wurden mit 360 und 1.280 Pixeln Breite geprüft.
 
 Die 166 automatisierten Tests und der Formatcheck bestanden. Darin enthalten sind 3.087 Kombinationen aus Tiefen und Beugewinkeln, eine gespiegelte Szene mit Fußfixierung und der dokumentierte Ablauf über MCP. Alle 8.010 Bilder der 658 älteren Clips aus 98 ladbaren Projekten blieben einschließlich Zeiten und Anschnitt identisch. Die fünf bereits inkompatiblen Versuchsprojekte blieben ausgenommen.
+
+## Räumliche Gelenke, Selbstkollision und Gelenksprünge am 23. Dezember 2026
+
+Alle Aufträge liefen über die Codex-CLI mit `gpt-6.2-sol` und Reasoning `medium`. Sol hatte Zugriff auf `AGENTS.md` und erstellte die Grafiken selbst. Jede neue Reihe begann mit leerem Projektspeicher. Folgeaufträge nutzten die zuvor geprüfte Figur. Es gab keine Korrekturhinweise oder manuellen Änderungen an Sols Ergebnissen. Die Fehlerzahl zählt fehlgeschlagene Werkzeugaufrufe, einschließlich der von Sol anschließend korrigierten Eingaben.
+
+| Auftrag | Sekunden | MCP-Aufrufe laut CLI | Fehler | Eingabetokens | Davon im Cache | Ausgabetokens |
+|---|---:|---:|---:|---:|---:|---:|
+| `--limbs`, erste Aufgabe | 122,590 | 21 | 1 | 451.577 | 423.191 | 4.875 |
+| `--limbs`, zweite Aufgabe, gescheitert | 125,542 | 51 | 2 | 563.636 | 531.150 | 4.997 |
+| `--limbs`, zweite Aufgabe wiederholt und Aufgaben drei und vier | 363,392 | 92 | 5 | 1.410.588 | 1.328.323 | 13.973 |
+| `--bones`, beide Aufgaben | 230,608 | 47 | 5 | 1.126.910 | 1.068.253 | 8.828 |
+| Freie Boxanimation mit `--depth` | 137,291 | 12 | 1 | 405.915 | 383.169 | 5.826 |
+| Technische Boxanimation mit `--spatial` | 160,317 | 64 | 5 | 735.638 | 705.795 | 6.235 |
+| Technische Wiederholung mit `--spatial` | 153,973 | 46 | 2 | 627.444 | 598.911 | 5.725 |
+
+Beim ersten Auftrag für Sprint und Sprung veränderte Sol die Ziele der ursprünglichen Gehbewegung. Der Vergleich erkannte sechs veränderte Bilder. Der gescheiterte Versuch blieb erhalten. Die Wiederholung übernahm nur den geprüften Stand nach Aufgabe eins und bestand alle weiteren Prüfungen. Die vier erfolgreichen Aufgaben benötigten zusammen 485,982 Sekunden und 113 Aufrufe, gegenüber 412,127 Sekunden und 99 Aufrufen am Vortag. Die Knochenreihe benötigte 47 statt 38 Aufrufe. Die Reihen liefen teilweise gleichzeitig.
+
+Die Stichproben mit und ohne Skelett zeigen das Winken der Pilotin bei freiem Gesicht und die Übertragung des Gangs auf die kleinere Figur. Hier gab es keine Sprungwarnungen. Bei der Botin meldete die Prüfung einen möglichen Gelenksprung beim Gehen, drei beim Sprint und neun beim Sprung. Beim Luchs gab es einen Hinweis im Trab. Die Auswertung zählt Ellenbogen, Knie, Hände und Füße einzeln. Auch bewusst schnelle Bewegungen können die Warnung auslösen.
+
+### Schlag aus der Verdeckung zur Kamera
+
+- **Freier Auftrag** mit 12 Bildern. Sol erzeugte die Verkürzung mit wechselnden Zeichnungen und Knochen. Der große Handschuh lässt den Schlag kräftig wirken. Zwischen letztem und erstem Bild wechseln 101 Pixel. Sol wählte die räumliche IK hier nicht von selbst.
+- **Technischer Erstversuch** mit 20 Bildern. Die Vorgabe nannte `ik3`, Körpervolumen, Schulter- und Hüftdrehungen sowie die Prüfung auf Kollisionen und Gelenksprünge. Der Unterarm verkürzt sich von 7,26 auf 2 Pixel. Die Faust erscheint schrittweise, in drei Bildern verdeckt sie einen Teil des unteren Gesichts. Beide Augen bleiben sichtbar. Am Schleifenübergang wechseln zwei Pixel. Der Prüfer meldete keine Kollision oder Gelenksprünge. Beim technischen Vergleichsclip vom Vortag erkennt derselbe Prüfer zwei Ellenbogensprünge und zwei abrupte Sichtbarkeitswechsel.
+
+Sol wählte für fünf Pixel breite Arme einen Kollisionsradius von einem Pixel. Die zusätzliche Prüfung `clearance` mit der halben Zeichenbreite findet in acht Bildern mögliche Kontakte, am stärksten zwischen dem vorderen Arm und der Brust. Diese Messung prüft die gespeicherten Posen mit anderen Radien. Ob die Berührung beabsichtigt ist, lässt sich daraus allein nicht bestimmen.
+
+**Technische Wiederholung** nach Ergänzung der Radienprüfung mit unverändertem Auftrag und leerem Speicher. Beide Arme sind vier Pixel breit und verwenden zwei Pixel Radius. Die Faust bewegt sich von Z = −10 bis +17,4. Der Unterarm verkürzt sich von 7,74 auf 2,53 Pixel. Die 16 Bilder dauern zusammen 1,17 Sekunden. Die Kontrolle findet keine Kollision, keinen Gelenksprung und keine abrupte Änderung der Sichtbarkeit. Der Handschuh bleibt am Anfang mit drei Pixeln sichtbar und verdeckt im Schlag drei Bilder lang das Kinn. Beim Schleifenwechsel ändern sich 32 Pixel. Der freie Entwurf wirkt im Treffmoment kräftiger, die räumlich gesteuerten Entwürfe zeigen den Weg des Arms deutlicher.
+
+Sol nutzte bei allen drei Boxclips nach der letzten Änderung `review`. Die abschließende Kontrolle prüfte die Verdeckung, Verkürzung, Drehungen und freie Bahn am selben Schlagarm. Beide technischen Exporte erfüllen die vier Kriterien auch nach der Korrektur für gehaltene IK-Ziele. Die 48 PNGs der drei Clips stimmen mit dem finalen Renderer und den GIFs einschließlich der Bildzeiten überein. Wiedergabe und Skelettumschaltung funktionierten in Chrome bei Prüfung der Player mit 360 und 1.280 Pixeln Breite.
+
+182 automatisierte Tests und der Formatcheck bestanden. Alle 8.010 Bilder der 658 älteren Clips aus 98 ladbaren Projekten blieben einschließlich Zeiten und Anschnitt identisch. Die fünf schon vorher inkompatiblen Versuchsprojekte blieben ausgenommen.

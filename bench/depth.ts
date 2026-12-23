@@ -57,9 +57,13 @@ export function verifyDepth(
         const limits = !!(def.depthLimits?.upper || def.depthLimits?.lower || def.depthLimits?.flex);
         const ik3 = (a.keys?.ik3?.[name]?.length ?? 0) > 1;
         const turns = Object.entries(a.keys?.turn ?? {})
-          .filter(([, path]) => path.some(([, yaw, pitch]) => yaw || pitch))
+          .filter(([, path]) =>
+            path.some(([, yaw, pitch = 0]) => yaw !== path[0][1] || pitch !== (path[0][2] ?? 0)),
+          )
           .map(([k]) => k);
-        const volumes = Object.keys(p.volumes ?? {}).filter((v) => !p.volumes![v].exclude?.includes(name));
+        const volumes = Object.keys(p.volumes ?? {}).filter(
+          (v) => def.collisionRadius !== 0 && !p.volumes![v].exclude?.includes(name),
+        );
         return {
           name,
           keyed,
@@ -87,14 +91,22 @@ export function verifyDepth(
   const clips = reports.filter((c) => c.frames > 1 && c.size.every((n) => n === 48));
   check.ok(clips.length, "No animated 48x48 export");
   const arms = clips.flatMap((c) => c.arms);
+  // All requirements must hold on the same punching arm. A clean guard
+  // cannot compensate for a fist passing through the chest.
+  const punches = arms.filter((a) => a.ik3 && a.shortened && a.crossing);
   const checks = spatial
     ? {
-        spatialArm: arms.some((a) => a.ik3 && a.shortened && a.crossing),
-        bodyVolumes: arms.some((a) => a.ik3 && a.volumes.length > 0),
-        turns: arms.some((a) => a.ik3 && a.turns.length >= 2),
-        clearPath: arms.some(
+        spatialArm: punches.length > 0,
+        bodyVolumes: punches.some((a) => a.volumes.length > 0),
+        turns: punches.some((a) => a.turns.length >= 2),
+        clearPath: punches.some(
           (a) =>
-            a.ik3 && a.volumes.length && !a.analysis?.collisions?.length && !a.analysis?.unreachable.length,
+            a.turns.length >= 2 &&
+            a.volumes.length &&
+            a.analysis &&
+            !a.analysis.collisions?.length &&
+            !a.analysis.unreachable.length &&
+            !a.analysis.jumps?.length,
         ),
       }
     : {
