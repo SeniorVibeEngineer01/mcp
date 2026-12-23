@@ -49,9 +49,9 @@ type Control = { limb: string; driver: Driver; i: number; row: number[]; scale: 
 type Site = { limb: string; i: number };
 export const profiles = {
   preserve: { radius: 1.55, weight: 0.21, speed: 0.8, seam: 1, leg: 1 },
-  natural: { radius: 3.1, weight: 0.07, speed: 0.25, seam: 1, leg: 1 },
-  smooth: { radius: 3.6, weight: 0.025, speed: 0.05, seam: 1, leg: 1 },
-  dynamic: { radius: 3.1, weight: 0.07, speed: 1.25, seam: 1, leg: 1 },
+  natural: { radius: 3.1, weight: 0.035, speed: 0.25, seam: 1, leg: 1 },
+  smooth: { radius: 3.6, weight: 0.015, speed: 0.05, seam: 1, leg: 1 },
+  dynamic: { radius: 3.1, weight: 0.05, speed: 1.25, seam: 1, leg: 1 },
   locomotion: { radius: 3.1, weight: 0.06, speed: 0.4, seam: 1, leg: 2.5 },
   loop: { radius: 3.1, weight: 0.05, speed: 0.4, seam: 5, leg: 1 },
 };
@@ -438,6 +438,61 @@ export function searchPaths(
     stale = pool[0].cost < before - 1e-7 ? 0 : stale + 1;
     if (source.defects > 0 && pool.filter((v) => !v.defects).length >= 8) break;
   }
+  // A collision-free path can still hesitate on its way back. Refine several
+  // solutions toward time-weighted chords, keeping the original alternatives.
+  // The velocity penalty preserves intentional bursts in the dynamic profile.
+  const polishCost = (t: Trial) =>
+    t.defects * 10 + (5 * t.roughness) / Math.max(1, source.roughness) + w.weight * t.travel;
+  const ordered = [...pool]
+    .filter((t) => t !== source && t.defects === 0)
+    .sort((a, b) => polishCost(a) - polishCost(b));
+  const polish = ordered.slice(0, 3);
+  const relevant = new Set(focus.map((s) => s.limb));
+  const beforePolish = tested;
+  if (profile !== "preserve" && running() && polish.length) {
+    for (const factor of [0.45, 0.25, 0.7]) {
+      let improved = false;
+      for (const [idx, parent] of polish.entries()) {
+        let current = parent;
+        for (const c of edit.values()) {
+          if (!running()) break;
+          if (!relevant.has(c.limb)) continue;
+          const { limb: k, i, driver: d } = c;
+          const anim = current.animation;
+          const at = (j: number) => {
+            if (d === "targets") return anim.targets![k][j % anim.targets![k].length];
+            const path = anim.keys![d]![k];
+            if (d === "ik3") return target3(anim, k, j)!.target;
+            return sample(a.durations, j, path, a.keys?.interpolation, d === "fk", activeCurves(a)?.[d]?.[k]);
+          };
+          const prev = at(i - 1),
+            next = at(i + 1),
+            here = at(i);
+          const t = a.durations[i - 1] / (a.durations[i - 1] + a.durations[i]);
+          const delta = here.map((v, j) => {
+            const diff = prev[j] + t * (next[j] - prev[j]) - v;
+            return Math.round(Math.max(-1.5, Math.min(1.5, (factor * diff) / c.scale)) * 10) / 10;
+          });
+          const prior = pool.length;
+          consider(change(anim, c, delta, w.radius));
+          if (pool.length > prior) {
+            const candidate = pool.at(-1)!;
+            if (!candidate.defects && polishCost(candidate) < polishCost(current) - 1e-6) {
+              current = candidate;
+              improved = true;
+            }
+          }
+        }
+        polish[idx] = current;
+      }
+      if (!improved || !running()) break;
+    }
+  }
+  // Alternate lower acceleration and minimal edits in the render shortlist.
+  const ranked = pool.filter((t) => t !== source);
+  const closest = [...ranked].sort((a, b) => a.cost - b.cost);
+  ranked.sort((a, b) => polishCost(a) - polishCost(b));
+  const shortlist = [...new Set(ranked.flatMap((t, i) => [t, closest[i]]))].slice(0, 48);
   const stop = !edit.size
     ? "locked"
     : tested >= limit
@@ -455,6 +510,7 @@ export function searchPaths(
     fixed: [...fixed].sort((a, b) => a - b),
     tested,
     stop,
-    shortlist: pool.filter((v) => v !== source),
+    refined: tested - beforePolish,
+    shortlist,
   };
 }

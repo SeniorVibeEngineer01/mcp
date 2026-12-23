@@ -46,6 +46,7 @@ export function preview(
     region?: Rect;
     layer?: string;
     skeleton?: boolean;
+    highlight?: number[];
   },
 ) {
   const total = clip(p, key).durations.length;
@@ -55,7 +56,11 @@ export function preview(
   const maxScale = Math.max(1, Math.floor(1520 / Math.max(cols * w, rows * h)));
   const scale = Math.min(maxScale, options.scale ?? (indices.length === 1 ? 8 : 4));
   const gap = indices.length > 1 ? 4 : 0;
-  const out = new Raster((w * scale + gap) * cols - gap, (h * scale + gap) * rows - gap);
+  const border = options.highlight?.length ? 2 : 0;
+  const out = new Raster(
+    (w * scale + gap) * cols - gap + 2 * border,
+    (h * scale + gap) * rows - gap + 2 * border,
+  );
   out.data.fill(rgba("181b25"));
   const checker = [rgba("494e60"), rgba("404556")];
   const ghosts = [rgba("c05977"), rgba("49aab3")];
@@ -64,8 +69,13 @@ export function preview(
     if (options.skeleton) renderer.overlay(image, p, key, index);
     const prev = options.onion && renderer.frame(p, key, (index + total - 1) % total, options.layer);
     const next = options.onion && renderer.frame(p, key, (index + 1) % total, options.layer);
-    const dx = (k % cols) * (w * scale + gap),
-      dy = Math.floor(k / cols) * (h * scale + gap);
+    const dx = (k % cols) * (w * scale + gap) + border,
+      dy = Math.floor(k / cols) * (h * scale + gap) + border;
+    if (options.highlight?.includes(index)) {
+      const marker = rgba("ffc061");
+      for (let y = dy - border; y < dy + h * scale + border; y++)
+        out.data.fill(marker, y * out.w + dx - border, y * out.w + dx + w * scale + border);
+    }
     for (let j = 0; j < h; j++)
       for (let i = 0; i < w; i++) {
         const col =

@@ -337,7 +337,7 @@ function createServer() {
   );
   tool(
     "optimize_motion",
-    "Polish a character's motion in one call instead of repeated animate/analyze trials. Search neighboring IK, IK3, FK or target poses for smoother paths, collisions and jumps. Protect timing, main poses, foot contacts and grips. Preview up to three distinct improvements with skeletons. Save a preview with apply=<id>, then review. history and restore access permanent checkpoints.",
+    "Polish a character's motion in one call. Search neighboring IK, IK3, FK or target poses for smoother paths, fewer collisions and jumps. Protect timing, main poses, foot contacts and grips. Compare up to three suggestions with original, skeletons, joint trails and pixel differences. Save a preview with apply=<id>, then review. history and restore access permanent checkpoints.",
     optimizeOptions,
     motionTool(store),
   );

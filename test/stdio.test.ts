@@ -208,10 +208,21 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.equal(trial.image.type, "image");
   assert.ok(trial.data.recommended);
   assert.equal(trial.data.saved, false);
-  assert.equal(trial.data.sheets.length, (1 + trial.data.variants.length) * 2);
+  assert.equal(trial.data.sheets.length, (1 + trial.data.variants.length) * 3);
+  assert.deepEqual(
+    trial.data.paths[0].map((q: { point: string }) => q.point),
+    ["joint", "end"],
+  );
+  assert.ok(trial.data.problemFrames.includes(3));
   assert.deepEqual((await call("analyze", polish)).data.motion, first.motion);
   const saved = (await call("optimize_motion", { ...polish, apply: trial.data.recommended })).data;
   assert.equal(saved.saved, true);
+  assert.equal(saved.comparison.timingChanges, 0);
+  assert.equal(saved.comparison.changedPixels, trial.data.variants[0].changedPixels);
+  assert.deepEqual(
+    saved.comparison.changes.map((q: { frame: number }) => q.frame),
+    trial.data.variants[0].changedFrames,
+  );
   await call("export", { project: "funke", animations: ["polish"] }, true);
   await call("review", polish);
   await call("export", { project: "funke", animations: ["polish"] });

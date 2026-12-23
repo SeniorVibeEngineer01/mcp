@@ -88,6 +88,7 @@ test("A preview is read-only, rejects stale picks and preserves both the chosen 
   assert.throws(() => run({ ...args, apply: proposal.variants[0].id, previewOnly: true }));
   const fresh = run(search).data;
   assert.ok("variants" in fresh);
+  assert.throws(() => run({ ...args, apply: proposal.variants[0].id }), /Unknown candidate/);
   const saved = run({ ...args, apply: fresh.variants[1].id }).data;
   assert.ok("versions" in saved && saved.versions && !Array.isArray(saved.versions));
   const versions = saved.versions;
@@ -173,6 +174,42 @@ test("No edit of a held grip, protected poses or a different limb's foot, includ
     for (const i of durations.keys())
       assert.deepEqual(joints(q, "jab", i).limbs.get("leg"), joints(p, "jab", i).limbs.get("leg"));
     assert.deepEqual(motion(r, p, "jab")!.limbs.leg.contacts, motion(r, q, "jab")!.limbs.leg.contacts);
+  }
+});
+
+test("A spatial detour clears a body volume without moving or shrinking the obstacle", () => {
+  const p = character();
+  p.rig!.arm.width = 1;
+  p.volumes = { chest: { a: [24, 16, 0], radius: 0.7 } };
+  animate(p, "jab", {
+    durations,
+    keys: { ik3: { arm: [-5, -4, -2, 0, -2, -4, -5].map((z, i) => [i, 24, 16, z]) } },
+  });
+  const result = optimizeMotion(new Renderer(() => p), p, "jab", { maxCandidates: 90 });
+  assert.equal(result.data.original.collisions, 1);
+  assert.equal(result.data.variants[0].metrics.collisions, 0);
+  assert.deepEqual(result.projects[0].volumes, p.volumes);
+  assert.ok(result.data.problemFrames.includes(3));
+  assert.equal(safeContacts(state(result.projects[0]), state(p)), false);
+});
+
+test("An airborne leg can change while its exact takeoff and landing stay anchored", () => {
+  const p = character(),
+    r = new Renderer(() => p);
+  animate(p, "jump", {
+    durations,
+    ground: { y: 34, advanceX: 0 },
+    keys: { ik: { leg: [33, 33, 30, 5, 30, 33, 33].map((y, i) => [i, 19, y]) } },
+  });
+  const result = optimizeMotion(r, p, "jump", { maxCandidates: 90 });
+  assert.deepEqual(result.data.protectedFrames, [0, 1, 5, 6]);
+  assert.equal(result.data.variants[0].metrics.unreachable, 0);
+  for (const q of result.projects) {
+    const m = motion(r, q, "jump")!;
+    assert.deepEqual(m.limbs.leg.contacts, [0, 1, 5, 6]);
+    assert.deepEqual(m.airborne, [2, 3, 4]);
+    for (const i of result.data.protectedFrames)
+      assert.deepEqual(r.frame(p, "jump", i).data, r.frame(q, "jump", i).data);
   }
 });
 

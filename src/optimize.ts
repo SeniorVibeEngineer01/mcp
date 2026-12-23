@@ -12,6 +12,7 @@ import {
   type Trial,
 } from "./motion-search.js";
 import type { Raster } from "./pixels.js";
+import { pixelDifference } from "./compare.js";
 
 type Analysis = NonNullable<ReturnType<typeof motion>>;
 
@@ -70,8 +71,7 @@ function difference(before: Raster[], after: Raster[]) {
   let pixels = 0;
   const changed: number[] = [];
   for (const [i, f] of after.entries()) {
-    let delta = 0;
-    for (let j = 0; j < f.data.length; j++) if (before[i].data[j] !== f.data[j]) delta++;
+    const delta = pixelDifference(before[i], f);
     if (delta) {
       pixels += delta;
       changed.push(i);
@@ -135,7 +135,7 @@ export function optimizeMotion(r: Renderer, p: Project, key: string, input: Sear
       stop = "time";
       break;
     }
-    if (rendered >= 16) break;
+    if (rendered >= 24) break;
     const candidate = { ...p, animations: { ...p.animations, [key]: t.animation } };
     const spatial = spatialReview(candidate, jointSequence(candidate, key), a.durations);
     if (!safeContacts(initial, spatial)) continue;
@@ -153,7 +153,7 @@ export function optimizeMotion(r: Renderer, p: Project, key: string, input: Sear
     const item = { project: candidate, frames, score: cost, metrics: summary(m, t), changed, pixels };
     // Collapse nearly identical renders, even when the IK coordinates differ.
     const similar = picks.findIndex(
-      (q) => difference(q.frames, frames).pixels <= Math.max(2, 0.05 * Math.min(pixels, q.pixels)),
+      (q) => difference(q.frames, frames).pixels <= Math.max(2, 0.12 * Math.min(pixels, q.pixels)),
     );
     if (similar < 0) picks.push(item);
     else if (picks[similar].score > cost) picks[similar] = item;
@@ -162,7 +162,8 @@ export function optimizeMotion(r: Renderer, p: Project, key: string, input: Sear
     if (
       picks.length === limit &&
       picks.every((v) => !v.metrics.collisions && !v.metrics.jumps && !v.metrics.unreachable) &&
-      rendered >= Math.min(8, shortlist.length)
+      rendered >= 8 &&
+      picks[0].metrics.velocityChange <= original.velocityChange
     )
       break;
   }
@@ -172,10 +173,23 @@ export function optimizeMotion(r: Renderer, p: Project, key: string, input: Sear
       limbs,
       protectedFrames: fixed,
       tested,
+      refined: result.refined,
       rendered,
       stop,
       elapsedMs: Math.round(performance.now() - start),
       original,
+      problemFrames: [
+        ...new Set(
+          [...initial.hits, ...initial.jumps, ...initial.clearance]
+            .map((e) => e.frame)
+            .concat(
+              ...limbs.map((k) => {
+                const q = baseline.limbs[k];
+                return [...q.abrupt, ...q.unreachable, ...q.limited, ...(q.visibilityPops ?? [])];
+              }),
+            ),
+        ),
+      ].sort((a, b) => a - b),
       variants: picks.map(({ metrics, changed, pixels }, i) => ({
         rank: i + 1,
         metrics,

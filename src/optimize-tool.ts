@@ -3,6 +3,9 @@ import { clip, id, name, type Project } from "./model.js";
 import { Renderer } from "./render.js";
 import { reviewFrames } from "./review.js";
 import { preview } from "./export.js";
+import { compareClips } from "./compare.js";
+import { motionTrails } from "./trails.js";
+import { jointSequence } from "./limbs.js";
 import { searchOptions } from "./motion-search.js";
 import { optimizeMotion } from "./optimize.js";
 import { fingerprint, MotionVersions, versionId } from "./motion-versions.js";
@@ -72,7 +75,14 @@ export function motionTool(store: Store) {
         versions = archive().replace(p, chosen, cache.versions.values().next().value);
       }
       pending.delete(key);
-      return { data: { saved: true, versions, next: "Run review on this saved version before export." } };
+      return {
+        data: {
+          saved: true,
+          versions,
+          comparison: compareClips(store.load, p, animation, store.load(project), animation),
+          next: "Run review on this saved version before export.",
+        },
+      };
     }
     const dependencies = new Map<string, Project>();
     const r = new Renderer((k) => {
@@ -80,25 +90,63 @@ export function motionTool(store: Store) {
       return dependencies.get(k)!;
     });
     const { data, projects } = optimizeMotion(r, p, animation, options);
-    const frames = reviewFrames(animation, a, data.focus);
+    const frames = reviewFrames(animation, a, [...new Set([...data.problemFrames, ...data.focus])]);
     const versions = new Map<string, Project>();
+    const source = fingerprint(p);
+    const linked = new Map([...dependencies].map(([k, v]) => [k, fingerprint(v)]));
     const variants = data.variants.map((row, i) => {
-      const token = "v" + row.rank + "-" + fingerprint(projects[i].animations[animation]).slice(0, 12);
+      const token =
+        "v" +
+        row.rank +
+        "-" +
+        fingerprint([source, [...linked], projects[i].animations[animation]]).slice(0, 12);
       versions.set(token, projects[i]);
       return { ...row, id: token };
     });
     const sheets = ["original", ...variants.map((v) => v.id)].flatMap((id) => [id, id + " skeleton"]);
     const images = [p, ...projects].flatMap((sprite) =>
-      [false, true].map((skeleton) => preview(r, sprite, animation, frames, { scale: 3, skeleton }).image),
+      [false, true].map(
+        (skeleton) =>
+          preview(r, sprite, animation, frames, { scale: 3, skeleton, highlight: data.problemFrames }).image,
+      ),
     );
+    // Include a time-aligned path comparison in the same response so the
+    // caller need not inspect every pose to decide which arc reads best.
+    const states = jointSequence(p, animation);
+    const traced = data.limbs
+      .filter(
+        (k) =>
+          states.some((s) => s.limbs.get(k)) &&
+          projects.some((q) => {
+            // The search copies only tracks it edits.
+            const b = q.animations[animation];
+            return (
+              b.targets?.[k] !== a.targets?.[k] ||
+              (["ik", "ik3", "fk"] as const).some((d) => b.keys?.[d]?.[k] !== a.keys?.[d]?.[k])
+            );
+          }),
+      )
+      .slice(0, 2);
+    const paths =
+      !a.actors?.length && traced.length
+        ? [p, ...projects].map((sprite, i) => {
+            const trail = motionTrails(r, sprite, animation, { limbs: traced, points: ["joint", "end"] });
+            images.push(...trail.images);
+            sheets.push((i ? variants[i - 1].id : "original") + " trails");
+            return trail.data.trails.map(({ xy, ...info }) => ({
+              ...info,
+              xy: xy.length <= 16 ? xy : undefined,
+            }));
+          })
+        : undefined;
     pending.delete(key);
     const save = previewOnly === false && projects.length > 0;
     const checkpoints = save ? archive().replace(p, projects[0], projects[0]) : undefined;
     if (!save && variants.length) {
       if (pending.size >= 8) pending.delete(pending.keys().next().value!);
       pending.set(key, {
-        source: fingerprint(p),
-        dependencies: new Map([...dependencies].map(([k, v]) => [k, fingerprint(v)])),
+        source,
+        dependencies: linked,
         versions,
       });
     }
@@ -108,13 +156,18 @@ export function motionTool(store: Store) {
         variants,
         frames,
         sheets,
+        paths,
+        durations: a.durations,
+        comparison: save ? compareClips(store.load, p, animation, store.load(project), animation) : undefined,
+        legend:
+          "Amber borders mark problem frames from the original in every sheet. Endpoints and protected frames were pixel-compared. All timing is unchanged.",
         saved: save,
         versions: checkpoints,
         recommended: variants[0]?.id,
         next: save
           ? "Run review on the saved clip."
           : variants.length
-            ? "Compare the sheets and save your choice with optimize_motion using only project, animation and apply=<candidate id>. Then review."
+            ? "Compare the sheets and save your choice with optimize_motion using only project, animation and apply=<candidate id>. Then review the saved clip and export if satisfied."
             : "No safe visual improvement found. Original retained. Check protected poses and remaining issues.",
       },
       images,
