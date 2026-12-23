@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { clip, included, index, name, type Animation, type Project } from "./model.js";
-import { activeCurves, sample } from "./bones.js";
+import { activeCurves, sample, shortest } from "./bones.js";
 import { target3 } from "./ik3.js";
 import { jointSequence } from "./limbs.js";
 import { points } from "./collision.js";
@@ -74,7 +74,8 @@ function protection(a: Animation, baseline: Analysis, extra: number[], limbs: st
   const fixed = new Set([0, n - 1, ...extra]);
   if (a.posePlan) for (const { frame } of [...a.posePlan.main, ...a.posePlan.breakdowns]) fixed.add(frame);
   if (a.action) {
-    for (const i of [a.action.start, a.action.contact, a.action.end]) fixed.add(i);
+    const { start, contact, follow, recovery, end } = a.action;
+    for (const i of [start, contact, follow, recovery, end]) fixed.add(i);
     for (const s of a.action.smears ?? []) fixed.add(s.frame);
   }
   if (baseline.airborne) {
@@ -237,15 +238,16 @@ function safePose(
         const before = points(b),
           now = points(q);
         if (length(sub(before[2], now[2])) > 1e-6 || b.angle !== q.angle) return false;
+        // The spatial solver blends in the previous bend. Allow subpixel
+        // carry-over on the selected limb only, never a new projected joint.
         if (
           protect &&
-          (b.joint[0] !== q.joint[0] ||
+          (length(sub(before[0], now[0])) > 1e-6 ||
+            b.joint[0] !== q.joint[0] ||
             b.joint[1] !== q.joint[1] ||
-            b.root[0] !== q.root[0] ||
-            b.root[1] !== q.root[1])
+            length(sub(before[1], now[1])) > (moving ? 1 / 16 : 1e-6))
         )
           return false;
-        if (!moving && length(sub(before[1], now[1])) > 1e-6) return false;
       }
     }
   return true;
@@ -470,7 +472,10 @@ export function searchPaths(
             here = at(i);
           const t = a.durations[i - 1] / (a.durations[i - 1] + a.durations[i]);
           const delta = here.map((v, j) => {
-            const diff = prev[j] + t * (next[j] - prev[j]) - v;
+            const diff =
+              d === "fk" && j === 0
+                ? shortest(prev[j] - v) + t * shortest(next[j] - prev[j])
+                : prev[j] + t * (next[j] - prev[j]) - v;
             return Math.round(Math.max(-1.5, Math.min(1.5, (factor * diff) / c.scale)) * 10) / 10;
           });
           const prior = pool.length;

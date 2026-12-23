@@ -5,7 +5,8 @@ import { Renderer } from "../src/render.js";
 import { motion } from "../src/motion.js";
 import { joints } from "../src/limbs.js";
 import { optimizeMotion } from "../src/optimize.js";
-import { profiles, safeContacts } from "../src/motion-search.js";
+import { profiles, safeContacts, searchPaths } from "../src/motion-search.js";
+import { points } from "../src/collision.js";
 import { spatialReview } from "../src/spatial-review.js";
 import { motionTool } from "../src/optimize-tool.js";
 import { Store } from "../src/store.js";
@@ -107,6 +108,31 @@ test("A preview is read-only, rejects stale picks and preserves both the chosen 
   assert.deepEqual(store.load("nova").animations.jab, chosen);
   assert.throws(() => restart({ ...args, restore: "../nova" }));
 });
+test("Immediate save applies exactly the top proposal and leaves a locked clip untouched", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "pixel-polish-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new Store(root);
+  store.create(spatial());
+  const run = motionTool(store),
+    args = { project: "nova", animation: "jab", maxCandidates: 100, previewOnly: false };
+  const initial = store.load("nova");
+  const locked = run({ ...args, protectFrames: [1, 2, 3, 4, 5] }).data;
+  assert.equal(locked.saved, false);
+  assert.deepEqual(store.load("nova"), initial);
+  assert.throws(() => store.previous("nova"));
+  const preview = run({ ...args, previewOnly: true }).data;
+  const result = run(args).data;
+  assert.ok("recommended" in preview && "recommended" in result && result.saved);
+  assert.equal(result.recommended, preview.recommended);
+  assert.equal(result.comparison?.changedPixels, preview.variants[0].changedPixels);
+  assert.equal(result.versions?.selected, result.versions?.recommended);
+  assert.deepEqual(store.previous("nova"), initial);
+  assert.throws(
+    () => run({ project: "nova", animation: "jab", apply: preview.recommended }),
+    /Unknown candidate/,
+  );
+});
+
 test("Spatial search repairs a wrist and both neighboring steps, keeps poses and does not change the source", () => {
   const p = spatial(),
     copy = structuredClone(p),
@@ -126,7 +152,14 @@ test("Spatial search repairs a wrist and both neighboring steps, keeps poses and
     assert.ok(safeContacts(state(p), state(q)));
     assert.deepEqual(q.animations.jab.durations, durations);
     assert.deepEqual(q.rig, p.rig);
-    for (const i of [0, 1, 5, 6]) assert.deepEqual(r.frame(p, "jab", i).data, r.frame(q, "jab", i).data);
+    for (const i of [0, 1, 5, 6]) {
+      assert.deepEqual(r.frame(p, "jab", i).data, r.frame(q, "jab", i).data);
+      const old = points(joints(p, "jab", i).limbs.get("arm")!),
+        next = points(joints(q, "jab", i).limbs.get("arm")!);
+      assert.deepEqual(old[0], next[0]);
+      assert.deepEqual(old[2], next[2]);
+      assert.ok(Math.hypot(...old[1].map((v, j) => v - next[1][j])) <= 1 / 16);
+    }
     for (const peer of previous)
       assert.notDeepEqual(
         r.all(q, "jab").map((f) => f.data),
@@ -224,7 +257,7 @@ test("An authored action window and poses stay fixed, including in a fully locke
     ],
     breakdowns: [],
   };
-  const result = optimizeMotion(new Renderer(() => p), p, "jab", { protectFrames: [4] });
+  const result = optimizeMotion(new Renderer(() => p), p, "jab", {});
   assert.deepEqual(result.data.protectedFrames, [0, 1, 2, 3, 4, 5, 6]);
   assert.equal(result.data.tested, 0);
   assert.equal(result.data.stop, "locked");
@@ -238,6 +271,9 @@ test("Profiles honor search budgets, reject invalid requests and never propose a
     assert.equal(result.data.tested, 1);
     assert.equal(result.data.stop, "candidates");
   }
+  const expired = searchPaths(p, "jab", motion(r, p, "jab")!, {}, -1);
+  assert.equal(expired.stop, "time");
+  assert.equal(expired.tested, 0);
   for (const bad of [
     { protectFrames: [7] },
     { limbs: ["leg"] },
