@@ -360,3 +360,47 @@ Die technischen Reihen `--limbs` und `--bones` starteten jeweils mit leerem Proj
 Beim ersten Sprintauftrag veränderte Sol während mehrerer Rücknahmen die Armbewegung des zuvor geprüften Gehclips. Der Bildvergleich erkannte die Abweichung in Bild 3. Der Fehlversuch blieb erhalten. Ab dem gesicherten Stand nach Aufgabe 1 bestand Sol alle Folgeaufgaben ohne Hinweise. Auch beide Knochenaufträge bestanden. In den Stichproben mit und ohne Skelett sind der Gang der beiden unterschiedlich großen Figuren, das Winken der Pilotin und das Signal der Läuferin gut zu erkennen. Die schnelle Bewegung löst weiterhin Sprungwarnungen aus, sechs beim Sprint, 19 beim Sprung und eine beim Trab des Luchses. Diese Warnungen zählen einzelne Gelenke und können auch beabsichtigte Beschleunigungen betreffen.
 
 Die abschließenden 191 automatisierten Tests und der Formatcheck bestanden. Zwei Tests hatten bei einer streng identischen räumlichen Beugung keine brauchbare Korrektur mehr gefunden. Die [endgültige Prüfung](OPTIMIZE.md) lässt am gewählten Knie oder Ellenbogen bis zu 1/16 Pixel räumliche Abweichung zu und prüft das gerenderte Bild weiterhin pixelgenau. Im Boxvergleich stimmen auch die räumlichen Punkte des Schlagarms an allen vier geschützten Bildern exakt überein.
+
+## Rust-Prototyp für die Bewegungssuche am 23. Dezember 2026
+
+### Direkte Messung
+
+`npm run bench:motion` verglich beide Verfahren am selben gespeicherten Boxclip unter Windows mit Node.js 21.6.2 und einem Intel Core i5-8350U. Rust lief im Release-Build mit vier Threads. Pro Verfahren gab es einen Aufwärmlauf und danach sechs Messungen mit wechselnder Reihenfolge im selben Prozess. Beide nutzten die gleiche PNG-Kompression und denselben TypeScript-Renderer. Der Test bricht ab, falls ein Zeitlimit greift, Vorschläge oder Vorschaubilder abweichen oder die Quelldatei verändert wird.
+
+| Median | TypeScript | Rust mit 4 Threads | Faktor |
+|---|---:|---:|---:|
+| Suche | 2.296,5 ms | 230 ms | 9,98 |
+| Bis einschließlich Bildprüfung | 2.644,5 ms | 647 ms | 4,09 |
+| Kompletter Vorschauaufruf | 3.220 ms | 1.202 ms | 2,68 |
+
+Die Zeiten sind kumulativ. Der vollständige Aufruf enthält das Laden des Projekts, die Berechnung, die erneute Prüfung durch TypeScript und die kodierten Vorschauen. Der Aufruf der Codex-CLI und die MCP-Übertragung liegen außerhalb der Messung. Die Suche prüfte 319 Bahnen und die Bildprüfung acht gerenderte Varianten. Die drei ausgewählten Vorschläge, ihre Rangfolge und alle zwölf Vorschau-PNGs stimmten überein.
+
+In einem zusätzlichen Vergleich auf sechs verschiedenen gespeicherten Bewegungen, davon zwei mit je zwei räumlichen Armen, ergab sich bei 160 Versuchen pro Fall die gleiche Rangfolge der erneut geprüften Kandidaten. Ein separater Start ohne das native Modul lieferte über die TypeScript-Implementierung zwölf Vorschauen. Für die Einsatzgrenzen und die Build-Befehle siehe [OPTIMIZE.md](OPTIMIZE.md).
+
+### Eigenständige Aufträge mit Sol 6.2 Medium
+
+Die zwei technischen Änderungsaufträge liefen mit der ursprünglichen Boxerin aus `boxvergleich`, dem [unveränderten Text](bench/optimize.ts) und jeweils einer eigenen Projektkopie. Sol konnte `AGENTS.md` lesen, wählte die Werkzeuge und Korrekturen selbst und erstellte die Exporte ohne Eingriffe. Die Testreihen liefen zum Teil gleichzeitig. Cache-Tokens sind in der Eingabe enthalten. Die Aufrufe zählen alle Werkzeugereignisse der CLI, auch abgewiesene Eingaben.
+
+| Lauf | Dauer | MCP-Verarbeitung | Aufrufe | Fehler | Eingabe | Im Cache | Ausgabe |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Erstversuch mit Rust | 60,987 s | 7,987 s | 12 | 1 | 338.402 | 311.755 | 1.809 |
+| Wiederholung nach Anpassung der PNG-Kompression und Speichernutzung | 85,336 s | 33,875 s | 15 | 0 | 601.349 | 572.603 | 1.965 |
+
+Beim ersten Lauf korrigierte Sol ein zu großes Kandidatenlimit. Drei Suchaufrufe liefen mit Rust. Die Endfassung war in Normal-, Skelett- und Tiefenansicht bildgleich mit dem früheren TypeScript-Lauf mit 13 Aufrufen. In der Wiederholung nutzte Sol zwei Rust-Suchen und bearbeitete die Bewegung zwischen beiden Suchen manuell. Dieser Lauf bestand die Bildprüfungen und verfehlte das Ziel von weniger als 15 Aufrufen. Beide Exporte behielten die zwölf Bildzeiten, 860 ms Gesamtdauer und vier geschützte Bilder. Der Prüfer fand keine Kollisionen, Gelenksprünge oder abrupten Sichtbarkeitswechsel. Eine Verkürzung der gesamten Sol-Sitzung ist damit nicht belegt.
+
+### Kontrollaufträge
+
+Die technischen Reihen `--limbs` und `--bones` starteten mit leerem Projektspeicher. Folgeaufträge übernahmen die jeweiligen Projekte. `AGENTS.md` war verfügbar.
+
+| Aufgabe | Dauer | Aufrufe | Fehler | Eingabe | Im Cache | Ausgabe |
+|---|---:|---:|---:|---:|---:|---:|
+| Ruhe und Gehen | 110,594 s | 21 | 1 | 373.336 | 334.886 | 4.135 |
+| Sprint und Sprung, gescheiterter Erstversuch | 143,250 s | 56 | 1 | 683.957 | 651.286 | 5.434 |
+| Fortsetzung ab dem geprüften Stand, Aufgaben 2 bis 4 | 358,312 s | 100 | 1 | 1.416.655 | 1.320.883 | 13.592 |
+| Beide Knochenaufträge | 213,105 s | 44 | 3 | 987.170 | 911.447 | 8.126 |
+
+Beim Sprintauftrag nahm Sol fünf Änderungen zurück und veränderte dabei drei Bilder der zuvor geprüften Gehbewegung. Der Optimierer wurde in diesem Versuch nicht aufgerufen. Die Wiederholung ab dem geprüften Stand der ersten Aufgabe bestand die drei Folgeprüfungen ohne Hinweise. Die beiden Knochenaufgaben bestanden auf Anhieb.
+
+In den Stichproben mit und ohne Skelett sind die gestreckte Sprungphase des Luchses, die Laterne und der auf die kleinere Figur übertragene Gang gut erkennbar. Beim Sprint meldete der Prüfer drei mögliche Gelenksprünge, beim Sprung der Läuferin 14, beim Sprung des Luchses drei und beim Winken der Pilotin fünf. Auch schnelle beabsichtigte Bewegungen können diese Meldungen auslösen.
+
+197 Node-Tests und vier Rust-Tests bestanden. Auch Prettier, `cargo fmt` und Clippy mit Warnungen als Fehler bestanden. Ein Kontrolllauf mit nur einem Rust-Thread testete ebenfalls 319 Bahnen und empfahl dieselbe Variante wie der Lauf mit vier Threads.
