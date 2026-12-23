@@ -191,6 +191,35 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   await call("balance_arms", { ...task, arms: ["missing"] }, true);
   assert.deepEqual((await call("inspect", { ...task, frame: 1 })).data.timeline.joints.arm.end, [13, 7]);
   assert.equal((await call("preview", { ...task, skeleton: true })).image.type, "image");
+  const polish = { project: "funke", animation: "polish" };
+  await call("animate", {
+    ...polish,
+    frames: 7,
+    keys: { ik3: { arm: [9, 10, 11, 14, 11, 10, 9].map((x, i) => [i, x, 7, 0]) } },
+  });
+  const first = (await call("review", polish)).data;
+  assert.equal(first.motion.optimization.tool, "optimize_motion");
+  const trial = await call("optimize_motion", {
+    ...polish,
+    limbs: ["arm"],
+    maxCandidates: 100,
+    previewOnly: true,
+  });
+  assert.equal(trial.image.type, "image");
+  assert.ok(trial.data.recommended);
+  assert.equal(trial.data.saved, false);
+  assert.equal(trial.data.sheets.length, (1 + trial.data.variants.length) * 2);
+  assert.deepEqual((await call("analyze", polish)).data.motion, first.motion);
+  const saved = (await call("optimize_motion", { ...polish, apply: trial.data.recommended })).data;
+  assert.equal(saved.saved, true);
+  await call("export", { project: "funke", animations: ["polish"] }, true);
+  await call("review", polish);
+  await call("export", { project: "funke", animations: ["polish"] });
+  await call("optimize_motion", { ...polish, apply: trial.data.recommended }, true);
+  const history = await call("optimize_motion", { ...polish, history: true });
+  assert.equal(history.data.versions.length, 2);
+  await call("optimize_motion", { ...polish, restore: saved.versions.original });
+  assert.deepEqual((await call("analyze", polish)).data.motion, first.motion);
   await call("create_project", {
     project: "bote",
     width: 32,

@@ -11,6 +11,7 @@ import { drawingOptions, editDrawings } from "./drawings.js";
 import { actionOptions, applyAction } from "./action.js";
 import { springOptions, bakeSpring } from "./spring.js";
 import { balanceArms, balanceOptions } from "./arms.js";
+import { motionTool, optimizeOptions } from "./optimize-tool.js";
 import { detailOptions, checkDetails } from "./details.js";
 import { sheetOptions, useSheet } from "./sheets.js";
 import { lightingOptions, setLighting } from "./lighting.js";
@@ -333,6 +334,12 @@ function createServer() {
       });
       return { data };
     },
+  );
+  tool(
+    "optimize_motion",
+    "Polish a character's motion in one call instead of repeated animate/analyze trials. Search neighboring IK, IK3, FK or target poses for smoother paths, collisions and jumps. Protect timing, main poses, foot contacts and grips. Preview up to three distinct improvements with skeletons. Save a preview with apply=<id>, then review. history and restore access permanent checkpoints.",
+    optimizeOptions,
+    motionTool(store),
   );
   tool(
     "balance_arms",
@@ -703,7 +710,7 @@ function createServer() {
   );
   tool(
     "analyze",
-    "Check scene actors for foot slips, missed locks and loop resets. Report empty, clipped, duplicate frames, jumps and flicker. Review unreachable, detached, grip, contacts, below, slip, airborne, limited, boneLimits, lockMiss, abrupt (>90 degrees), folded, occluded (<25% of glove/shoe visible). motion.spatial identifies collisions including between frames and unusual joint steps. visibilityPops flags sudden reveals. Review intended impacts and occlusions visually. Adjust ik3 targets or pole for spatial limbs. Up to four clips.",
+    "Check scene actors for foot slips, missed locks and loop resets. Report empty, clipped, duplicate frames, jumps and flicker. Review unreachable, detached, grip, contacts, below, slip, airborne, limited, boneLimits, lockMiss, abrupt (>90 degrees), folded, occluded (<25% of glove/shoe visible). motion.spatial identifies collisions including between frames and unusual joint steps. visibilityPops flags sudden reveals. Review intended impacts and occlusions visually. Use optimize_motion to compare corrections. Up to four clips.",
     { project: id, ...selection },
     (a) => {
       const p = store.load(a.project),

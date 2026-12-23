@@ -7,6 +7,11 @@ import { joints } from "../src/limbs.js";
 import { optimizeMotion } from "../src/optimize.js";
 import { profiles, safeContacts } from "../src/motion-search.js";
 import { spatialReview } from "../src/spatial-review.js";
+import { motionTool } from "../src/optimize-tool.js";
+import { Store } from "../src/store.js";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 function character() {
   const p: Project = newProject({
@@ -63,6 +68,44 @@ function state(p: Project) {
     durations,
   );
 }
+test("A preview is read-only, rejects stale picks and preserves both the chosen and best clip beyond undo", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "pixel-polish-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new Store(root);
+  store.create(spatial());
+  const run = motionTool(store),
+    args = { project: "nova", animation: "jab" },
+    search = { ...args, maxCandidates: 110 };
+  const initial = store.load("nova"),
+    path = join(root, "nova.json"),
+    bytes = readFileSync(path);
+  const proposal = run(search).data;
+  assert.ok("variants" in proposal && proposal.variants.length >= 2);
+  assert.deepEqual(readFileSync(path), bytes);
+  assert.throws(() => store.previous("nova"));
+  store.change("nova", (p) => animate(p, "blink", { durations: [40] }));
+  assert.throws(() => run({ ...args, apply: proposal.variants[0].id }), /changed/);
+  assert.throws(() => run({ ...args, apply: proposal.variants[0].id, previewOnly: true }));
+  const fresh = run(search).data;
+  assert.ok("variants" in fresh);
+  const saved = run({ ...args, apply: fresh.variants[1].id }).data;
+  assert.ok("versions" in saved && saved.versions && !Array.isArray(saved.versions));
+  const versions = saved.versions;
+  assert.notEqual(versions.selected, versions.recommended);
+  const chosen = store.load("nova").animations.jab;
+  assert.notDeepEqual(chosen, initial.animations.jab);
+  assert.deepEqual(store.previous("nova").animations.jab, initial.animations.jab);
+  for (let i = 0; i < 22; i++) store.change("nova", (p) => animate(p, "blink", { durations: [50 + i * 10] }));
+  const restart = motionTool(new Store(root));
+  restart({ ...args, restore: versions.original });
+  assert.deepEqual(store.load("nova").animations.jab, initial.animations.jab);
+  assert.deepEqual(store.load("nova").animations.blink.durations, [260]);
+  restart({ ...args, restore: versions.recommended! });
+  assert.notDeepEqual(store.load("nova").animations.jab, chosen);
+  restart({ ...args, restore: versions.selected });
+  assert.deepEqual(store.load("nova").animations.jab, chosen);
+  assert.throws(() => restart({ ...args, restore: "../nova" }));
+});
 test("Spatial search repairs a wrist and both neighboring steps, keeps poses and does not change the source", () => {
   const p = spatial(),
     copy = structuredClone(p),
