@@ -332,6 +332,30 @@ test("The IK solver tests exact pitch boundaries and reports unattainable tilt w
   close(length(sub(end, joint)), 8);
 });
 
+test("A narrow radius reports additional contacts at half ink width without changing the authored poses", () => {
+  const p = puppet(),
+    r = new Renderer(() => p);
+  p.rig!.arm.collisionRadius = 0.25;
+  p.rig!.arm.width = 6;
+  p.volumes = { wall: { a: [32, 16, 6], radius: 1 } };
+  const before = structuredClone(arm(p)),
+    m = motion(r, p, "hit")!;
+  assert.equal(m.spatial!.collisions.count, 0);
+  assert.deepEqual(m.spatial!.clearance!.frames, [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(arm(p), before);
+  p.rig!.arm.collisionRadius = 0;
+  assert.equal(motion(r, p, "hit")!.spatial, undefined);
+});
+
+test("Changing the bend side reverses an explicit pole but preserves a spatial wrist", () => {
+  const p = puppet(),
+    initial = arm(p);
+  animate(p, "hit", { articulation: { arm: [{ frame: 0, bend: "left" }] } });
+  assert.deepEqual(initial.end, arm(p).end);
+  assert.deepEqual(initial.space!.target, arm(p).space!.target);
+  assert.ok(initial.joint[1] > initial.root[1] && arm(p).joint[1] < arm(p).root[1]);
+});
+
 test("Explicit unreachable goals and illegal or conflicting channels are reported", () => {
   const p = puppet();
   p.rig!.arm.depthLimits = { flex: [0, 80] };

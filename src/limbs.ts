@@ -299,8 +299,12 @@ function resolveJoints(
           !!(def.kind === "leg" && a.ground && goal[1] + (foot?.down ?? soleOffset(def)) >= a.ground.y);
         const obstacles = volumes.filter((v) => !v.exclude?.includes(key));
         for (const [k, pose] of limbs) if (pose) obstacles.push(...segments(k, p.rig![k], pose));
+        // A clip-wide elbow reversal also flips an explicit pole.
         joint = solve3({
-          def,
+          def:
+            def.pole && def.bend !== base.bend
+              ? { ...def, pole: [-def.pole[0], -def.pole[1], -def.pole[2]] }
+              : def,
           root: [rx + root[0] - socketRoot[0], ry + root[1] - socketRoot[1], rz],
           size: [upper, lower],
           parent: t.angle,

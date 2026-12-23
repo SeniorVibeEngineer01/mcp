@@ -16,6 +16,21 @@ export function spatialReview(p: Project, states: BodyState[], durations: number
   const n = states.length;
   const hits: Hit[] = [],
     jumps: Jump[] = [];
+  // A deliberately narrow collision rig can leave painted elbows inside
+  // the body. Probe the same poses without changing the configured solver.
+  const narrow = Object.entries(p.rig ?? {}).filter(
+    ([, d]) => d.collisionRadius && d.collisionRadius < d.width / 2,
+  );
+  const reference = narrow.length
+    ? {
+        ...p,
+        rig: {
+          ...p.rig,
+          ...Object.fromEntries(narrow.map(([k, d]) => [k, { ...d, collisionRadius: d.width / 2 }])),
+        },
+      }
+    : undefined;
+  const clearance: Hit[] = [];
   // A translation of the character is not an elbow or knee popping.
   // Measure in 3D relative to the moving socket, using the actual frame time.
   for (const k of states[0].limbs.keys()) {
@@ -67,22 +82,47 @@ export function spatialReview(p: Project, states: BodyState[], durations: number
     }
   }
   for (const [frame, state] of states.entries()) {
-    for (const hit of contacts(p, state, states.at(frame - 1))) hits.push({ frame, ...hit });
+    const observed = contacts(p, state, states.at(frame - 1));
+    for (const hit of observed) hits.push({ frame, ...hit });
+    if (reference)
+      for (const test of contacts(reference, state, states.at(frame - 1))) {
+        if (
+          !observed.some(
+            (hit) =>
+              hit.limb === test.limb &&
+              hit.part === test.part &&
+              hit.other === test.other &&
+              hit.otherPart === test.otherPart,
+          )
+        )
+          clearance.push({ frame, ...test });
+      }
   }
   jumps.sort((a, b) => b.pixels / b.ms - a.pixels / a.ms);
   hits.sort((a, b) => b.penetration - a.penetration);
+  clearance.sort((a, b) => b.penetration - a.penetration);
   const focus = new Set<number>();
-  for (const event of [hits[0], jumps[0], ...hits, ...jumps]) {
+  for (const event of [hits[0], jumps[0], clearance[0], ...hits, ...jumps, ...clearance]) {
     if (!event || focus.size >= 8) continue;
     focus.add(event.frame);
     focus.add((event.frame + n - 1) % n);
   }
   return {
     detail:
-      hits.length || jumps.length
+      hits.length || jumps.length || clearance.length
         ? {
             collisions: { count: hits.length, worst: hits.slice(0, 8) },
             jumps: { count: jumps.length, worst: jumps.slice(0, 8) },
+            ...(clearance.length
+              ? {
+                  clearance: {
+                    advice:
+                      "Extra contacts at half the drawn width. Check narrow collisionRadius settings against the artwork.",
+                    frames: [...new Set(clearance.map((h) => h.frame))].sort((a, b) => a - b),
+                    worst: clearance.slice(0, 4),
+                  },
+                }
+              : {}),
             focus: [...focus],
           }
         : undefined,

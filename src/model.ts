@@ -126,7 +126,19 @@ export const keys = z.strictObject({
       "Spatial bone rotation [frame,yaw,pitch?] degrees. Positive yaw brings the right shoulder/hip forward, positive pitch the bottom. Inherited around the bone pivot. [] resets.",
     ),
   ik3: z
-    .record(name, z.array(z.array(depthValue).min(4).max(5)).min(1).max(180))
+    .record(
+      name,
+      z
+        .array(
+          z
+            .array(depthValue)
+            .min(4, "Expected [frame,x,y,z,optional held angle]")
+            .max(5, "Expected [frame,x,y,z,optional held angle]")
+            .describe("[frame,x,y,z,optional held angle]"),
+        )
+        .min(1)
+        .max(180),
+    )
     .optional()
     .describe(
       "3D wrist or ankle targets [frame,x,y,z,optional held angle] in absolute sprite pixels, +Z toward camera. Alternate driver to ik/fk/depth. Solves the elbow/knee using rig pole and avoids volumes.",
@@ -233,7 +245,7 @@ export const articulation = z
       .max(180),
   )
   .describe(
-    "Per-limb held keys. Each field holds until changed. hand selects an arm drawing, null restores the rig default. upper/lower shorten projected lengths (0.1 to 1). [] clears one track.",
+    "Per-limb held keys, e.g. {arm:[{frame:0,hand:'open'},{frame:4,hand:'fist'}]}. Each field holds until changed. null restores the rig hand. upper/lower shorten lengths (0.1 to 1). [] clears one track.",
   );
 export const limb = z.strictObject({
   pole: direction
