@@ -168,6 +168,7 @@ const armControls = {
     .describe("IK shoulder follow in pixels (0–3). Zero keeps the socket fixed."),
 };
 const savedPose = z.strictObject({
+  endZ: z.record(name, z.number()).optional(),
   ik3: z.record(name, z.array(depthValue).min(3).max(4)).optional(),
   turn: z.record(name, z.array(z.number().min(-180).max(180)).length(2)).optional(),
   depth: z.record(name, jointDepth).optional(),
@@ -655,7 +656,18 @@ function validateBones(p: Project, names: Set<string>, driven: Set<string>) {
   }
   if (Object.keys(p.poses ?? {}).length > 128) throw Error("At most 128 saved poses");
   for (const pose of Object.values(p.poses ?? {}))
-    for (const group of ["bones", "ik", "ik3", "fk", "ends", "roll", "depth", "boneZ", "turn"] as const)
+    for (const group of [
+      "bones",
+      "ik",
+      "ik3",
+      "fk",
+      "ends",
+      "endZ",
+      "roll",
+      "depth",
+      "boneZ",
+      "turn",
+    ] as const)
       for (const k of Object.keys(pose[group] ?? {}))
         if (!(group === "bones" || group === "boneZ" || group === "turn" ? p.bones : p.rig)?.[k])
           throw Error("Unknown pose channel " + k);

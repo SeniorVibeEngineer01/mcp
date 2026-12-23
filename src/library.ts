@@ -7,7 +7,7 @@ import {
   type SavedPose,
   type Limb,
 } from "./model.js";
-import { activeCurves, depthSample, rad, sample, transform, type Transform } from "./bones.js";
+import { activeCurves, boneTurn, depthSample, rad, sample, transform, type Transform } from "./bones.js";
 import { limbDepth } from "./depth.js";
 import { joints, track, type JointPose } from "./limbs.js";
 import { rolledFoot } from "./feet.js";
@@ -17,6 +17,14 @@ import { compareClips } from "./compare.js";
 import { articulationAt, fullControl } from "./hands.js";
 
 const endpoint = (l: JointPose) => [...(l.requested ?? l.end), Math.round(l.angle)];
+export const spatialEndpoint = (l: JointPose) => [
+  ...(l.space
+    ? l.space.avoided || l.locked
+      ? l.space.points[2]
+      : l.space.target
+    : [...l.end, l.depth?.z[2] ?? 0]),
+  l.angle,
+];
 
 export function capture(p: Project, key: string, frame: number, name: string, replace = false) {
   if (p.poses?.[name] && !replace) throw Error("Pose already exists. Set replace to update it.");
@@ -30,17 +38,21 @@ export function capture(p: Project, key: string, frame: number, name: string, re
     pose.bones[k] = state.bones.get(k)?.local.map(Math.round) ?? [0, 0, 0];
     const z = depthSample(a, frame, a.keys?.boneZ?.[k]);
     if (z) (pose.boneZ ??= {})[k] = z[0];
+    const turn = boneTurn(a, frame, k);
+    if (turn) (pose.turn ??= {})[k] = turn;
   }
   for (const [k, l] of state.limbs)
     if (l) {
       // Capture local inputs, before contact correction or inherited offsets.
       const z = limbDepth(a, k, frame, p.rig![k]);
-      if (z) (pose.depth ??= {})[k] = [...z];
+      if (z && !l.space) (pose.depth ??= {})[k] = [...z];
+      if (l.depth && !l.space) (pose.endZ ??= {})[k] = l.depth.z[2];
       if (a.articulation?.[k] || l.hand)
         (pose.articulation ??= {})[k] = fullControl(p.rig![k], articulationAt(a, k, frame));
       if (l.foot) (pose.roll ??= {})[k] = l.foot.angle;
       const fk = a.keys?.fk?.[k];
-      if (fk && l.fk) {
+      if (l.space) (pose.ik3 ??= {})[k] = spatialEndpoint(l);
+      else if (fk && l.fk) {
         pose.fk[k] = sample(
           a.durations,
           frame,
@@ -82,7 +94,7 @@ export function insertArticulation(
     if (!def) throw Error("Missing articulated limb " + key);
     const marks = new Map(prev?.[key]?.map((mark) => [mark.frame, mark]));
     for (const { frame, saved } of poses)
-      if (saved.ik[key] || saved.fk[key])
+      if (saved.ik[key] || saved.fk[key] || saved.ik3?.[key])
         marks.set(frame, { frame, ...fullControl(def, saved.articulation?.[key]) });
     out[key] = [...marks.values()].sort((a, b) => a.frame - b.frame);
   }
@@ -118,12 +130,14 @@ export function insertPoses(
   const curves: Keys = {};
   const used = new Set<number>();
   const useIK = new Set(Object.keys(prev?.ik ?? {}));
+  const spatial = new Set(Object.keys(prev?.ik3 ?? {}));
   const poses = stamps.map(({ frame, pose }) => {
     const snapshot = p.poses?.[pose];
     if (!snapshot) throw Error("Unknown saved pose " + pose);
     if (used.has(frame)) throw Error("Two saved poses at frame " + frame);
     used.add(frame);
     for (const k of Object.keys(snapshot.ik)) useIK.add(k);
+    for (const k of Object.keys(snapshot.ik3 ?? {})) spatial.add(k);
     return { frame, snapshot };
   });
   // Angles and absolute targets cannot share a curve. Use the actual wrist or
@@ -131,7 +145,12 @@ export function insertPoses(
   for (const { frame, snapshot } of poses) {
     for (const group of ["bones", "ik", "fk"] as const)
       for (const [k, values] of Object.entries(snapshot[group])) {
-        if (group === "bones" ? patch?.bones?.[k] : patch?.ik?.[k] || patch?.fk?.[k]) continue;
+        if (
+          group === "bones"
+            ? patch?.bones?.[k]
+            : patch?.ik?.[k] || patch?.fk?.[k] || patch?.ik3?.[k] || spatial.has(k)
+        )
+          continue;
         const convert = group === "fk" && useIK.has(k);
         const target = convert ? "ik" : group;
         const value = convert ? snapshot.ends?.[k] : values;
@@ -157,16 +176,36 @@ export function insertPoses(
     ...poses.flatMap(({ snapshot }) => Object.keys(snapshot.roll ?? {})),
   ]);
   const result = { ...curves, ...patch };
-  for (const field of ["depth", "boneZ"] as const) {
+  for (const k of spatial) {
+    if (patch?.ik3?.[k] || patch?.ik?.[k] || patch?.fk?.[k]) continue;
+    const path = new Map(prev?.ik3?.[k]?.map((row) => [row[0], row]));
+    for (const [i] of prev?.ik?.[k] ?? prev?.fk?.[k] ?? []) {
+      const joint = joints(p, animation, i).limbs.get(k);
+      if (!joint) throw Error("Cannot convert hidden limb " + k);
+      path.set(i, [i, ...spatialEndpoint(joint)]);
+    }
+    for (const { frame, snapshot } of poses) {
+      const xy = snapshot.ik[k] ?? snapshot.ends?.[k];
+      const target =
+        snapshot.ik3?.[k] ??
+        (xy ? [xy[0], xy[1], snapshot.endZ?.[k] ?? snapshot.depth?.[k]?.[2] ?? 0, xy[2] ?? 0] : undefined);
+      if (target) path.set(frame, [frame, ...target]);
+    }
+    if (path.size) result.ik3 = { ...result.ik3, [k]: [...path.values()].sort((a, b) => a[0] - b[0]) };
+  }
+  for (const field of ["depth", "boneZ", "turn"] as const) {
     const names = new Set([
       ...Object.keys(prev?.[field] ?? {}),
       ...poses.flatMap(({ snapshot }) => Object.keys(snapshot[field] ?? {})),
     ]);
     for (const k of names) {
       if (patch?.[field]?.[k]) continue;
+      if (field === "depth" && (result.ik3?.[k] || patch?.ik3?.[k])) continue;
       const path = new Map(prev?.[field]?.[k]?.map((row) => [row[0], row]));
       for (const { frame, snapshot } of poses) {
-        if (field === "boneZ") {
+        if (field === "turn") {
+          if (snapshot.bones[k]) path.set(frame, [frame, ...(snapshot.turn?.[k] ?? [0, 0])]);
+        } else if (field === "boneZ") {
           if (snapshot.bones[k]) path.set(frame, [frame, snapshot.boneZ?.[k] ?? 0]);
         } else if (snapshot.ik[k] || snapshot.fk[k]) {
           path.set(frame, [frame, ...(snapshot.depth?.[k] ?? p.rig?.[k]?.z ?? [0, 0, 0])]);
@@ -337,11 +376,16 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
   const scale = opt.scale ?? dst.height / src.height;
   const keys: Keys = { bones: {}, ik: {}, fk: {}, locks: {}, interpolation: a.keys.interpolation };
   const named = new Set<string>();
-  for (const from of new Set([...Object.keys(a.keys.bones ?? {}), ...Object.keys(a.keys.boneZ ?? {})])) {
+  for (const from of new Set([
+    ...Object.keys(a.keys.bones ?? {}),
+    ...Object.keys(a.keys.boneZ ?? {}),
+    ...Object.keys(a.keys.turn ?? {}),
+  ])) {
     const to = opt.boneMap?.[from] ?? from;
     if (!dst.bones?.[to] || named.has(to)) throw Error("Missing or repeated destination bone " + to);
     named.add(to);
     const z = a.keys.boneZ?.[from];
+    if (a.keys.turn?.[from]) (keys.turn ??= {})[to] = structuredClone(a.keys.turn[from]);
     if (z) (keys.boneZ ??= {})[to] = z.map(([i, value]) => [i, value * scale]);
     const curve = a.keys.bones?.[from];
     if (!curve) continue;
@@ -390,7 +434,7 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
       original = src.rig![from];
     // Scale each rise by its own segment length to preserve out-of-plane tilt.
     const depths = a.keys.depth?.[from] ?? (original.z ? [[0, ...original.z]] : undefined);
-    if (depths)
+    if (depths && !a.keys.ik3?.[from])
       (keys.depth ??= {})[to] = depths.map(([i, root, joint, end]) => {
         const z0 = root * scale;
         const z1 = z0 + (joint - root) * (def.upper / original.upper);
@@ -426,7 +470,25 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
         Math.round(s.angle),
       ];
     });
-    if (a.keys.fk?.[from]) {
+    if (a.keys.ik3?.[from]) {
+      delete keys.ik![to];
+      const ratio = lengthOf(def) / lengthOf(original);
+      (keys.ik3 ??= {})[to] = a.keys.ik3[from].map(([i, x, y, z, angle = 0]) => {
+        const s = states[i].limbs.get(from)!,
+          d = anchors[i].get(to)!;
+        const r = s.socketRoot ?? s.root;
+        const turn = ((d.parentAngle ?? 0) - (s.parentAngle ?? 0)) * rad;
+        const dx = (x - r[0]) * ratio,
+          dy = (y - r[1]) * ratio;
+        return [
+          i,
+          d.root[0] + dx * Math.cos(turn) - dy * Math.sin(turn),
+          d.root[1] + dx * Math.sin(turn) + dy * Math.cos(turn),
+          (d.depth?.z[0] ?? 0) + (z - (s.depth?.z[0] ?? 0)) * ratio,
+          angle,
+        ];
+      });
+    } else if (a.keys.fk?.[from]) {
       delete keys.ik![to];
       keys.fk![to] = structuredClone(a.keys.fk[from]);
       const segments = activeCurves(a)?.fk?.[from];

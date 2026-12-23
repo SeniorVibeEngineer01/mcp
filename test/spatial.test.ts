@@ -6,6 +6,9 @@ import { axes, rotate, length, sub, type Vec } from "../src/space.js";
 import { contacts, pair, points } from "../src/collision.js";
 import { motion } from "../src/motion.js";
 import { sceneAnalysis } from "../src/scene.js";
+import { capture, transfer } from "../src/library.js";
+import { posePlan } from "../src/poseplan.js";
+import { transition } from "../src/transition.js";
 import { Renderer } from "../src/render.js";
 
 function puppet() {
@@ -231,6 +234,58 @@ test("Rendered layer bias is separate from the spatial target, and sudden hand v
   assert.equal(arm(p).drawnZ![2], -1);
   assert.equal(arm(p).depth!.z[2], 2);
   assert.deepEqual(motion(r, p, "hit")!.limbs.arm.visibilityPops, [0, 4]);
+});
+
+test("Turn and spatial controls survive capture, mixed 2D pose plans, cuts and a shorter destination rig", () => {
+  const p = puppet();
+  animate(p, "hit", { keys: { turn: { chest: [[0, 30, 10]] } } });
+  animate(p, "flat", { durations: [60], keys: { ik: { arm: [[0, 28, 21]] } } });
+  capture(p, "hit", 0, "hi");
+  capture(p, "flat", 0, "lo");
+  assert.deepEqual(p.poses!.hi.ik3!.arm, [30, 16, 6, 0]);
+  posePlan(p, "loop", {
+    stage: "block",
+    frames: 4,
+    ms: 60,
+    main: [
+      { frame: 0, pose: "lo" },
+      { frame: 2, pose: "hi" },
+    ],
+  });
+  posePlan(p, "loop", { stage: "tween" });
+  assert.deepEqual(joints(p, "loop", 1).limbs.get("arm")!.space!.target, [29, 18.5, 3]);
+  assert.deepEqual(p.animations.loop.keys!.turn!.chest, [
+    [0, 0, 0],
+    [2, 30, 10],
+  ]);
+  transition(p, "bridge", { from: "flat", to: "hit", frames: 1, ms: 60, bridgeOnly: true });
+  assert.deepEqual(p.animations.bridge.keys!.turn!.chest[1], [1, 15, 5]);
+  assert.deepEqual(joints(p, "bridge", 1).limbs.get("arm")!.space!.target, [29, 18.5, 3]);
+  verify(p);
+  const dst = puppet();
+  dst.rig!.arm.upper = dst.rig!.arm.lower = 4;
+  transfer(p, dst, { sourceAnimation: "hit", animation: "short" });
+  verify(dst);
+  assert.deepEqual(dst.animations.short.keys!.turn, p.animations.hit.keys!.turn);
+  const s = joints(dst, "short", 0).limbs.get("arm")!;
+  close(s.space!.target[2] - s.depth!.z[0], (6 - arm(p).depth!.z[0]) / 2);
+  assert.ok(!dst.animations.short.keys!.ik!.arm);
+});
+
+test("3D foot locks trade depth for exact contact and survive a driver switch", () => {
+  const p = puppet();
+  p.rig!.arm.kind = "leg";
+  animate(p, "hit", {
+    ground: { y: 33 },
+    keys: { ik3: { arm: [[0, 18, 32, 12]] }, locks: { arm: [{ start: 0, end: 7, x: 18 }] } },
+  });
+  verify(p);
+  assert.deepEqual(arm(p).end, [18, 32]);
+  assert.equal(arm(p).space!.depthAdjusted, true);
+  assert.deepEqual(motion(new Renderer(() => p), p, "hit")!.limbs.arm.lockMiss, []);
+  animate(p, "hit", { targets: { arm: [[18, 32]] } });
+  verify(p);
+  assert.equal(arm(p).space, undefined);
 });
 
 test("Explicit unreachable goals and illegal or conflicting channels are reported", () => {

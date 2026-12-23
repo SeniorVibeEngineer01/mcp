@@ -3,7 +3,8 @@ import { joinSubpixel } from "./subpixel.js";
 import { rolledFoot } from "./feet.js";
 import { animate, clip, index, name, type Animation, type Project, type Keys } from "./model.js";
 import { joints, soleOffset, track } from "./limbs.js";
-import { activeCurves, depthSample, sample, shortest } from "./bones.js";
+import { activeCurves, boneTurn, depthSample, sample, shortest } from "./bones.js";
+import { spatialEndpoint } from "./library.js";
 import { limbDepth } from "./depth.js";
 import { times, timing } from "./timing.js";
 import { articulationAt, blendControl, fullControl } from "./hands.js";
@@ -142,6 +143,13 @@ export function transition(p: Project, key: string, options: Options) {
   }
   if (keyed)
     for (const k of Object.keys(p.bones ?? {})) {
+      if (from.keys?.turn?.[k] || to.keys?.turn?.[k]) {
+        (keys.turn ??= {})[k] = timeline.map(({ left, right, t }, i) => {
+          const x = boneTurn(left.a, left.i, k) ?? [0, 0],
+            y = boneTurn(right.a, right.i, k) ?? [0, 0];
+          return [i, ...x.map((v, j) => (t ? shortest(v + t * shortest(y[j] - v)) : v))];
+        });
+      }
       if (from.keys?.boneZ?.[k] || to.keys?.boneZ?.[k])
         (keys.boneZ ??= {})[k] = blendDepth((v) => depthSample(v.a, v.i, v.a.keys?.boneZ?.[k]) ?? [0]);
       const control = (v: Pose) => v.state.bones.get(k)?.local ?? [0, 0, 0];
@@ -158,7 +166,8 @@ export function transition(p: Project, key: string, options: Options) {
   const legs = [...limbs].filter((k) => p.rig![k].kind === "leg");
   for (const k of limbs) {
     const def = p.rig![k];
-    if (from.keys?.depth?.[k] || to.keys?.depth?.[k])
+    const spatial = from.keys?.ik3?.[k] || to.keys?.ik3?.[k];
+    if (!spatial && (from.keys?.depth?.[k] || to.keys?.depth?.[k]))
       (keys.depth ??= {})[k] = blendDepth((v) => limbDepth(v.a, k, v.i, def) ?? [0, 0, 0]);
     if (from.articulation?.[k] || to.articulation?.[k]) {
       const state = (v: Pose) => fullControl(def, articulationAt(v.a, k, v.i));
@@ -170,6 +179,19 @@ export function transition(p: Project, key: string, options: Options) {
     if (from.keys?.roll?.[k] || to.keys?.roll?.[k]) {
       const angle = (v: Pose) => v.a.keys?.roll?.[k]?.[v.i] ?? 0;
       (keys.roll ??= {})[k] = timeline.map(({ left, right, t }) => mix(angle(left), angle(right), t));
+    }
+    if (spatial) {
+      const target = (v: Pose) => {
+        const joint = v.state.limbs.get(k);
+        if (!joint) throw Error("Both clips need a visible matching limb: " + k);
+        return spatialEndpoint(joint);
+      };
+      (keys.ik3 ??= {})[k] = timeline.map(({ left, right, t }, i) => {
+        const x = target(left),
+          y = target(right);
+        return [i, ...x.map((v, j) => (j === 3 ? v + t * shortest(y[j] - v) : v + t * (y[j] - v)))];
+      });
+      continue;
     }
     const fk = [...a, ...b].every((v) => v.state.limbs.get(k)?.fk && v.a.keys?.fk?.[k]);
     const control = (v: Pose) => {
