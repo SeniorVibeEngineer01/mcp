@@ -7,6 +7,7 @@ import { points } from "./collision.js";
 import { length, mul, sub } from "./space.js";
 import { spatialReview } from "./spatial-review.js";
 import type { motion } from "./motion.js";
+import { nativeSearch } from "./native-motion.js";
 
 export const searchOptions = {
   profile: z
@@ -45,8 +46,8 @@ type Analysis = NonNullable<ReturnType<typeof motion>>;
 type States = ReturnType<typeof jointSequence>;
 type Profile = NonNullable<SearchOptions["profile"]>;
 type Driver = "ik3" | "ik" | "fk" | "targets";
-type Control = { limb: string; driver: Driver; i: number; row: number[]; scale: number };
-type Site = { limb: string; i: number };
+export type Control = { limb: string; driver: Driver; i: number; row: number[]; scale: number };
+export type Site = { limb: string; i: number };
 export const profiles = {
   preserve: { radius: 1.55, weight: 0.21, speed: 0.8, seam: 1, leg: 1 },
   natural: { radius: 3.1, weight: 0.035, speed: 0.25, seam: 1, leg: 1 },
@@ -371,8 +372,32 @@ export function searchPaths(
     }
   // A focus frame may itself be locked. Search the surrounding controls.
   if (!focus.length) for (const c of edit.values()) add(c.limb, c.i);
-  const limit = options.maxCandidates ?? 500,
-    seen = new Set<string>(),
+  const limit = options.maxCandidates ?? 500;
+  const context = { initial, source, limbs, profile, fixed: [...fixed].sort((a, b) => a - b) };
+  const native = nativeSearch(p, key, ref, {
+    weights: w,
+    selected: limbs,
+    fixed,
+    edit,
+    focus,
+    source,
+    preserve: profile === "preserve",
+    issues: !!initial.detail,
+    maxCandidates: limit,
+    deadline,
+  });
+  if (native) {
+    const { paths, ...stats } = native;
+    // Recheck the shortlist with the reference solver before any rendering or save.
+    function* verified() {
+      for (const path of paths) {
+        const trial = evaluate(path);
+        if (trial) yield trial;
+      }
+    }
+    return { ...context, ...stats, backend: "rust" as const, shortlist: verified() };
+  }
+  const seen = new Set<string>(),
     pool = [source];
   let tested = 0,
     stale = 0,
@@ -508,11 +533,9 @@ export function searchPaths(
           ? "plateau"
           : "complete";
   return {
-    initial,
-    source,
-    limbs,
-    profile,
-    fixed: [...fixed].sort((a, b) => a - b),
+    ...context,
+    backend: "typescript" as const,
+    workers: 1,
     tested,
     stop,
     refined: tested - beforePolish,

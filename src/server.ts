@@ -121,6 +121,12 @@ function createServer() {
             skeleton,
             depth,
             elapsedMs,
+            ...(key === "optimize_motion" &&
+            response.data &&
+            typeof response.data === "object" &&
+            "backend" in response.data
+              ? { backend: response.data.backend }
+              : {}),
             error,
             image: Boolean(response.images?.length),
             result: error || key === "export" ? response.data : undefined,

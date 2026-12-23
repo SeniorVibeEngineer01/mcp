@@ -212,8 +212,8 @@ test("No edit of a held grip, protected poses or a different limb's foot, includ
 
 test("A spatial detour clears a body volume without moving or shrinking the obstacle", () => {
   const p = character();
-  p.rig!.arm.width = 1;
-  p.volumes = { chest: { a: [24, 16, 0], radius: 0.7 } };
+  p.rig!.arm.width = 2;
+  p.volumes = { chest: { a: [24, 16, 0], radius: 0.4 } };
   animate(p, "jab", {
     durations,
     keys: { ik3: { arm: [-5, -4, -2, 0, -2, -4, -5].map((z, i) => [i, 24, 16, z]) } },

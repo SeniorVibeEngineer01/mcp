@@ -100,7 +100,9 @@ export function optimizeMotion(r: Renderer, p: Project, key: string, input: Sear
     throw Error("Choose a non-base animation with at least three frames");
   const baseline = motion(r, p, key);
   if (!baseline) throw Error("Choose an animated character clip with ik3, ik, fk or targets.");
+  const searchStart = performance.now();
   const result = searchPaths(p, key, baseline, options, start + budget * 0.78);
+  const searchMs = Math.round(performance.now() - searchStart);
   const { source, initial, limbs, profile, fixed, tested, shortlist } = result;
   let stop = result.stop,
     rendered = 0;
@@ -170,6 +172,9 @@ export function optimizeMotion(r: Renderer, p: Project, key: string, input: Sear
   return {
     data: {
       profile,
+      backend: result.backend,
+      workers: result.workers,
+      searchMs,
       limbs,
       protectedFrames: fixed,
       tested,
