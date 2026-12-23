@@ -1,6 +1,6 @@
 import { clamp, depthSample, rad, rounded, shortest, type Point } from "./bones.js";
 import { closest, pair, penetration, points, radiusOf, type Capsule } from "./collision.js";
-import { spatialFlex } from "./depth.js";
+import { planarRange, spatialFlex } from "./depth.js";
 import type { JointPose } from "./limbs.js";
 import type { Animation, Limb } from "./model.js";
 import {
@@ -145,7 +145,7 @@ export function solve3(o: Setup): JointPose {
   const d = soft && distance > max - soft ? max - Math.max(0, max + soft - distance) ** 2 / (4 * soft) : hard;
   const previous = prior ? points(prior) : undefined;
   const axis = unit(diff, previous ? unit(sub(previous[2], previous[0])) : [0, 1, 0]);
-  const end = add(root, mul(axis, d));
+  let end = add(root, mul(axis, d));
   const along = d > 1e-8 ? (u * u - v * v + d * d) / (2 * d) : 0;
   const height = Math.sqrt(Math.max(0, u * u - along * along));
   const center = add(root, mul(axis, along));
@@ -153,6 +153,7 @@ export function solve3(o: Setup): JointPose {
   const preferred = side(axis, pole);
   const normal = cross(axis, preferred);
   const continuity = old && length(perpendicular(axis, old)) > 0.1 ? side(axis, old) : undefined;
+  const poleWeight = continuity ? Math.min(1, 3 * length(perpendicular(axis, unit(pole)))) : 1;
   let best: Vec = center,
     score = Infinity,
     violation = Infinity;
@@ -167,7 +168,7 @@ export function solve3(o: Setup): JointPose {
       excess(tilt(b), limits?.lower) +
       excess(swing, def.swing) +
       excess(bend, def.flex);
-    let cost = 1 - dot(dir, preferred) + (continuity ? 0.65 * (1 - dot(dir, continuity)) : 0);
+    let cost = poleWeight * (1 - dot(dir, preferred)) + (continuity ? 0.65 * (1 - dot(dir, continuity)) : 0);
     for (const obstacle of obstacles) {
       const upper = penetration(root, elbow, radius, "upper", obstacle);
       const lower = penetration(elbow, end, radius, "lower", obstacle);
@@ -181,30 +182,69 @@ export function solve3(o: Setup): JointPose {
   }
   candidate(preferred);
   if (height > 1e-7 && (score > 1e-7 || violation > 1e-6)) {
-    if (continuity) candidate(continuity);
+    if (continuity) {
+      candidate(continuity);
+      candidate(unit(add(mul(preferred, poleWeight), mul(continuity, 0.65)), continuity));
+    }
+    // Sample the exact intersection with each tilt boundary as well. A
+    // narrow or fixed tilt may fall between every angular grid sample.
+    const amplitude = Math.hypot(preferred[2], normal[2]) * height;
+    if (amplitude > 1e-8) {
+      const phase = Math.atan2(normal[2], preferred[2]);
+      for (const z of [
+        ...(limits?.upper ?? []).map((t) => root[2] + u * Math.sin(t * rad)),
+        ...(limits?.lower ?? []).map((t) => end[2] - v * Math.sin(t * rad)),
+      ]) {
+        const offset = Math.acos(clamp((z - center[2]) / amplitude, [-1, 1]));
+        for (const t of [phase - offset, phase + offset])
+          candidate(add(mul(preferred, Math.cos(t)), mul(normal, Math.sin(t))));
+      }
+    }
     for (let i = 1; i < 36; i++) {
       const angle = (i * Math.PI) / 18;
       candidate(add(mul(preferred, Math.cos(angle)), mul(normal, Math.sin(angle))));
     }
   }
-  const a = sub(best, root),
+  let a = sub(best, root),
     b = sub(end, best);
   const angles: Point = [tilt(a), tilt(b)];
-  const actualFlex = spatialFlex(angles, shortest(azimuth(b) - azimuth(a)));
-  const conflict = violation > 1e-5;
+  const constrained = violation > 1e-5;
+  let conflict = false;
+  let bend = shortest(azimuth(b) - azimuth(a));
+  if (constrained) {
+    // No bend on the circle can attain the exact goal. Preserve lengths
+    // and angle bounds and expose the remaining distance to the author.
+    angles[0] = clamp(angles[0], limits?.upper);
+    angles[1] = clamp(angles[1], limits?.lower);
+    const bounds = planarRange(def, angles);
+    conflict = !bounds;
+    const swing = parent + clamp(shortest(azimuth(a) - parent), def.swing);
+    bend = (Math.sign(bend) || sign) * clamp(Math.abs(bend), bounds ?? def.flex);
+    const vector = (az: number, el: number, len: number): Vec => [
+      -Math.sin(az * rad) * Math.cos(el * rad) * len,
+      Math.cos(az * rad) * Math.cos(el * rad) * len,
+      Math.sin(el * rad) * len,
+    ];
+    a = vector(swing, angles[0], u);
+    b = vector(swing + bend, angles[1], v);
+    best = add(root, a);
+    end = add(best, b);
+  }
+  const actualFlex = spatialFlex(angles, bend);
   const limited =
-    conflict || (Math.abs(hard - distance) > 1e-6 && distance <= u + v && distance >= Math.abs(u - v));
+    constrained || (Math.abs(hard - distance) > 1e-6 && distance <= u + v && distance >= Math.abs(u - v));
   return {
     root: screen(root),
     joint: screen(best),
     end: screen(end),
     angle: o.angle,
-    miss: Math.abs(hard - distance),
+    miss: constrained ? length(sub(end, goal)) : Math.abs(hard - distance),
     limited,
     depth: {
       z: [root[2], best[2], end[2]],
       tilt: angles,
       flex: actualFlex,
+      ...(constrained ? { clamped: true } : {}),
       ...(depthAdjusted ? { adjusted: true } : {}),
       ...(conflict ? { conflict: true } : {}),
     },

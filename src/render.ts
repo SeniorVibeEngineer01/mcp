@@ -11,6 +11,7 @@ import { emitters, illuminate, type Emitter } from "./lighting.js";
 import { DrawingCache } from "./drawings.js";
 import { deformLayer, drawSmear } from "./action.js";
 import { depthBuffer, depthLabels, depthPixels } from "./depth-buffer.js";
+import { projectPlane } from "./plane.js";
 
 // An inspection can project a labelled mask through the very same transforms
 // as a painted layer, even when two overlapping layers use the same color.
@@ -156,6 +157,8 @@ export class Renderer {
         layer = patched;
       }
       const bone = rig.layers.get(l.name);
+      const plane = l.plane && bone?.basis ? bone : undefined;
+      const surface = plane && depth ? new Float64Array(layer.data.length) : undefined;
       const pivot = bone?.pivot ?? l.pivot ?? [p.width >> 1, p.height >> 1];
       const [x, y, angle] = held
         ? [held.end[0] - pivot[0], held.end[1] - pivot[1], held.angle]
@@ -167,6 +170,7 @@ export class Renderer {
       const deform = (source: Raster) => (a.action ? deformLayer(source, p, key, i, l.name) : source);
       const project = (source: Raster) => {
         source = deform(source);
+        if (plane) return projectPlane(source, plane, surface);
         if (angle && l.rotation === "stable")
           return this.rotation(p, key, l).rotate(source, i, pivot, x, y, l.protect);
         if (angle) return source.rotated(angle, pivot, x, y);
@@ -180,7 +184,9 @@ export class Renderer {
         const ink = sources.length && p.materials ? illuminate(placed, p, l.name, sources) : placed;
         const base = (l.z ?? 0) + (held?.depth?.z[2] ?? bone?.z ?? 0);
         const labels = zMap ? depthLabels(layer, project, !!(angle || x || y || a.action)) : undefined;
-        depth.blit(img, ink, base, zMap, labels);
+        depth.blit(img, ink, base, surface ?? zMap, labels);
+      } else if (plane) {
+        img.blit(project(layer), 0, 0);
       } else if (this.depthView) {
         const placed = project(layer);
         for (let j = 0; j < placed.data.length; j++) if (placed.data[j]) placed.data[j] = 0xff40362e;

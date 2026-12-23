@@ -536,4 +536,30 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
         assert.deepEqual(report.motion.limbs[limb][field], [], k + " " + limb + " " + field);
     }
   }
+  const [, volumeRig, spatialClip] = [...depthDoc.matchAll(/`{3}json\s+([^\x60]+)`{3}/g)].map((m) =>
+    JSON.parse(m[1]),
+  );
+  await call("rig", volumeRig);
+  await call("animate", spatialClip);
+  const spatial = { project: "robo", animation: "around" };
+  const view = (await call("inspect", { ...spatial, frame: 8 })).data;
+  assert.equal(view.timeline.volumes.length, 2);
+  assert.equal(view.timeline.bones.spine.basis.length, 3);
+  assert.deepEqual(view.timeline.joints.farArm.space.target, [26, 22, 7]);
+  assert.equal((await call("preview", { ...spatial, depth: true, skeleton: true })).image.type, "image");
+  await call("animate", { ...spatial, keys: { ik3: { farArm: [[0, 1, 2]] } } }, true);
+  await call(
+    "rig",
+    { project: "robo", volumes: { bad: { a: [10, 10, 0], radius: 3, bone: "missing" } } },
+    true,
+  );
+  const around = { project: "robo", animations: ["around"] };
+  await call("export", around, true);
+  const verified = await call("review", spatial);
+  assert.ok(verified.data.motion.limbs.farArm.depth);
+  assert.equal((await call("export", around)).data[0].reviewed, true);
+  await call("rig", { project: "robo", volumes: {} });
+  await call("export", around, true);
+  await call("undo", { project: "robo" });
+  assert.equal((await call("inspect", { ...spatial, frame: 0 })).data.timeline.volumes.length, 2);
 });

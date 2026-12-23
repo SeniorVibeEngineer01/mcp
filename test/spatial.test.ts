@@ -288,6 +288,50 @@ test("3D foot locks trade depth for exact contact and survive a driver switch", 
   assert.equal(arm(p).space, undefined);
 });
 
+test("A planar shoulder layer foreshortens and sorts each side of the chest independently, even edge-on", () => {
+  const p = puppet();
+  p.layers[0].plane = true;
+  p.layers[1].visible = false;
+  p.layers.push({ name: "stripe", z: 0, ops: ["line A 15 16 33 16"] });
+  animate(p, "hit", {
+    keys: {
+      turn: {
+        chest: [
+          [0, 60],
+          [4, 90],
+        ],
+      },
+    },
+  });
+  verify(p);
+  const r = new Renderer(() => p);
+  const solo = r.frame(p, "hit", 0, "body");
+  assert.equal(solo.get(19, 16), 0);
+  assert.ok(solo.get(20, 16));
+  assert.equal(r.layerIds(p, "hit", 0)[16 * 48 + 21], p.layers.findIndex((l) => l.name === "stripe") + 1);
+  assert.equal(r.layerIds(p, "hit", 0)[16 * 48 + 27], 1);
+  const edge = r.frame(p, "hit", 4, "body");
+  assert.ok(edge.get(24, 16));
+  assert.equal(edge.get(25, 16), 0);
+});
+
+test("The IK solver tests exact pitch boundaries and reports unattainable tilt without stretching", () => {
+  const p = puppet();
+  p.rig!.arm.depthLimits = { upper: [17, 17] };
+  animate(p, "hit", { keys: { ik3: { arm: [[0, 28, 16, 0]] } } });
+  close(arm(p).depth!.tilt[0], 17);
+  close(arm(p).miss, 0);
+  p.rig!.arm.depthLimits = { upper: [-20, 20], lower: [-20, 20] };
+  animate(p, "hit", { keys: { ik3: { arm: [[0, 18, 16, 16]] } } });
+  const s = arm(p);
+  assert.ok(s.limited && s.miss > 1);
+  close(s.depth!.tilt[0], 20);
+  close(s.depth!.tilt[1], 20);
+  const [root, joint, end] = points(s);
+  close(length(sub(root, joint)), 8);
+  close(length(sub(end, joint)), 8);
+});
+
 test("Explicit unreachable goals and illegal or conflicting channels are reported", () => {
   const p = puppet();
   p.rig!.arm.depthLimits = { flex: [0, 80] };

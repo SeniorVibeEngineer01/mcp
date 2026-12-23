@@ -48,6 +48,12 @@ const depthPath = (size: 2 | 4) => {
 };
 export const layer = z.strictObject({
   name,
+  plane: z
+    .boolean()
+    .optional()
+    .describe(
+      "For bone-bound flat art: project the drawing with keys.turn, including per-pixel depth. Default false keeps sprite artwork facing the viewer as sockets turn.",
+    ),
   z: depthValue
     .optional()
     .describe(
