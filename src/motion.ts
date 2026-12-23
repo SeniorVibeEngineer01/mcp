@@ -1,4 +1,12 @@
-import { armDefinition, joints, solve, tipPixels, type JointPose, type Anchors } from "./limbs.js";
+import {
+  armDefinition,
+  joints,
+  jointSequence,
+  solve,
+  tipPixels,
+  type JointPose,
+  type Anchors,
+} from "./limbs.js";
 import { clip, included, type Limb, type Project } from "./model.js";
 import { line, rgba, type Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
@@ -211,7 +219,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
   // Palette lighting preserves opacity, so it cannot change ownership,
   // attachment or contact. Avoid relighting every solo limb and parent.
   if (p.materials && a.lights) p = { ...p, materials: undefined };
-  const states = a.durations.map((_, i) => joints(p, key, i));
+  const states = jointSequence(p, key);
   const poses = states.map((s) => s.limbs);
   const spatial = spatialReview(p, states, a.durations);
   const boneLimits: Record<string, number[]> = {};
@@ -399,8 +407,29 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
       },
     ] as const;
   });
+  const optimize = result.flatMap(([k, row]) =>
+    (a.keys?.ik3?.[k] || a.keys?.ik?.[k] || a.targets?.[k] || a.keys?.fk?.[k]) &&
+    (row.jumps?.length ||
+      row.collisions?.length ||
+      row.abrupt.length ||
+      row.unreachable.length ||
+      row.visibilityPops?.length ||
+      row.limited.length)
+      ? [k]
+      : [],
+  );
   return {
     limbs: Object.fromEntries(result),
+    ...(optimize.length && key !== "base" && a.durations.length > 2
+      ? {
+          optimization: {
+            tool: "optimize_motion",
+            limbs: optimize,
+            guidance:
+              "Preview alternatives for this clip in one call. Keep intended impacts and occlusions. Apply a candidate only after visual review.",
+          },
+        }
+      : {}),
     ...(spatial.detail ? { spatial: spatial.detail } : {}),
     arms: arms && { ...arms, handCoveredBy },
     boneLimits: a.keys ? boneLimits : undefined,

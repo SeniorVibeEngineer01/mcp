@@ -375,6 +375,15 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
   if (!a.keys?.ik3 || !Object.keys(a.keys.ik3).length) return resolveJoints(p, animation, frame, anchors);
   if (!Number.isInteger(frame) || frame < 0 || frame >= a.durations.length)
     throw Error("Frame out of bounds");
+  const frames = jointSequence(p, animation);
+  return anchors?.size ? resolveJoints(p, animation, frame, anchors, frames.at(frame - 1)) : frames[frame];
+}
+
+// Batch callers need only one cache check per path, including during optimization.
+export function jointSequence(p: Project, animation: string): Frame[] {
+  const a = clip(p, animation);
+  if (!a.keys?.ik3 || !Object.keys(a.keys.ik3).length)
+    return a.durations.map((_, i) => resolveJoints(p, animation, i));
   const signature = JSON.stringify([
     animation,
     p.width,
@@ -403,9 +412,7 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
     cached = { signature, frames: cycle() };
     spatialFrames.set(a, cached);
   }
-  return anchors?.size
-    ? resolveJoints(p, animation, frame, anchors, cached.frames.at(frame - 1))
-    : cached.frames[frame];
+  return cached.frames;
 }
 
 // Shade the union of the two segments, keeping one continuous contour at the joint.

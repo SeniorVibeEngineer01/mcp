@@ -1,0 +1,174 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { newProject, animate, validate, projectSchema, type Project } from "../src/model.js";
+import { Renderer } from "../src/render.js";
+import { motion } from "../src/motion.js";
+import { joints } from "../src/limbs.js";
+import { optimizeMotion } from "../src/optimize.js";
+import { profiles, safeContacts } from "../src/motion-search.js";
+import { spatialReview } from "../src/spatial-review.js";
+
+function character() {
+  const p: Project = newProject({
+    id: "nova",
+    width: 40,
+    height: 40,
+    palette: { A: "130c21", B: "884346", C: "ffcaa1", D: "fff1df" },
+    layers: [
+      { name: "body", ops: ["box B 14 9 10 14"] },
+      { name: "arm", ops: [] },
+      { name: "leg", ops: [] },
+      { name: "item", ops: ["dot B 29 16"], pivot: [29, 16], onlyIn: ["held"] },
+    ],
+  });
+  p.rig = {
+    arm: {
+      kind: "arm",
+      root: [18, 16],
+      upper: 7,
+      lower: 6,
+      width: 3,
+      colors: "ABCD",
+      parent: "body",
+      bend: "right",
+      pole: [0, 1, 0],
+    },
+    leg: {
+      kind: "leg",
+      root: [19, 21],
+      upper: 7,
+      lower: 7,
+      width: 3,
+      colors: "ABCD",
+      parent: "body",
+      bend: "left",
+    },
+  };
+  return p;
+}
+const durations = [120, 80, 70, 80, 60, 90, 120],
+  pts = [26, 27, 28, 32, 28, 27, 26],
+  ik = pts.map((x, i) => [i, x, 16]),
+  ik3 = ik.map((row) => [...row, 0]);
+
+function spatial() {
+  const p = character();
+  animate(p, "jab", { durations, keys: { ik3: { arm: ik3 } } });
+  return p;
+}
+function state(p: Project) {
+  return spatialReview(
+    p,
+    durations.map((_, i) => joints(p, "jab", i)),
+    durations,
+  );
+}
+test("Spatial search repairs a wrist and both neighboring steps, keeps poses and does not change the source", () => {
+  const p = spatial(),
+    copy = structuredClone(p),
+    r = new Renderer(() => p);
+  const input = { limbs: ["arm"], protectFrames: [1, 5], maxCandidates: 100 };
+  const result = optimizeMotion(r, p, "jab", input);
+  assert.deepEqual(p, copy);
+  assert.ok(result.data.tested <= 100 && result.projects.length > 0 && result.projects.length <= 3);
+  assert.deepEqual(result.data.protectedFrames, [0, 1, 5, 6]);
+  assert.ok(result.data.original.jumps > 0);
+  assert.equal(result.data.variants[0].metrics.jumps, 0);
+  assert.equal(result.data.variants[0].metrics.unreachable, 0);
+  assert.deepEqual(motion(r, p, "jab")!.optimization!.limbs, ["arm"]);
+  const previous: Project[] = [];
+  for (const q of result.projects) {
+    validate(projectSchema.parse(q), () => q);
+    assert.ok(safeContacts(state(p), state(q)));
+    assert.deepEqual(q.animations.jab.durations, durations);
+    assert.deepEqual(q.rig, p.rig);
+    for (const i of [0, 1, 5, 6]) assert.deepEqual(r.frame(p, "jab", i).data, r.frame(q, "jab", i).data);
+    for (const peer of previous)
+      assert.notDeepEqual(
+        r.all(q, "jab").map((f) => f.data),
+        r.all(peer, "jab").map((f) => f.data),
+      );
+    previous.push(q);
+  }
+  assert.deepEqual(result.projects, optimizeMotion(r, p, "jab", input).projects);
+});
+
+test("Planar IK, targets and FK keep their driver and optional grip angle in every proposal", () => {
+  for (const kind of ["ik", "fk", "targets"] as const) {
+    const p = character();
+    const path =
+      kind === "fk" ? ik.map(([i]) => [i, -40, i === 3 ? 181 : 146, 24]) : ik.map((v) => [...v, 24]);
+    animate(p, "jab", {
+      durations,
+      ...(kind === "targets"
+        ? { targets: { arm: path.map((v) => v.slice(1)) } }
+        : { keys: { [kind]: { arm: path } } }),
+    });
+    const result = optimizeMotion(new Renderer(() => p), p, "jab", { maxCandidates: 80 });
+    assert.ok(result.projects.length, kind);
+    const a = result.projects[0].animations.jab;
+    assert.ok((kind === "targets" ? a.targets!.arm : a.keys![kind]!.arm).every((v) => v.at(-1) === 24));
+    assert.equal(result.data.variants[0].metrics.limited, 0);
+    assert.equal(result.data.variants[0].metrics.unreachable, 0);
+  }
+});
+
+test("No edit of a held grip, protected poses or a different limb's foot, including wrapped locks", () => {
+  const p = spatial(),
+    r = new Renderer(() => p);
+  p.rig!.arm.held = "item";
+  animate(p, "held", { durations, keys: { ik3: { arm: ik3 } } });
+  assert.equal(optimizeMotion(r, p, "held").data.stop, "locked");
+  animate(p, "jab", {
+    ground: { y: 34, advanceX: 0 },
+    keys: { ik: { leg: [[0, 19, 33]] }, locks: { leg: [{ start: 4, end: 2, x: 19 }] } },
+  });
+  validate(projectSchema.parse(p), () => p);
+  const result = optimizeMotion(r, p, "jab", { limbs: ["arm"], profile: "locomotion", maxCandidates: 75 });
+  assert.ok(result.projects.length);
+  for (const q of result.projects) {
+    for (const i of durations.keys())
+      assert.deepEqual(joints(q, "jab", i).limbs.get("leg"), joints(p, "jab", i).limbs.get("leg"));
+    assert.deepEqual(motion(r, p, "jab")!.limbs.leg.contacts, motion(r, q, "jab")!.limbs.leg.contacts);
+  }
+});
+
+test("An authored action window and poses stay fixed, including in a fully locked timeline", () => {
+  const p = spatial();
+  p.animations.jab.action = { start: 1, contact: 3, follow: 4, recovery: 5, end: 6 };
+  p.animations.jab.posePlan = {
+    stage: "tween",
+    main: [
+      { frame: 2, pose: "first" },
+      { frame: 5, pose: "last" },
+    ],
+    breakdowns: [],
+  };
+  const result = optimizeMotion(new Renderer(() => p), p, "jab", { protectFrames: [4] });
+  assert.deepEqual(result.data.protectedFrames, [0, 1, 2, 3, 4, 5, 6]);
+  assert.equal(result.data.tested, 0);
+  assert.equal(result.data.stop, "locked");
+  assert.deepEqual(result.projects, []);
+});
+test("Profiles honor search budgets, reject invalid requests and never propose an identical held pose", () => {
+  const p = spatial(),
+    r = new Renderer(() => p);
+  for (const profile of Object.keys(profiles) as (keyof typeof profiles)[]) {
+    const result = optimizeMotion(r, p, "jab", { profile, maxCandidates: 1, variants: 1 });
+    assert.equal(result.data.tested, 1);
+    assert.equal(result.data.stop, "candidates");
+  }
+  for (const bad of [
+    { protectFrames: [7] },
+    { limbs: ["leg"] },
+    { limbs: ["arm", "arm"] },
+    { variants: 4 },
+    { maxCandidates: 0 },
+    { maxMs: -1 },
+  ]) {
+    assert.throws(() => optimizeMotion(r, p, "jab", bad));
+  }
+  assert.throws(() => optimizeMotion(r, p, "base"));
+  animate(p, "still", { durations, keys: { ik3: { arm: [[0, 26, 16, 0]] } } });
+  assert.equal(optimizeMotion(r, p, "still").projects.length, 0);
+});

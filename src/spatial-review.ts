@@ -108,6 +108,10 @@ export function spatialReview(p: Project, states: BodyState[], durations: number
     focus.add((event.frame + n - 1) % n);
   }
   return {
+    // Keep every event for candidate comparisons. MCP reports remain bounded.
+    hits,
+    jumps,
+    clearance,
     detail:
       hits.length || jumps.length || clearance.length
         ? {
