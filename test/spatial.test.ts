@@ -1,0 +1,170 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { animate, newProject, validate, projectSchema, type Project, type Keys } from "../src/model.js";
+import { joints } from "../src/limbs.js";
+import { axes, rotate, length, sub, type Vec } from "../src/space.js";
+import { bodyVolumes, contacts, pair, points } from "../src/collision.js";
+import { Renderer } from "../src/render.js";
+
+function puppet() {
+  const p = newProject({
+    id: "test",
+    width: 48,
+    height: 48,
+    palette: { A: "121212", B: "2585aa", C: "55ffce", D: "ffffff", E: "bb4433" },
+    layers: [
+      { name: "body", ops: ["box E 16 11 17 22"] },
+      { name: "arm", ops: [] },
+      { name: "leg", ops: [] },
+    ],
+  });
+  p.bones = { hips: { pivot: [24, 30] }, chest: { pivot: [24, 16], parent: "hips", layers: ["body"] } };
+  p.rig = {
+    arm: {
+      kind: "arm",
+      root: [18, 16],
+      upper: 8,
+      lower: 8,
+      width: 2,
+      colors: "ABCD",
+      parent: "body",
+      socket: "chest",
+      bend: "right",
+      pole: [0, 1, 0],
+      tip: "DDD/DDD/DDD",
+    },
+  };
+  animate(p, "hit", { durations: Array(8).fill(60), keys: { ik3: { arm: [[0, 30, 16, 6]] } } });
+  return p;
+}
+const state = (p: Project, i = 0) => joints(p, "hit", i);
+const arm = (p: Project, i = 0) => state(p, i).limbs.get("arm")!;
+const verify = (p: Project) => validate(projectSchema.parse(p), () => p);
+const close = (v: number, expected: number, tolerance = 1e-5) =>
+  assert.ok(Math.abs(v - expected) < tolerance, v + " vs " + expected);
+
+test("3D targets preserve continuous bone lengths, elbow pole and exact reaches across singularities", () => {
+  const p = puppet();
+  verify(p);
+  const pose = arm(p);
+  assert.ok(pose.joint[1] > pose.root[1]);
+  assert.deepEqual(pose.end, [30, 16]);
+  close(pose.depth!.z[2], 6);
+  for (const target of [
+    [18, 16, 0],
+    [18, 16, 16],
+    [18, 16, -14],
+    [17, 17, 0],
+    [3, 15, -3],
+    [18, 32, 0],
+    [19, 12, 30],
+  ]) {
+    animate(p, "hit", { keys: { ik3: { arm: [[0, ...target]] } } });
+    const q = arm(p),
+      [a, b, c] = points(q);
+    close(length(sub(b, a)), 8);
+    close(length(sub(c, b)), 8);
+    close(length(sub(c, target as Vec)), q.miss);
+  }
+});
+
+test("Shoulder and hip turn in local axes, passing pitch and yaw to attachments and body volumes", () => {
+  const p = puppet();
+  p.rig!.leg = { ...p.rig!.arm, kind: "leg", socket: "hips", root: [30, 30] };
+  p.volumes = { spine: { bone: "chest", a: [18, 16, 0], b: [30, 16, 0], radius: 2 } };
+  animate(p, "hit", {
+    keys: { ik3: { leg: [[0, 24, 40, 4]] }, turn: { hips: [[0, 30]], chest: [[0, 30, 0]] } },
+  });
+  verify(p);
+  const s = state(p);
+  close(s.limbs.get("leg")!.depth!.z[0], 3);
+  close(arm(p).depth!.z[0], -6 * Math.sin(Math.PI / 3));
+  assert.deepEqual(arm(p).root, [21, 16]);
+  close(s.volumes[0].a[0], 21);
+  close(s.volumes[0].b[0], 27);
+  close(s.volumes[0].b[2], 6 * Math.sin(Math.PI / 3));
+  const at = rotate(axes(0, 0, 90), [0, 2, 0]);
+  close(at[1], 0);
+  close(at[2], 2);
+  animate(p, "hit", { keys: { turn: { chest: [], hips: [[0, 0, 30]] } } });
+  close(state(p).bones.get("chest")!.z!, -7);
+});
+
+test("Capsule pairs handle skew, parallel and degenerate segments", () => {
+  for (const [a, b, c, d, expected] of [
+    [[0, 0, 0], [0, 10, 0], [-5, 5, 1], [5, 5, 1], 1],
+    [[0, 0, 0], [0, 10, 0], [2, 4, 0], [2, 9, 0], 2],
+    [[0, 1, 2], [0, 1, 2], [3, 5, 2], [3, 5, 2], 5],
+    [[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0], 1],
+  ] as [Vec, Vec, Vec, Vec, number][]) {
+    const [q, r] = pair(a, b, c, d);
+    close(length(sub(q, r)), expected);
+  }
+});
+
+test("A crossing bends around a torso on the same side both ways and keeps the original keys", () => {
+  const p = puppet();
+  p.rig!.arm.root = [16, 16];
+  p.volumes = { chest: { a: [23, 16, 0], b: [23, 24, 0], radius: 3 } };
+  animate(p, "hit", {
+    durations: Array(16).fill(60),
+    keys: {
+      ik3: {
+        arm: [
+          [0, 23, 16, -7],
+          [8, 23, 16, 7],
+        ],
+      },
+    },
+  });
+  verify(p);
+  assert.ok(arm(p, 12).end[0] < 20);
+  assert.deepEqual(arm(p, 4).end, arm(p, 12).end);
+  for (let i = 0; i < 16; i++) {
+    assert.deepEqual(contacts(p, state(p, i), state(p, (i + 15) % 16)), []);
+    close(arm(p, i).miss, 0);
+  }
+  assert.deepEqual(arm(p, 4).space!.avoided, ["chest"]);
+  assert.deepEqual(arm(p, 8).end, [23, 16]);
+  const q = structuredClone(p);
+  for (const i of [6, 4, 0, 9, 13, 7]) assert.deepEqual(arm(q, i), arm(p, i));
+  p.volumes.chest.exclude = ["arm"];
+  assert.deepEqual(arm(p, 4).end, [23, 16]);
+});
+
+test("Explicit unreachable goals and illegal or conflicting channels are reported", () => {
+  const p = puppet();
+  p.rig!.arm.depthLimits = { flex: [0, 80] };
+  animate(p, "hit", { keys: { ik3: { arm: [[0, 18, 16, 1]] } } });
+  close(arm(p).depth!.flex, 80);
+  assert.ok(arm(p).limited && arm(p).miss > 1);
+  const invalid: Keys[] = [
+    { ik3: { arm: [[0, 4, 5]] } },
+    {
+      ik3: {
+        arm: [
+          [1, 1, 1, 1],
+          [1, 1, 1, 1],
+        ],
+      },
+    },
+    { turn: { missing: [[0, 10, 10]] } },
+    { turn: { hips: [[8, 10]] } },
+    { depth: { arm: [[0, 1, 2, 3]] } },
+    { ik3: { missing: [[0, 1, 2, 3]] } },
+  ];
+  for (const keys of invalid) {
+    const v = puppet();
+    animate(v, "hit", { keys });
+    assert.throws(() => verify(v));
+  }
+  assert.throws(() =>
+    animate(p, "hit", { keys: { ik3: { arm: [[0, 18, 16, 0]] }, ik: { arm: [[0, 18, 16]] } } }),
+  );
+  const q = puppet();
+  q.volumes = { test: { a: [10, 10, 0], bone: "oops", radius: 3 } };
+  assert.throws(() => verify(q), /volume bone/);
+  q.volumes = {};
+  q.rig!.arm.pole = [0, 0, 0];
+  assert.throws(() => verify(q), /pole/);
+});

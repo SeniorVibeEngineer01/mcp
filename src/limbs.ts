@@ -4,6 +4,8 @@ import { travel } from "./timing.js";
 import { footPixels, rolledFoot, soleOffset, tipPixels, type FootPose } from "./feet.js";
 import { articulationAt, handPixels, handPose } from "./hands.js";
 import { limbDepth, solveDepth, spatialFlex, type DepthState } from "./depth.js";
+import { bodyVolumes, segments, type BodyState } from "./collision.js";
+import { solve3, target3, type SpatialPose } from "./ik3.js";
 export { soleOffset, tipPixels } from "./feet.js";
 
 import {
@@ -14,6 +16,7 @@ import {
   sample,
   skeletonPose,
   transform,
+  transform3,
   type Point,
   type Transform,
 } from "./bones.js";
@@ -36,6 +39,7 @@ export type JointPose = {
   hand?: { name: string; angle: number };
   projection?: { upper: number; lower: number; adjusted?: boolean };
   depth?: DepthState & { flex: number };
+  space?: SpatialPose;
 };
 export function track(a: Animation, name: string, frame: number) {
   const values = a.tracks[name];
@@ -137,6 +141,7 @@ export function activeLimbs(p: Project, a: Animation) {
   const names = new Set([
     ...Object.keys(a.targets ?? {}),
     ...Object.keys(a.keys?.ik ?? {}),
+    ...Object.keys(a.keys?.ik3 ?? {}),
     ...Object.keys(a.keys?.fk ?? {}),
   ]);
   if (a.keys)
@@ -212,12 +217,30 @@ function protectTarget(
   return pose;
 }
 
-export function joints(p: Project, animation: string, frame: number, anchors?: Anchors) {
+function resolveJoints(
+  p: Project,
+  animation: string,
+  frame: number,
+  anchors?: Anchors,
+  previous?: BodyState,
+) {
   const a = clip(p, animation),
     state = skeletonPose(p, a, frame);
   const limbs = new Map<string, JointPose | null>();
   const props = new Map<string, JointPose | null>();
-  for (const key of activeLimbs(p, a)) {
+  const volumes = bodyVolumes(p, state.bones);
+  const keys = [...activeLimbs(p, a)];
+  // Solve the movable chains last so they can yield to planted feet and authored poses.
+  if (a.keys?.ik3) {
+    const rank = (k: string) =>
+      !a.keys?.ik3?.[k]
+        ? 0
+        : anchors?.has(k) || lockedTarget(a, k, frame, p.rig![k]) || p.rig![k].held
+          ? 1
+          : 2;
+    keys.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  }
+  for (const key of keys) {
     const base = p.rig?.[key];
     if (!base) throw Error("Missing limb " + key);
     const control = a.articulation?.[key] ? articulationAt(a, key, frame) : undefined;
@@ -240,7 +263,9 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
       const t: Transform = (def.socket && a.keys
         ? state.bones.get(def.socket)
         : state.layers.get(parent.name)) ?? { pivot, origin: [pivot[0] + dx, pivot[1] + dy], angle: degrees };
-      const socketRoot = rounded(transform(t, def.root));
+      const local = limbDepth(a, key, frame, def);
+      const [rx, ry, rz] = transform3(t, [...def.root, local?.[0] ?? 0]);
+      const socketRoot = rounded([rx, ry]);
       let root = socketRoot;
       const pitch = a.keys?.roll?.[key]?.[frame];
       const foot = pitch === undefined ? undefined : rolledFoot(def, pitch);
@@ -248,14 +273,46 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
       const upper = def.upper * (control?.upper ?? 1),
         lower = def.lower * (control?.lower ?? 1);
       const chain = upper !== def.upper || lower !== def.lower ? { ...def, upper, lower } : def;
-      const local = limbDepth(a, key, frame, def);
       const spatial = local !== undefined || t.z !== undefined || !!def.depthLimits;
       const project = (exact: boolean, run: (chain: Chain) => JointPose) =>
-        spatial ? solveDepth(def, local ?? [0, 0, 0], t.z ?? 0, [upper, lower], exact, run) : run(chain);
+        spatial
+          ? solveDepth(def, local ?? [0, 0, 0], rz - (local?.[0] ?? 0), [upper, lower], exact, run)
+          : run(chain);
       const fk = a.keys?.fk?.[key],
         ik = a.keys?.ik?.[key],
         targets = a.targets?.[key];
-      if (fk && !lock) {
+      const spatialTarget = target3(a, key, frame);
+      if (spatialTarget) {
+        const { target, angle, path } = spatialTarget;
+        const goal = lock ?? target;
+        if (control?.shoulder && !lock && def.kind === "arm")
+          root = shoulderRoot(socketRoot, goal, t.angle, def.upper + def.lower, control.shoulder);
+        const exact =
+          !!lock ||
+          !!(
+            def.held &&
+            p.layers.some(
+              (l) => l.name === def.held && l.visible !== false && included(l, animation, a, frame),
+            )
+          ) ||
+          !!(def.kind === "leg" && a.ground && goal[1] + (foot?.down ?? soleOffset(def)) >= a.ground.y);
+        const obstacles = volumes.filter((v) => !v.exclude?.includes(key));
+        for (const [k, pose] of limbs) if (pose) obstacles.push(...segments(k, p.rig![k], pose));
+        joint = solve3({
+          def,
+          root: [rx + root[0] - socketRoot[0], ry + root[1] - socketRoot[1], rz],
+          size: [upper, lower],
+          parent: t.angle,
+          basis: t.basis,
+          target: lock ? [...lock, target[2]] : target,
+          angle,
+          path,
+          exact,
+          obstacles,
+          prior: previous?.limbs.get(key),
+        });
+        if (lock) joint.locked = lock;
+      } else if (fk && !lock) {
         const angles = sample(
           a.durations,
           frame,
@@ -299,7 +356,46 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
     limbs.set(key, joint);
     if (def.held) props.set(def.held, joint);
   }
-  return { limbs, props, ...state };
+  return { limbs, props, volumes, ...state };
+}
+
+type Frame = ReturnType<typeof resolveJoints>;
+const spatialFrames = new WeakMap<Animation, { signature: string; frames: Frame[] }>();
+export function joints(p: Project, animation: string, frame: number, anchors?: Anchors): Frame {
+  const a = clip(p, animation);
+  if (!a.keys?.ik3 || !Object.keys(a.keys.ik3).length) return resolveJoints(p, animation, frame, anchors);
+  if (!Number.isInteger(frame) || frame < 0 || frame >= a.durations.length)
+    throw Error("Frame out of bounds");
+  const signature = JSON.stringify([
+    animation,
+    p.width,
+    p.height,
+    p.rig,
+    p.bones,
+    p.volumes,
+    p.animations.base.targets,
+    p.layers.map((l) => [l.name, l.pivot, l.visible, l.onlyIn]),
+    a.durations,
+    a.layerSources,
+    a.targets,
+    a.tracks,
+    a.articulation,
+    a.ground,
+    a.keys,
+  ]);
+  let cached = spatialFrames.get(a);
+  if (cached?.signature !== signature) {
+    // Warm up one loop so frame zero sees the last bend even during random seeks.
+    let previous: Frame | undefined;
+    const cycle = () =>
+      a.durations.map((_, i) => (previous = resolveJoints(p, animation, i, undefined, previous)));
+    cycle();
+    cached = { signature, frames: cycle() };
+    spatialFrames.set(a, cached);
+  }
+  return anchors?.size
+    ? resolveJoints(p, animation, frame, anchors, cached.frames.at(frame - 1))
+    : cached.frames[frame];
 }
 
 // Shade the union of the two segments, keeping one continuous contour at the joint.

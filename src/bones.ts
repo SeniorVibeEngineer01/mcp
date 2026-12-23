@@ -1,7 +1,8 @@
 import type { Animation, Keys, Project, Segment } from "./model.js";
+import { axes, rotate, type Basis, type Vec } from "./space.js";
 
 export type Point = [number, number];
-export type Transform = { origin: Point; angle: number; pivot: Point; z?: number };
+export type Transform = { origin: Point; angle: number; pivot: Point; z?: number; basis?: Basis };
 export type BonePose = Transform & { local: number[]; limited: boolean };
 export const rad = Math.PI / 180;
 export const clamp = (angle: number, range?: Point) =>
@@ -41,7 +42,7 @@ export function activeCurves(a: Animation) {
 
 // Reuse the same cyclic time domain as XY keys. Depth is continuous and
 // none of its channels (including the third) wraps like a rotation.
-export function depthSample(a: Animation, frame: number, path?: number[][]) {
+export function depthSample(a: Animation, frame: number, path?: number[][], angleFrom = Infinity) {
   if (!path?.length) return;
   const next = path.findIndex((k) => k[0] > frame);
   const start = path.at(next < 0 ? -1 : next - 1)!,
@@ -62,7 +63,23 @@ export function depthSample(a: Animation, frame: number, path?: number[][]) {
     return ms;
   };
   const t = start === end ? 0 : progress(elapsed(frame) / elapsed(end[0]), a.keys?.interpolation);
-  return start.slice(1).map((v, i) => v + (end[i + 1] - v) * t);
+  return Array.from({ length: Math.max(start.length, end.length) - 1 }, (_, i) => {
+    const v = start[i + 1] ?? 0,
+      delta = (end[i + 1] ?? 0) - v;
+    if (i < angleFrom || t === 0) return v + delta * t;
+    return shortest(v + shortest(delta) * t);
+  });
+}
+
+export function boneTurn(a: Animation, frame: number, k: string): Point | undefined {
+  const angles = depthSample(a, frame, a.keys?.turn?.[k], 0);
+  return angles ? [angles[0], angles[1] ?? 0] : undefined;
+}
+
+export function transform3(t: Transform, [x, y, z]: Vec): Vec {
+  if (!t.basis) return [...transform(t, [x, y]), (t.z ?? 0) + z];
+  const d = rotate(t.basis, [x - t.pivot[0], y - t.pivot[1], z]);
+  return [t.origin[0] + d[0], t.origin[1] + d[1], (t.z ?? 0) + d[2]];
 }
 
 // Spatial control points are independent of timing, including across the loop seam.
@@ -103,6 +120,10 @@ export function sample(
 
 // Keep subpixel precision throughout the hierarchy. Rasterization rounds only once.
 export function transform(t: Transform, [x, y]: Point): Point {
+  if (t.basis) {
+    const [u, v] = transform3(t, [x, y, 0]);
+    return [u, v];
+  }
   const c = Math.cos(t.angle * rad),
     s = Math.sin(t.angle * rad);
   const dx = x - t.pivot[0],
@@ -131,14 +152,23 @@ export function skeletonPose(p: Project, a: Animation, frame: number) {
       : [0, 0, 0];
     const pivot = def.pivot;
     const deltaZ = depthSample(a, i, a.keys?.boneZ?.[k])?.[0];
+    const turn = boneTurn(a, i, k);
+    let parentPose: BonePose | undefined;
     let z = def.z !== undefined || deltaZ !== undefined ? (def.z ?? 0) + (deltaZ ?? 0) : undefined;
     let origin: Point = [pivot[0] + local[0], pivot[1] + local[1]],
       inherited = 0,
       sway = 0;
     if (def.parent) {
       const parent = resolve(def.parent, i);
-      if (parent.z !== undefined) z = parent.z + (z ?? 0);
-      origin = transform(parent, origin);
+      parentPose = parent;
+      if (parent.basis) {
+        const [x, y, d] = transform3(parent, [...origin, z ?? 0]);
+        origin = [x, y];
+        z = d;
+      } else {
+        if (parent.z !== undefined) z = parent.z + (z ?? 0);
+        origin = transform(parent, origin);
+      }
       inherited = parent.angle;
       if (def.lag || def.drag) {
         const prior = resolve(def.parent, (i + n - ((def.lag ?? 1) % n)) % n);
@@ -149,13 +179,22 @@ export function skeletonPose(p: Project, a: Animation, frame: number) {
     }
     const asked = local[2] + sway,
       angle = clamp(asked, def.limit);
-    const pose = {
+    const basis =
+      turn || parentPose?.basis
+        ? axes(
+            angle,
+            turn?.[0] ?? 0,
+            turn?.[1] ?? 0,
+            parentPose?.basis ?? (parentPose ? axes(parentPose.angle, 0, 0) : undefined),
+          )
+        : undefined;
+    const pose: BonePose = {
       origin,
       pivot,
       angle: inherited + angle,
       local,
       limited: asked !== angle,
-      ...(z === undefined ? {} : { z }),
+      ...(basis ? { basis, z: z ?? 0 } : z === undefined ? {} : { z }),
     };
     visiting.delete(k);
     memo.set(id, pose);

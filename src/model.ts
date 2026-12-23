@@ -10,6 +10,24 @@ import { validateArticulation, validateHands } from "./hands.js";
 import { name, id, coord, size, point, palette, commands, index } from "./fields.js";
 export { name, id, coord, size, point, palette, commands, index };
 const depthValue = z.number().min(-2048).max(2048);
+const direction = z
+  .array(depthValue)
+  .length(3)
+  .pipe(z.tuple([depthValue, depthValue, depthValue]));
+export const volumes = z
+  .record(
+    name,
+    z.strictObject({
+      bone: name.optional(),
+      a: direction,
+      b: direction.optional(),
+      radius: z.number().min(0.1).max(512),
+      exclude: z.array(name).max(64).optional(),
+    }),
+  )
+  .describe(
+    "Named body capsules. a,b=[bind x,y,local z], radius in pixels. Omit b for a sphere. Optional bone follows the skeleton. exclude lists limbs allowed to pass through this volume. Replaces all volumes, {} clears.",
+  );
 const jointDepth = z
   .array(depthValue)
   .length(3)
@@ -95,6 +113,18 @@ const segment = z.strictObject({
 const shapes = z.record(name, z.array(segment).max(181));
 export type Segment = z.infer<typeof segment>;
 export const keys = z.strictObject({
+  turn: z
+    .record(name, z.array(z.array(z.number().min(-180).max(180)).min(2).max(3)).max(180))
+    .optional()
+    .describe(
+      "Spatial bone rotation [frame,yaw,pitch?] degrees. Positive yaw brings the right shoulder/hip forward, positive pitch the bottom. Inherited around the bone pivot. [] resets.",
+    ),
+  ik3: z
+    .record(name, z.array(z.array(depthValue).min(4).max(5)).min(1).max(180))
+    .optional()
+    .describe(
+      "3D wrist or ankle targets [frame,x,y,z,optional held angle] in absolute sprite pixels, +Z toward camera. Alternate driver to ik/fk/depth. Solves the elbow/knee using rig pole and avoids volumes.",
+    ),
   depth: depthPath(4)
     .optional()
     .describe(
@@ -138,6 +168,8 @@ const armControls = {
     .describe("IK shoulder follow in pixels (0–3). Zero keeps the socket fixed."),
 };
 const savedPose = z.strictObject({
+  ik3: z.record(name, z.array(depthValue).min(3).max(4)).optional(),
+  turn: z.record(name, z.array(z.number().min(-180).max(180)).length(2)).optional(),
   depth: z.record(name, jointDepth).optional(),
   boneZ: z.record(name, depthValue).optional(),
   articulation: z
@@ -197,6 +229,19 @@ export const articulation = z
     "Per-limb held keys. Each field holds until changed. hand selects an arm drawing, null restores the rig default. upper/lower shorten projected lengths (0.1 to 1). [] clears one track.",
   );
 export const limb = z.strictObject({
+  pole: direction
+    .optional()
+    .describe(
+      "Preferred elbow/knee direction [dx,dy,dz] in socket axes for ik3. E.g. [0,1,-1] points down and back.",
+    ),
+  collisionRadius: z
+    .number()
+    .min(0)
+    .max(64)
+    .optional()
+    .describe(
+      "Limb capsule radius in pixels. Default half width. 0 disables collision checks for this limb.",
+    ),
   z: jointDepth
     .optional()
     .describe(
@@ -400,6 +445,7 @@ export const projectSchema = z.strictObject({
   palette,
   layers: z.array(layer).max(64),
   rig: rig.optional(),
+  volumes: volumes.optional(),
   bones: bones.optional(),
   poses: z.record(name, savedPose).optional(),
   animations: z.record(name, animation),
@@ -468,13 +514,19 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
         ? {}
         : undefined;
   for (const k of Object.keys(patch.targets ?? {})) {
-    if (patch.keys?.ik?.[k] || patch.keys?.fk?.[k]) throw Error("Choose one of targets, ik or fk for " + k);
+    if (patch.keys?.ik?.[k] || patch.keys?.fk?.[k] || patch.keys?.ik3?.[k])
+      throw Error("Choose one of targets, ik, ik3 or fk for " + k);
+    if (keyed?.ik3) delete keyed.ik3[k];
     if (keyed?.ik) delete keyed.ik[k];
     if (keyed?.fk) delete keyed.fk[k];
     if (keyed?.curves?.ik) delete keyed.curves.ik[k];
     if (keyed?.curves?.fk) delete keyed.curves.fk[k];
   }
-  for (const k of [...Object.keys(patch.keys?.ik ?? {}), ...Object.keys(patch.keys?.fk ?? {})])
+  for (const k of [
+    ...Object.keys(patch.keys?.ik ?? {}),
+    ...Object.keys(patch.keys?.fk ?? {}),
+    ...Object.keys(patch.keys?.ik3 ?? {}),
+  ])
     delete targets[k];
   const patches = { ...prev?.layerCels };
   for (const [layer, frames] of Object.entries(patch.layerCels ?? {})) {
@@ -507,11 +559,11 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
 // A channel update replaces its full curve. Other bones and limbs stay untouched.
 function mergeKeys(prev?: Keys, patch?: Keys): Keys {
   const result: Keys = structuredClone({ ...prev, ...patch });
-  for (const channel of ["bones", "ik", "fk", "locks", "roll", "depth", "boneZ"] as const) {
+  for (const channel of ["bones", "ik", "ik3", "fk", "locks", "roll", "depth", "boneZ", "turn"] as const) {
     if (prev?.[channel] && patch?.[channel])
-      Object.assign(result, { [channel]: { ...prev[channel], ...patch[channel] } });
+      Object.assign(result, { [channel]: structuredClone({ ...prev[channel], ...patch[channel] }) });
   }
-  for (const field of ["depth", "boneZ"] as const) {
+  for (const field of ["depth", "boneZ", "turn"] as const) {
     const paths = result[field];
     if (!paths) continue;
     for (const [k, v] of Object.entries(paths)) if (!v.length) delete paths[k];
@@ -532,17 +584,29 @@ function mergeKeys(prev?: Keys, patch?: Keys): Keys {
     }
   }
   for (const k of Object.keys(patch?.ik ?? {})) {
+    if (result.ik3) delete result.ik3[k];
     if (patch?.fk?.[k]) throw Error("Choose ik or fk for " + k);
     if (result.fk) {
       result.fk = { ...result.fk };
       delete result.fk[k];
     }
   }
-  for (const k of Object.keys(patch?.fk ?? {}))
+  for (const k of Object.keys(patch?.fk ?? {})) {
+    if (result.ik3) delete result.ik3[k];
     if (result.ik) {
       result.ik = { ...result.ik };
       delete result.ik[k];
     }
+  }
+  for (const k of Object.keys(patch?.ik3 ?? {})) {
+    if (patch?.ik?.[k] || patch?.fk?.[k] || patch?.depth?.[k]?.length)
+      throw Error("Choose ik3 or planar ik/fk with depth for " + k);
+    if (result.ik) delete result.ik[k];
+    if (result.fk) delete result.fk[k];
+    if (result.depth) delete result.depth[k];
+    if (result.curves?.ik) delete result.curves.ik[k];
+    if (result.curves?.fk) delete result.curves.fk[k];
+  }
   return result;
 }
 
@@ -572,7 +636,13 @@ function validateBones(p: Project, names: Set<string>, driven: Set<string>) {
       bound.add(l);
     }
   }
+  if (Object.keys(p.volumes ?? {}).length > 32) throw Error("At most 32 body volumes");
+  for (const [key, v] of Object.entries(p.volumes ?? {})) {
+    if (v.bone && !bones[v.bone]) throw Error("Unknown volume bone: " + key);
+    for (const k of v.exclude ?? []) if (!p.rig?.[k]) throw Error("Unknown excluded limb: " + k);
+  }
   for (const [k, l] of Object.entries(p.rig ?? {})) {
+    if (l.pole && !l.pole.some(Boolean)) throw Error("Zero pole direction: " + k);
     if (l.depthLimits) {
       range(l.depthLimits.upper, k + " upper tilt", -90, 90);
       range(l.depthLimits.lower, k + " lower tilt", -90, 90);
@@ -585,9 +655,9 @@ function validateBones(p: Project, names: Set<string>, driven: Set<string>) {
   }
   if (Object.keys(p.poses ?? {}).length > 128) throw Error("At most 128 saved poses");
   for (const pose of Object.values(p.poses ?? {}))
-    for (const group of ["bones", "ik", "fk", "ends", "roll", "depth", "boneZ"] as const)
+    for (const group of ["bones", "ik", "ik3", "fk", "ends", "roll", "depth", "boneZ", "turn"] as const)
       for (const k of Object.keys(pose[group] ?? {}))
-        if (!(group === "bones" || group === "boneZ" ? p.bones : p.rig)?.[k])
+        if (!(group === "bones" || group === "boneZ" || group === "turn" ? p.bones : p.rig)?.[k])
           throw Error("Unknown pose channel " + k);
   return bound;
 }
@@ -597,9 +667,11 @@ function validateKeys(p: Project, a: Animation, bound: Set<string>) {
   if (!keys) return;
   const n = a.durations.length;
   for (const l of bound) if (a.tracks[l]) throw Error("Use bone keys instead of tracks on bound layer " + l);
-  for (const field of ["depth", "boneZ"] as const)
+  for (const field of ["depth", "boneZ", "turn", "ik3"] as const)
     for (const [k, path] of Object.entries(keys[field] ?? {})) {
-      if (field === "boneZ" && !p.bones?.[k]) throw Error("Unknown depth bone: " + k);
+      if ((field === "boneZ" || field === "turn") && !p.bones?.[k]) throw Error("Unknown depth bone: " + k);
+      if (field === "ik3" && (a.targets?.[k] || keys.ik?.[k] || keys.fk?.[k] || keys.depth?.[k]))
+        throw Error("Multiple limb drivers: " + k);
       let prev = -1;
       for (const [i] of path) {
         if (!Number.isInteger(i) || i <= prev || i >= n)
@@ -638,7 +710,13 @@ function validateKeys(p: Project, a: Animation, bound: Set<string>) {
   for (const [k, locks] of Object.entries(keys.locks ?? {})) {
     if (!locks.length) continue;
     if (!a.ground || p.rig?.[k]?.kind !== "leg") throw Error("Foot locks require a leg and ground: " + k);
-    if (!a.targets?.[k] && !keys.ik?.[k] && !keys.fk?.[k] && !p.animations.base.targets?.[k])
+    if (
+      !a.targets?.[k] &&
+      !keys.ik?.[k] &&
+      !keys.ik3?.[k] &&
+      !keys.fk?.[k] &&
+      !p.animations.base.targets?.[k]
+    )
       throw Error("Foot locks require rest or targets: " + k);
     const used = new Set<number>();
     for (const lock of locks) {
@@ -683,6 +761,7 @@ function validateEffects(p: Project, a: Animation, load: (id: string) => Project
         sprite.rig?.[k] &&
         (source.targets?.[k] ||
           source.keys?.ik?.[k] ||
+          source.keys?.ik3?.[k] ||
           source.keys?.fk?.[k] ||
           source.keys?.locks?.[k]?.length ||
           (source.keys && !source.tracks[k] && sprite.animations.base.targets?.[k]))
@@ -771,6 +850,7 @@ export function validate(p: Project, load: (id: string) => Project) {
     const active = new Set([
       ...Object.keys(a.targets ?? {}),
       ...Object.keys(a.keys?.ik ?? {}),
+      ...Object.keys(a.keys?.ik3 ?? {}),
       ...Object.keys(a.keys?.fk ?? {}),
       ...Object.keys(a.keys?.locks ?? {}).filter((k) => a.keys!.locks![k].length),
       ...(a.keys ? Object.keys(p.animations.base.targets ?? {}).filter((k) => !a.tracks[k]) : []),
