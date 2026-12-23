@@ -9,6 +9,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "build:native": "node tools/native.mjs",
+    "test:native": "node tools/native.mjs --test",
     "start": "node dist/src/server.js",
     "start:music": "node dist/src/music/server.js",
     "start:sfx": "node dist/src/sfx/server.js",

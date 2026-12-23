@@ -5,3 +5,4 @@ soundtracks/
 sounds/
 runs/
 *.tsbuildinfo
+native/target/
