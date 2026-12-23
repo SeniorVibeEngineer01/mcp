@@ -17,20 +17,28 @@ import { musicPrompt, verifyMusic } from "./music.js";
 import { effectsPrompt, verifyEffects } from "./effects.js";
 import { atelierPrompt, atelierTechnical, verifyAtelier } from "./atelier.js";
 import { depthPrompt, depthTechnical, spatialTechnical, verifyDepth } from "./depth.js";
+import { boxer, optimizePrompt, verifyPolish } from "./optimize.js";
+const optimizeSuite = process.argv.includes("--optimize");
 const spatialSuite = process.argv.includes("--spatial");
 const depthSuite = spatialSuite || process.argv.includes("--depth") || process.argv.includes("--depth-auto");
 const atelierSuite = process.argv.includes("--atelier") || process.argv.includes("--atelier-auto");
 const guided =
-  spatialSuite || process.argv.includes("--atelier-auto") || process.argv.includes("--depth-auto");
+  optimizeSuite ||
+  spatialSuite ||
+  process.argv.includes("--atelier-auto") ||
+  process.argv.includes("--depth-auto");
 const limbSuite = process.argv.includes("--limbs");
 const boneSuite = process.argv.includes("--bones");
 const musicSuite = process.argv.includes("--music");
 const automatic = process.argv.includes("--effects-auto");
 const effectsSuite = automatic || process.argv.includes("--effects");
-if ([limbSuite, boneSuite, musicSuite, effectsSuite, atelierSuite, depthSuite].filter(Boolean).length > 1)
+if (
+  [limbSuite, boneSuite, musicSuite, effectsSuite, atelierSuite, depthSuite, optimizeSuite].filter(Boolean)
+    .length > 1
+)
   throw Error("Choose one test suite");
 const articulated = limbSuite || boneSuite;
-const oneShot = musicSuite || effectsSuite || atelierSuite || depthSuite;
+const oneShot = musicSuite || effectsSuite || atelierSuite || depthSuite || optimizeSuite;
 const tasks = oneShot ? [] : boneSuite ? boneTasks : limbSuite ? limbTasks : standardTasks;
 const [runName, sourceRun] = process.argv
   .slice(2)
@@ -47,9 +55,12 @@ const [runName, sourceRun] = process.argv
         "--depth",
         "--depth-auto",
         "--spatial",
+        "--optimize",
       ].includes(s),
   );
-if (oneShot && sourceRun) throw Error("One-shot tests always start with an empty store");
+if (optimizeSuite && !sourceRun)
+  throw Error("Supply a previous run with the boxing project as the second argument.");
+if (oneShot && !optimizeSuite && sourceRun) throw Error("One-shot tests always start with an empty store");
 
 const model = "gpt-6.2-sol",
   effort = "medium";
@@ -59,9 +70,12 @@ const runDir = (s: string) => {
   return resolve("runs", s);
 };
 const dir = runDir(runId);
+const original = optimizeSuite ? join(runDir(sourceRun), "artwork", boxer + ".json") : undefined;
+if (original && !existsSync(original)) throw Error("Missing original " + original);
 if (existsSync(dir))
   throw Error("Choose a fresh run ID. To resume, supply a new ID followed by the incomplete ID.");
 const store = new Store(join(dir, musicSuite ? "soundtracks" : "artwork"));
+if (original) copyFileSync(original, join(store.root, boxer + ".json"));
 const service = musicSuite ? "music" : "pixelart";
 const callsPath = join(store.root, "calls.jsonl");
 const soundRoot = join(dir, "sounds");
@@ -313,22 +327,27 @@ json(join(dir, "run.json"), {
   atelierSuite,
   depthSuite,
   spatialSuite,
+  optimizeSuite,
+  agentsAvailable: existsSync("AGENTS.md"),
+  original,
   guided,
   automatic,
-  resumedFrom: sourceRun,
+  resumedFrom: optimizeSuite ? undefined : sourceRun,
   started: new Date(),
 });
 if (oneShot) {
-  const prompt = depthSuite
-    ? depthPrompt + (spatialSuite ? spatialTechnical : guided ? depthTechnical : "")
-    : atelierSuite
-      ? atelierPrompt + (guided ? atelierTechnical : "")
-      : effectsSuite
-        ? effectsPrompt +
-          (automatic
-            ? " Verwende für Regen, Feuer und Spritzwasser die visuellen Effekte von pixelart. Lass sfx die Geräusche automatisch aus der Animation ableiten."
-            : "")
-        : musicPrompt;
+  const prompt = optimizeSuite
+    ? optimizePrompt
+    : depthSuite
+      ? depthPrompt + (spatialSuite ? spatialTechnical : guided ? depthTechnical : "")
+      : atelierSuite
+        ? atelierPrompt + (guided ? atelierTechnical : "")
+        : effectsSuite
+          ? effectsPrompt +
+            (automatic
+              ? " Verwende für Regen, Feuer und Spritzwasser die visuellen Effekte von pixelart. Lass sfx die Geräusche automatisch aus der Animation ableiten."
+              : "")
+          : musicPrompt;
   writeFileSync(join(dir, "prompt.txt"), prompt);
   const start = performance.now();
   const result = await execute(prompt);
@@ -338,18 +357,20 @@ if (oneShot) {
   const serverMs = [...log, ...soundLog].reduce((sum, c) => sum + c.elapsedMs, 0);
   json(join(dir, "metrics.json"), { model, effort, elapsedMs, serverMs, ...result });
   check.ok(result.cliToolEvents > 0, "No MCP calls");
-  const report = depthSuite
-    ? verifyDepth(store, log, guided, spatialSuite)
-    : atelierSuite
-      ? verifyAtelier(store, log, guided)
-      : effectsSuite
-        ? verifyEffects(
-            soundRoot,
-            store.root,
-            log.filter((c) => c.tool === "export" && !c.error).flatMap((c) => c.result ?? []),
-            automatic,
-          )
-        : verifyMusic(store.root);
+  const report = optimizeSuite
+    ? verifyPolish(store, new Store(join(runDir(sourceRun), "artwork")), log, result.cliToolEvents)
+    : depthSuite
+      ? verifyDepth(store, log, guided, spatialSuite)
+      : atelierSuite
+        ? verifyAtelier(store, log, guided)
+        : effectsSuite
+          ? verifyEffects(
+              soundRoot,
+              store.root,
+              log.filter((c) => c.tool === "export" && !c.error).flatMap((c) => c.result ?? []),
+              automatic,
+            )
+          : verifyMusic(store.root);
   json(join(dir, "verified.json"), report);
   if (guided && "checks" in report)
     for (const [name, passed] of Object.entries(report.checks))

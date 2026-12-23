@@ -324,3 +324,39 @@ Sol wählte für fünf Pixel breite Arme einen Kollisionsradius von einem Pixel.
 Sol nutzte bei allen drei Boxclips nach der letzten Änderung `review`. Die abschließende Kontrolle prüfte die Verdeckung, Verkürzung, Drehungen und freie Bahn am selben Schlagarm. Beide technischen Exporte erfüllen die vier Kriterien auch nach der Korrektur für gehaltene IK-Ziele. Die 48 PNGs der drei Clips stimmen mit dem finalen Renderer und den GIFs einschließlich der Bildzeiten überein. Wiedergabe und Skelettumschaltung funktionierten in Chrome bei Prüfung der Player mit 360 und 1.280 Pixeln Breite.
 
 182 automatisierte Tests und der Formatcheck bestanden. Alle 8.010 Bilder der 658 älteren Clips aus 98 ladbaren Projekten blieben einschließlich Zeiten und Anschnitt identisch. Die fünf schon vorher inkompatiblen Versuchsprojekte blieben ausgenommen.
+
+## Automatische Bewegungsoptimierung am 23. Dezember 2026
+
+### Derselbe Boxclip mit und ohne `optimize_motion`
+
+Jede frische Codex-Sitzung erhielt den [gleichen Änderungsauftrag](bench/optimize.ts) und eine eigene Kopie der Boxerin aus `boxvergleich`. Vorgegeben waren die Zeichnungen, zwölf Bildzeiten, räumliche IK, Körpervolumen sowie Schulter- und Hüftdrehung. Sol wählte die Werkzeuge, die Bewegung und die Exporte selbst. Die neuen Sitzungen hatten Zugriff auf `AGENTS.md` einschließlich der allgemeinen Werkzeughinweise. Keine Korrektur durch den steuernden Agenten. Alle Messungen stammen von `gpt-6.2-sol` mit `medium`. Die Aufrufe zählen sämtliche MCP-Ereignisse der CLI einschließlich abgewiesener Eingaben. Cache-Tokens sind Teil der Eingabe.
+
+| Durchlauf | Dauer | Aufrufe | Fehler | Eingabe | Im Cache | Ausgabe |
+|---|---:|---:|---:|---:|---:|---:|
+| Historischer Vergleich ohne Optimierer | 192,755 s | 504 | 2 | 928.253 | 887.243 | 5.971 |
+| Erstversuch mit Optimierer | 84,572 s | 24 | 0 | 486.998 | 458.973 | 2.548 |
+| Nach Überarbeitung der Suche und Vorschau | 54,340 s | 13 | 0 | 359.194 | 333.547 | 1.572 |
+| Wiederholung mit gleichem Stand | 65,733 s | 14 | 1 | 490.111 | 462.829 | 1.750 |
+
+Der Erstversuch bestand die Bildprüfungen, verfehlte aber das Ziel von weniger als 15 Aufrufen. Sol bearbeitete die gewählte Variante weiter von Hand. Danach wurden die Rückbewegung in der Suche verfeinert, Gelenkbahnen und auffällige Bilder in die Vorschau aufgenommen und der Zeit- und Pixelvergleich bei der Übernahme ergänzt. In den beiden folgenden Läufen benutzte Sol `optimize_motion` jeweils dreimal. Bei der Wiederholung korrigierte Sol ein ungültiges Exportargument. Die Endfassungen beider Läufe sind bild- und zeitgleich. Zwei erfolgreiche Durchläufe mit einer Figur erlauben keine allgemeine Aussage über die Aufrufzahl.
+
+Die Ausgangsbewegung hatte drei Kollisionen und einen Gelenksprung. Alle vier Endfassungen bestehen die abschließende Prüfung ohne diese Befunde und ohne abrupte Sichtbarkeitswechsel. Die 860 ms und die geschützten Bilder 0, 5, 6 und 11 blieben erhalten. Im synchronen Vergleich der 504- und 13-Aufrufe-Fassungen tritt der hintere Handschuh in der neuen Fassung gleichmäßiger hervor. In den ersten fünf Bildern sind 3, 11, 14, 24 und 47 Handschuhpixel sichtbar, zuvor 3, 11, 20, 19 und 33. Im Treffer sieht man jeweils alle 78 Pixel. Beim Rückzug verschwindet die Hand weiterhin rasch hinter dem Körper. Vorschau, Skelett, Zeitleiste und GIF des lokalen Vergleichs wurden mit den exportierten Einzelbildern geprüft.
+
+Die abschließend verschärfte Prüfung der räumlichen Gelenkpositionen wurde mit derselben Ausgangsdatei und den gespeicherten Ergebnissen separat geprüft. Die Standardsuche testete intern 319 Bahnen und prüfte acht davon als gerenderte Clips. Ihr erster Vorschlag entspricht in allen zwölf Bildern den beiden erfolgreichen Läufen. Das sind interne Berechnungen eines Werkzeugaufrufs.
+
+Der lokale Test `npm run test:codex -- neuer-lauf boxvergleich --optimize` benötigt die Ausgangsdatei `runs/boxvergleich/artwork/boxerin-tiefenschlag.json`. Der Prüfer speichert die Ergebnisse auch bei Überschreiten des Aufrufziels. Die generierten Projekte und Protokolle bleiben lokal.
+
+### Kontrollaufträge für Gelenke und Knochen
+
+Die technischen Reihen `--limbs` und `--bones` starteten jeweils mit leerem Projektspeicher. Folgeaufgaben verwendeten die vorigen Projekte. Die Sitzungen hatten Zugriff auf `AGENTS.md`. Die Reihen liefen teilweise gleichzeitig.
+
+| Aufgaben | Dauer | Aufrufe | Fehler | Eingabe | Im Cache | Ausgabe |
+|---|---:|---:|---:|---:|---:|---:|
+| Ruhe und Gehen | 108,333 s | 22 | 2 | 336.862 | 318.560 | 3.779 |
+| Sprint und Sprung, gescheiterter Erstversuch | 145,079 s | 60 | 0 | 691.041 | 656.408 | 5.344 |
+| Fortsetzung ab dem geprüften Gehclip, Aufgaben 2 bis 4 | 336,805 s | 110 | 5 | 1.270.107 | 1.185.630 | 12.928 |
+| Knochenhierarchie und Übertragung, beide Aufgaben | 164,856 s | 32 | 2 | 681.946 | 630.912 | 6.070 |
+
+Beim ersten Sprintauftrag veränderte Sol während mehrerer Rücknahmen die Armbewegung des zuvor geprüften Gehclips. Der Bildvergleich erkannte die Abweichung in Bild 3. Der Fehlversuch blieb erhalten. Ab dem gesicherten Stand nach Aufgabe 1 bestand Sol alle Folgeaufgaben ohne Hinweise. Auch beide Knochenaufträge bestanden. In den Stichproben mit und ohne Skelett sind der Gang der beiden unterschiedlich großen Figuren, das Winken der Pilotin und das Signal der Läuferin gut zu erkennen. Die schnelle Bewegung löst weiterhin Sprungwarnungen aus, sechs beim Sprint, 19 beim Sprung und eine beim Trab des Luchses. Diese Warnungen zählen einzelne Gelenke und können auch beabsichtigte Beschleunigungen betreffen.
+
+Die abschließenden 191 automatisierten Tests und der Formatcheck bestanden. Zwei Tests hatten bei einer streng identischen räumlichen Beugung keine brauchbare Korrektur mehr gefunden. Die [endgültige Prüfung](OPTIMIZE.md) lässt am gewählten Knie oder Ellenbogen bis zu 1/16 Pixel räumliche Abweichung zu und prüft das gerenderte Bild weiterhin pixelgenau. Im Boxvergleich stimmen auch die räumlichen Punkte des Schlagarms an allen vier geschützten Bildern exakt überein.
