@@ -8,10 +8,15 @@ import { Renderer } from "./render.js";
 import { directory, type Store } from "./store.js";
 import { player } from "./player.js";
 
-export function png(img: Raster) {
+export function png(img: Raster, mode: "export" | "preview" = "export") {
   const data = Buffer.alloc(img.data.length * 4);
   for (let i = 0; i < img.data.length; i++) data.writeUInt32LE(img.data[i], i * 4);
-  return PNG.sync.write({ width: img.w, height: img.h, data } as PNG);
+  // Enlarged pixels repeat across rows. Avoid trying five filters per row
+  // on transient previews. Leave existing on-disk export bytes unchanged.
+  return PNG.sync.write(
+    { width: img.w, height: img.h, data } as PNG,
+    mode === "preview" ? { filterType: 0, deflateLevel: 6, deflateStrategy: 0 } : undefined,
+  );
 }
 
 function gifBytes(frames: Raster[], durations: number[]) {
@@ -89,7 +94,7 @@ export function preview(
         }
       }
   });
-  return { image: png(out), scale, cols };
+  return { image: png(out, "preview"), scale, cols };
 }
 
 export function exportClip(store: Store, p: Project, key: string, renderer = new Renderer(store.load)) {

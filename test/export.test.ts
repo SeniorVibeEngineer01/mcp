@@ -8,7 +8,22 @@ import { PNG } from "pngjs";
 import { Store } from "../src/store.js";
 import { animate, newProject } from "../src/model.js";
 import { Renderer } from "../src/render.js";
-import { exportClip, preview } from "../src/export.js";
+import { exportClip, preview, png } from "../src/export.js";
+import { Raster } from "../src/pixels.js";
+
+test("Fast preview PNGs preserve every RGBA pixel and leave export encoding unchanged", () => {
+  const image = new Raster(80, 60);
+  for (let i = 0; i < image.data.length; i++)
+    image.data[i] = [0, 0xff1199ee, 0x80665544, 0xff00cafe][Math.floor(i / 7) % 4];
+  const before = image.data.slice();
+  const encoded = png(image, "preview");
+  const raw = PNG.sync.read(encoded);
+  assert.equal(raw.width, 80);
+  assert.equal(raw.height, 60);
+  raw.data.forEach((v, i) => assert.equal(v, (before[i >>> 2] >>> (8 * (i % 4))) & 255));
+  assert.deepEqual(png(image), PNG.sync.write({ width: image.w, height: image.h, data: raw.data } as PNG));
+  assert.deepEqual(image.data, before);
+});
 
 test("lossless RGBA frames, sheet offsets, GIF timings, onion preview, self-contained player", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pixel-test-"));

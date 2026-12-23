@@ -136,7 +136,7 @@ function diagram(background: Raster, paths: (Point | null)[][]) {
       line(out, color, u - 3, v + 3, u + 3, v - 3);
     }
   });
-  return png(out);
+  return png(out, "preview");
 }
 
 export function motionTrails(r: Renderer, p: Project, key: string, input: Options) {
