@@ -41,9 +41,10 @@ import {
 import { editHelp, penHelp } from "./pixels.js";
 import { pixels, Renderer } from "./render.js";
 import { exportClip, preview } from "./export.js";
-import { rig, targets, ground, bones, keys } from "./model.js";
+import { rig, targets, ground, bones, keys, volumes } from "./model.js";
 import { inspectClip, reviewFrames, Reviews } from "./review.js";
 import { joints } from "./limbs.js";
+import { contacts } from "./collision.js";
 import { capture, compressTargets, insertPoses, insertArticulation, transfer } from "./library.js";
 import { gait, gaitOptions } from "./gait.js";
 import { transition, transitionOptions } from "./transition.js";
@@ -219,6 +220,7 @@ function createServer() {
           "Optional swing [min,max] clockwise from down, flex [min,max] 0 straight to 180 folded. socket names a bone driving the limb root. For 2.5D use z=[root,joint,end] in pixels and depthLimits for out-of-plane tilt and spatial flex.",
         ),
       rest: z.record(name, point).optional(),
+      volumes: volumes.optional(),
       bones: bones
         .optional()
         .describe(
@@ -228,7 +230,9 @@ function createServer() {
     (a) =>
       changed(
         store.change(a.project, (p) => {
-          if (!a.limbs && !a.rest && !a.bones) throw Error("Supply bones, limbs or rest");
+          if (!a.limbs && !a.rest && !a.bones && !a.volumes)
+            throw Error("Supply bones, limbs, volumes or rest");
+          if (a.volumes) p.volumes = a.volumes;
           if (a.limbs) p.rig = { ...p.rig, ...a.limbs };
           if (a.bones) p.bones = { ...p.bones, ...a.bones };
           if (a.rest) {
@@ -282,7 +286,7 @@ function createServer() {
       keys: keys
         .optional()
         .describe(
-          "Activates bone hierarchy and rest limbs. Use integer pixel and degree keys in ascending frame order. bones [frame,local dx,dy,deg], ik [frame,absolute x,y,held deg?], fk [frame,upper deg clockwise from down,positive bend deg,held deg?]. Choose one driver per limb. Optional 2.5D depth={arm:[[frame,rootZ,elbowZ,wristZ],...]}, boneZ={torso:[[frame,z],...]}, positive Z toward camera in pixels. Depth differences shorten segments and sort overlaps. Replaces supplied curves. Locks per leg [{start,end,x}] inclusive, flat footprint x at start, tracks ground through frame zero. No tracks on bound layers.",
+          "Activates bone hierarchy and rest limbs. Ascending frame keys. bones [frame,local dx,dy,deg], turn [frame,yaw,pitch?] rotates shoulders or hips. Choose one driver per limb: ik [frame,absolute x,y,held deg?], fk [frame,upper deg clockwise from down,bend deg,held deg?], or ik3 [frame,absolute x,y,z,held deg?] for automatic spatial bends around rig volumes. +Z toward camera. For planar ik/fk only: depth [frame,rootZ,elbowZ,wristZ] relative to socket. boneZ [frame,z]. Replaces supplied curves. Locks per leg [{start,end,x}] inclusive, flat footprint x at start, tracks ground through frame zero. No tracks on bound layers.",
         ),
       targets: targets.optional(),
       ground: ground.optional(),
@@ -592,12 +596,14 @@ function createServer() {
         throw Error("Frame out of bounds");
       const raw =
         a.region && pixels(new Renderer(store.load).frame(p, a.animation, a.frame, a.layer), a.region);
+      const state = frame === undefined ? undefined : joints(p, a.animation ?? "base", frame);
       return {
         data: {
           ...summary(p),
           palette: p.palette,
           materials: p.materials,
           rig: p.rig,
+          volumes: p.volumes,
           bones: p.bones,
           library: p.poses,
           sheets: p.sheets,
@@ -615,10 +621,10 @@ function createServer() {
                   effects: timeline.effects?.filter(
                     (e) => frame >= (e.start ?? 0) && frame <= (e.end ?? Infinity),
                   ),
-                  joints:
-                    (timeline.targets || timeline.keys) &&
-                    Object.fromEntries(joints(p, a.animation ?? "base", frame).limbs),
-                  bones: timeline.keys && Object.fromEntries(joints(p, a.animation ?? "base", frame).bones),
+                  joints: (timeline.targets || timeline.keys) && Object.fromEntries(state!.limbs),
+                  bones: timeline.keys && Object.fromEntries(state!.bones),
+                  volumes: state!.volumes.length ? state!.volumes : undefined,
+                  collisions: state!.volumes.length || timeline.keys?.ik3 ? contacts(p, state!) : undefined,
                   poses: Object.fromEntries(
                     Object.entries(timeline.tracks).map(([k, t]) => [k, t[frame % t.length]]),
                   ),
@@ -636,7 +642,7 @@ function createServer() {
 
   tool(
     "preview",
-    "PNG contact sheets. Use animations for up to four clips in ONE call, or animation for one. Up to 16 frames. skeleton overlays rig (violet bones, white roots, pink joints, green ends, yellow locked feet, red unreachable or limited), onion shows neighboring silhouettes. Use layer or region to zoom in.",
+    "PNG contact sheets. Use animations for up to four clips in ONE call, or animation for one. Up to 16 frames. skeleton overlays rig (violet bones, white roots, pink joints, green ends, yellow locked feet, cyan body volumes, red collisions or missed limits), onion shows neighboring silhouettes. Use layer or region to zoom in.",
     {
       project: id,
       ...selection,
@@ -697,7 +703,7 @@ function createServer() {
   );
   tool(
     "analyze",
-    "Check scene actors for foot slips, missed locks and changes on loop reset. Report empty, clipped, duplicates, jumps, single-frame colors. Check unreachable, detached, grip, contacts, below, slip, airborne, limited (limb angles), boneLimits and lockMiss. Review abrupt (>90 degree segment turn since previous frame, including loop), folded (tip within 20% of reach from root) and occluded (<25% of glove or shoe visible; overlap may be intended). motion.suggestions are optional fixes for reach and sudden turns. Update the full keys.ik curve or targets array via animate and recheck. Up to four clips.",
+    "Check scene actors for foot slips, missed locks and loop resets. Report empty, clipped, duplicate frames, jumps and flicker. Review unreachable, detached, grip, contacts, below, slip, airborne, limited, boneLimits, lockMiss, abrupt (>90 degrees), folded, occluded (<25% of glove/shoe visible). motion.spatial identifies collisions including between frames and unusual joint steps. visibilityPops flags sudden reveals. Review intended impacts and occlusions visually. Adjust ik3 targets or pole for spatial limbs. Up to four clips.",
     { project: id, ...selection },
     (a) => {
       const p = store.load(a.project),
@@ -728,7 +734,15 @@ function createServer() {
         const hidden = Object.values(arms?.handCoveredBy ?? {}).flatMap((by) =>
           Object.values(by).map((indices) => indices[0]),
         );
-        const sceneFocus = inspection.data?.scene?.flatMap((actor) => actor.arms?.focus ?? []) ?? [];
+        const sceneFocus =
+          inspection.data?.scene?.flatMap((actor) => [
+            ...(actor.spatial?.focus ?? []),
+            ...(actor.arms?.focus ?? []),
+          ]) ?? [];
+        const jumpFocus = inspection.data?.motion?.spatial?.focus ?? [];
+        const pops = Object.values(inspection.data?.motion?.limbs ?? {}).flatMap(
+          (l) => l.visibilityPops?.slice(0, 1) ?? [],
+        );
         const depthFocus = Object.values(inspection.data?.motion?.limbs ?? {}).flatMap((l) =>
           l.depth
             ? [l.depthConflict?.[0], l.depthClamped?.[0], l.projectionAdjusted?.[0]].filter(
@@ -737,7 +751,14 @@ function createServer() {
             : [],
         );
         const frames = reviewFrames(key, timeline, [
-          ...new Set([...depthFocus, ...(arms?.focus ?? []), ...sceneFocus, ...hidden]),
+          ...new Set([
+            ...jumpFocus,
+            ...pops,
+            ...depthFocus,
+            ...(arms?.focus ?? []),
+            ...sceneFocus,
+            ...hidden,
+          ]),
         ]);
         const sheets = inspection.signatures.skeleton ? [false, true] : [false];
         for (const skeleton of sheets)

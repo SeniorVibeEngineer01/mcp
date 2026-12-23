@@ -2,6 +2,7 @@ import { clip, type Actor, type Animation, type Project } from "./model.js";
 import { activeLimbs, joints, soleOffset, solve, tipPixels, type Anchors, type JointPose } from "./limbs.js";
 import { footContact } from "./motion.js";
 import { armReview } from "./arm-review.js";
+import { spatialReview } from "./spatial-review.js";
 import type { Renderer } from "./render.js";
 
 function atTime(ms: number, timings: number[]) {
@@ -179,12 +180,16 @@ export function sceneAnalysis(renderer: Renderer, p: Project, key: string) {
     const play = renderer.playback(a, actor);
     const { samples, sprite, ground, legs, continued, fit, cycles } = play;
     const active = activeLimbs(sprite, clip(sprite, actor.animation));
+    const states = active.size
+      ? samples.map(({ frame, anchors }) => joints(sprite, actor.animation, frame, anchors))
+      : [];
+    const spatial = states.length ? spatialReview(sprite, states, a.durations).detail : undefined;
     const arms = [...active].some((k) => sprite.rig?.[k].kind === "arm")
       ? armReview(
           renderer,
           sprite,
           actor.animation,
-          samples.map(({ frame, anchors }) => joints(sprite, actor.animation, frame, anchors).limbs),
+          states.map((state) => state.limbs),
           samples,
         ).report
       : undefined;
@@ -225,6 +230,7 @@ export function sceneAnalysis(renderer: Renderer, p: Project, key: string) {
       index,
       project: actor.project,
       animation: actor.animation,
+      ...(spatial ? { spatial } : {}),
       ...(arms
         ? { arms: { scope: "Self-occlusion within this actor, indexed by scene frame", ...arms } }
         : {}),

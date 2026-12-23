@@ -39,6 +39,7 @@ export type JointPose = {
   hand?: { name: string; angle: number };
   projection?: { upper: number; lower: number; adjusted?: boolean };
   depth?: DepthState & { flex: number };
+  drawnZ?: [number, number, number];
   space?: SpatialPose;
 };
 export function track(a: Animation, name: string, frame: number) {
@@ -348,6 +349,10 @@ function resolveJoints(
         if (lock) joint.locked = lock;
       }
       if (root !== socketRoot) joint.socketRoot = socketRoot;
+      if (joint.depth && layer.z) {
+        const [u, v, w] = joint.depth.z;
+        joint.drawnZ = [u + layer.z, v + layer.z, w + layer.z];
+      }
       if (chain !== def && !joint.projection) joint.projection = { upper, lower };
       if (def.hand || control?.hand) joint.hand = handPose(def, joint, control);
       if (foot) joint.foot = foot;
@@ -374,12 +379,13 @@ export function joints(p: Project, animation: string, frame: number, anchors?: A
     p.bones,
     p.volumes,
     p.animations.base.targets,
-    p.layers.map((l) => [l.name, l.pivot, l.visible, l.onlyIn]),
+    p.layers.map((l) => [l.name, l.pivot, l.visible, l.onlyIn, l.z]),
     a.durations,
     a.layerSources,
     a.targets,
     a.tracks,
     a.articulation,
+    a.posePlan,
     a.ground,
     a.keys,
   ]);

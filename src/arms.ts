@@ -77,6 +77,7 @@ function checkVariant(p: Project, next: Project, key: string, before: Analysis, 
   const extraHands: Record<string, number[]> = {};
   for (const [k, row] of Object.entries(after.limbs)) {
     const base = before.limbs[k];
+    if (row.collisions?.some((i) => !base.collisions?.includes(i))) blocked.add(k + ".collisions");
     for (const field of ["unreachable", "limited", "detached", "grip", "folded", "abrupt"] as const)
       if (row[field].some((i) => !base[field].includes(i))) blocked.add(k + "." + field);
     const hidden = row.occluded.filter((i) => !base.occluded.includes(i));

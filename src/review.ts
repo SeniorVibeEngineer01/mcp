@@ -12,7 +12,12 @@ export type Check = keyof Evidence;
 
 export function reviewFrames(key: string, a: Animation, focus: number[] = []) {
   const n = a.durations.length;
-  const depthPaths = [...Object.values(a.keys?.depth ?? {}), ...Object.values(a.keys?.boneZ ?? {})];
+  const depthPaths = [
+    ...Object.values(a.keys?.depth ?? {}),
+    ...Object.values(a.keys?.boneZ ?? {}),
+    ...Object.values(a.keys?.turn ?? {}),
+    ...Object.values(a.keys?.ik3 ?? {}).map((path) => path.map((row) => row.slice(0, 4))),
+  ];
   if ((!focus.length && !a.effects?.length && !a.action && !a.articulation && !depthPaths.length) || n <= 16)
     return previewFrames(key, n).frames;
   // Keep the seam and the start of even a single-frame effect in the contact sheet.

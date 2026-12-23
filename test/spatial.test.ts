@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { animate, newProject, validate, projectSchema, type Project, type Keys } from "../src/model.js";
 import { joints } from "../src/limbs.js";
 import { axes, rotate, length, sub, type Vec } from "../src/space.js";
-import { bodyVolumes, contacts, pair, points } from "../src/collision.js";
+import { contacts, pair, points } from "../src/collision.js";
+import { motion } from "../src/motion.js";
+import { sceneAnalysis } from "../src/scene.js";
 import { Renderer } from "../src/render.js";
 
 function puppet() {
@@ -130,6 +132,105 @@ test("A crossing bends around a torso on the same side both ways and keeps the o
   for (const i of [6, 4, 0, 9, 13, 7]) assert.deepEqual(arm(q, i), arm(p, i));
   p.volumes.chest.exclude = ["arm"];
   assert.deepEqual(arm(p, 4).end, [23, 16]);
+});
+
+test("A two-frame crossing reports swept collisions, including frame zero, even when both endpoint poses are clean", () => {
+  const p = puppet();
+  p.volumes = { chest: { a: [23, 16, 0], radius: 2 } };
+  animate(p, "hit", {
+    durations: [60, 80],
+    keys: {
+      ik3: {
+        arm: [
+          [0, 23, 16, -7],
+          [1, 23, 16, 7],
+        ],
+      },
+    },
+  });
+  const r = new Renderer(() => p);
+  for (const i of [0, 1]) assert.equal(contacts(p, state(p, i)).length, 0);
+  const m = motion(r, p, "hit")!;
+  assert.deepEqual(m.limbs.arm.collisions, [0, 1]);
+  assert.ok(m.spatial!.collisions.worst.every((h) => h.swept));
+  assert.deepEqual(m.limbs.arm.jumps, [0, 1]);
+  const scene = newProject({ id: "scene", width: 48, height: 48, palette: {} });
+  animate(scene, "show", {
+    durations: [60, 80],
+    actors: [{ project: "test", animation: "hit", x: 0, y: 0, flip: true }],
+  });
+  const audit = sceneAnalysis(r, scene, "show")![0].spatial!;
+  assert.equal(audit.collisions.count, m.spatial!.collisions.count);
+  assert.deepEqual(audit.jumps, m.spatial!.jumps);
+});
+
+test("Limb self-collision uses depth. An absolute target inside a body volume remains inspectable", () => {
+  const p = puppet();
+  p.layers.push({ name: "other", ops: [] });
+  p.rig!.other = { ...p.rig!.arm, root: [30, 16] };
+  animate(p, "hit", { keys: { ik3: { arm: [[0, 24, 16, 0]], other: [[0, 24, 16, 0]] } } });
+  assert.ok(contacts(p, state(p)).some((h) => h.otherPart === "lower"));
+  p.rig!.other.collisionRadius = 0;
+  assert.deepEqual(contacts(p, state(p)), []);
+  p.volumes = { head: { a: [24, 16, 0], radius: 2 } };
+  const pose = arm(p);
+  assert.deepEqual(pose.end, [24, 16]);
+  assert.ok(contacts(p, state(p)).some((h) => h.other === "head" && h.part === "lower"));
+  p.volumes.head.a[2] = 30;
+  assert.deepEqual(contacts(p, state(p)), []);
+});
+
+test("A sudden elbow step below 90 degrees is marked while pure torso translation is ignored", () => {
+  const p = puppet(),
+    r = new Renderer(() => p);
+  animate(p, "hit", {
+    keys: {
+      interpolation: "step",
+      fk: {
+        arm: [
+          [0, 0, 45],
+          [3, 55, 45],
+          [4, 0, 45],
+        ],
+      },
+    },
+  });
+  const m = motion(r, p, "hit")!;
+  assert.deepEqual(m.limbs.arm.abrupt, []);
+  assert.deepEqual(m.limbs.arm.jumps, [3, 4]);
+  assert.ok(m.spatial!.jumps.worst.some((j) => j.point === "joint" && j.ms === 60));
+  animate(p, "hit", {
+    keys: {
+      fk: { arm: [[0, 0, 45]] },
+      bones: {
+        chest: [
+          [0, 0, 0, 0],
+          [4, 12, 0, 0],
+        ],
+      },
+    },
+  });
+  assert.equal(motion(r, p, "hit")!.limbs.arm.jumps, undefined);
+});
+
+test("Rendered layer bias is separate from the spatial target, and sudden hand visibility changes are flagged", () => {
+  const p = puppet(),
+    r = new Renderer(() => p);
+  p.layers[1].z = -3;
+  animate(p, "hit", {
+    keys: {
+      interpolation: "step",
+      ik3: {
+        arm: [
+          [0, 27, 17, 2],
+          [4, 27, 17, 6],
+        ],
+      },
+    },
+  });
+  assert.equal(arm(p).drawnZ![2], -1);
+  assert.equal(arm(p).depth!.z[2], 2);
+  assert.deepEqual(motion(r, p, "hit")!.limbs.arm.visibilityPops, [0, 4]);
 });
 
 test("Explicit unreachable goals and illegal or conflicting channels are reported", () => {

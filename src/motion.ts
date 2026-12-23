@@ -8,6 +8,8 @@ import { footPixels, tipRadius } from "./feet.js";
 import { articulationAt, handPixels } from "./hands.js";
 import { armReview } from "./arm-review.js";
 import { planarRange } from "./depth.js";
+import { spatialReview } from "./spatial-review.js";
+import { contacts } from "./collision.js";
 
 export function skeleton(img: Raster, p: Project, key: string, i: number, anchors?: Anchors) {
   const a = clip(p, key),
@@ -15,6 +17,30 @@ export function skeleton(img: Raster, p: Project, key: string, i: number, anchor
   const bone = rgba("b69aff"),
     white = rgba("ffffff"),
     red = rgba("ff3030");
+  const hits = contacts(p, state);
+  for (const v of state.volumes) {
+    const color = hits.some((hit) => !hit.otherPart && hit.other === v.name) ? red : rgba("37dfda");
+    const [x, y] = v.a,
+      dx = v.b[0] - x,
+      dy = v.b[1] - y;
+    const den = dx * dx + dy * dy,
+      r = v.radius;
+    // The projected outline is the set of pixels at radius r from
+    // the projected centerline, including both round end caps.
+    for (
+      let py = Math.max(0, Math.floor(Math.min(y, v.b[1]) - r));
+      py <= Math.min(img.h - 1, Math.ceil(Math.max(y, v.b[1]) + r));
+      py++
+    )
+      for (
+        let px = Math.max(0, Math.floor(Math.min(x, v.b[0]) - r));
+        px <= Math.min(img.w - 1, Math.ceil(Math.max(x, v.b[0]) + r));
+        px++
+      ) {
+        const t = den ? Math.max(0, Math.min(1, ((px - x) * dx + (py - y) * dy) / den)) : 0;
+        if (Math.abs(Math.hypot(px - x - dx * t, py - y - dy * t) - r) <= 0.55) img.set(px, py, color);
+      }
+  }
   if (a.ground) line(img, rgba("91af97"), 0, a.ground.y, img.w - 1, a.ground.y);
   for (const [k, b] of state.bones) {
     const parent = p.bones![k].parent;
@@ -25,7 +51,9 @@ export function skeleton(img: Raster, p: Project, key: string, i: number, anchor
       const def = p.rig![k],
         anchor = def.socket ? state.bones.get(def.socket) : state.layers.get(def.parent);
       if (anchor) line(img, bone, ...rounded(anchor.origin), ...pose.root);
-      const c = rgba(def.kind === "leg" ? "69cbff" : "ffba49");
+      const c = hits.some((hit) => hit.limb === k || (hit.otherPart && hit.other === k))
+        ? red
+        : rgba(def.kind === "leg" ? "69cbff" : "ffba49");
       line(img, c, ...pose.root, ...pose.joint);
       line(img, c, ...pose.joint, ...pose.end);
       if (pose.foot) {
@@ -185,6 +213,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
   if (p.materials && a.lights) p = { ...p, materials: undefined };
   const states = a.durations.map((_, i) => joints(p, key, i));
   const poses = states.map((s) => s.limbs);
+  const spatial = spatialReview(p, states, a.durations);
   const boneLimits: Record<string, number[]> = {};
   states.forEach((s, i) => {
     for (const [k, b] of s.bones) if (b.limited) (boneLimits[k] ??= []).push(i);
@@ -203,6 +232,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
     const reachDown = Math.max(tipRadius(def), ...flat.map((c) => c.y));
     const reachSide = Math.max(tipRadius(def), ...flat.map((c) => Math.abs(c.x)));
     const projectionAdjusted: number[] = [];
+    const visibility: (number | undefined)[] = new Array(poses.length);
     const depthClamped: number[] = [],
       depthConflict: number[] = [];
     const unreachable: number[] = [],
@@ -244,6 +274,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
         if (owner === id) visible++;
         else covering.add(owner);
       }
+      if (tip.length >= 4 && drawn) visibility[i] = visible / (hand ? tip.length : drawn);
       if (visible * 4 < (hand ? tip.length : drawn)) {
         occluded.push(i);
         if (def.kind === "arm") {
@@ -312,7 +343,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
     const depth = depthRanges(path);
     const floor = def.kind === "leg" && a.ground ? a.ground.y : p.height;
     for (const i of new Set([...unreachable, ...folded, ...abrupt])) {
-      if (armsOnly || suggestions.length >= 8) break;
+      if (armsOnly || suggestions.length >= 8 || a.keys?.ik3?.[k]) break;
       const current = path[i];
       if (!current || current.fk || current.locked) continue;
       const target = targets?.[i % targets.length] ?? [
@@ -340,9 +371,15 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
         target: [...(best.requested ?? best.end), ...target.slice(2)],
       });
     }
+    const pops = visibility.flatMap((v, i) => {
+      const before = visibility.at(i - 1);
+      return v !== undefined && before !== undefined && Math.abs(v - before) >= 0.7 ? [i] : [];
+    });
     return [
       k,
       {
+        ...spatial.forLimb(k),
+        ...(pops.length ? { visibilityPops: pops } : {}),
         unreachable,
         detached,
         grip,
@@ -364,6 +401,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
   });
   return {
     limbs: Object.fromEntries(result),
+    ...(spatial.detail ? { spatial: spatial.detail } : {}),
     arms: arms && { ...arms, handCoveredBy },
     boneLimits: a.keys ? boneLimits : undefined,
     suggestions: suggestions.length ? suggestions : undefined,
