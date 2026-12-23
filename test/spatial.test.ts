@@ -137,6 +137,28 @@ test("A crossing bends around a torso on the same side both ways and keeps the o
   assert.deepEqual(arm(p, 4).end, [23, 16]);
 });
 
+test("A held spatial target can turn in place at a contact without unwanted wrist jumps", () => {
+  const p = puppet();
+  p.volumes = { chest: { a: [24, 16, 0], radius: 2 } };
+  animate(p, "hit", {
+    keys: {
+      ik3: {
+        arm: [
+          [0, 24, 16, 0, 0],
+          [4, 24, 16, 0, 60],
+        ],
+      },
+    },
+  });
+  for (let i = 0; i < 8; i++) {
+    assert.deepEqual(arm(p, i).end, [24, 16]);
+    assert.equal(arm(p, i).space!.avoided, undefined);
+    assert.ok(contacts(p, state(p, i)).some((c) => c.other === "chest"));
+  }
+  assert.equal(arm(p, 2).angle, 30);
+  assert.equal(arm(p, 6).angle, 30);
+});
+
 test("A two-frame crossing reports swept collisions, including frame zero, even when both endpoint poses are clean", () => {
   const p = puppet();
   p.volumes = { chest: { a: [23, 16, 0], radius: 2 } };

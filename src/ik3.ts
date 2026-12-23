@@ -46,7 +46,11 @@ export function target3(a: Animation, k: string, i: number) {
   if (curve.length > 1 && a.keys?.interpolation !== "step" && !curve.some((v) => v[0] === i)) {
     const after = curve.findIndex((v) => v[0] > i);
     const position = (row: number[]): Vec => [row[1], row[2], row[3]];
-    path = [position(curve.at(after < 0 ? -1 : after - 1)!), position(curve[Math.max(after, 0)])];
+    const from = position(curve.at(after < 0 ? -1 : after - 1)!);
+    const to = position(curve[Math.max(after, 0)]);
+    // Repeated wrist coordinates specify a hold, even if the grip angle changes.
+    // Report contact during the hold instead of kicking the wrist out and back.
+    if (length(sub(from, to)) > 1e-8) path = [from, to];
   }
   return { target: [x, y, z] as Vec, angle, path };
 }
