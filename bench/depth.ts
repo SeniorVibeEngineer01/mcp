@@ -10,7 +10,14 @@ export const depthPrompt =
 export const depthTechnical =
   " Technischer Test. Verwende für den Schlag keys.depth und räumliche Gelenkgrenzen im Rig.";
 
-export function verifyDepth(store: Store, log: Parameters<typeof verifiedExports>[1], technical: boolean) {
+export const spatialTechnical =
+  " Technischer Test. Verwende für den Schlag räumliche IK (keys.ik3), Körpervolumen und räumliche Drehungen von Schultergürtel und Hüfte (keys.turn). Prüfe auf Selbstkollision und Gelenksprünge.";
+export function verifyDepth(
+  store: Store,
+  log: Parameters<typeof verifiedExports>[1],
+  technical: boolean,
+  spatial = false,
+) {
   const reports = verifiedExports(store, log).map(({ project, animation, p, a, r }) => {
     const stats = inspectClip(r, p, animation).data!;
     const index = (name: string) => p.layers.findIndex((l) => l.name === name) + 1;
@@ -48,7 +55,23 @@ export function verifyDepth(store: Store, log: Parameters<typeof verifiedExports
         const shortened = samples.some((s) => s.tilt && Math.abs(s.tilt[1]) > 1 && s.lower < s.length - 0.5);
         const keyed = (a.keys?.depth?.[name]?.length ?? 0) > 1;
         const limits = !!(def.depthLimits?.upper || def.depthLimits?.lower || def.depthLimits?.flex);
-        return { name, keyed, limits, crossing, shortened, samples, analysis: stats.motion?.limbs[name] };
+        const ik3 = (a.keys?.ik3?.[name]?.length ?? 0) > 1;
+        const turns = Object.entries(a.keys?.turn ?? {})
+          .filter(([, path]) => path.some(([, yaw, pitch]) => yaw || pitch))
+          .map(([k]) => k);
+        const volumes = Object.keys(p.volumes ?? {}).filter((v) => !p.volumes![v].exclude?.includes(name));
+        return {
+          name,
+          keyed,
+          limits,
+          crossing,
+          shortened,
+          ik3,
+          turns,
+          volumes,
+          samples,
+          analysis: stats.motion?.limbs[name],
+        };
       });
     return {
       project,
@@ -57,18 +80,29 @@ export function verifyDepth(store: Store, log: Parameters<typeof verifiedExports
       size: [p.width, p.height],
       clipped: stats.clipped,
       empty: stats.empty,
+      diagnostics: stats.motion?.spatial,
       arms,
     };
   });
   const clips = reports.filter((c) => c.frames > 1 && c.size.every((n) => n === 48));
   check.ok(clips.length, "No animated 48x48 export");
   const arms = clips.flatMap((c) => c.arms);
-  const checks = {
-    depth: arms.some((a) => a.keyed),
-    spatialLimits: arms.some((a) => a.limits),
-    foreshortening: arms.some((a) => a.shortened),
-    switchesOcclusion: arms.some((a) => a.crossing),
-    sameArm: arms.some((a) => a.keyed && a.limits && a.shortened && a.crossing),
-  };
-  return { technical, reports, checks };
+  const checks = spatial
+    ? {
+        spatialArm: arms.some((a) => a.ik3 && a.shortened && a.crossing),
+        bodyVolumes: arms.some((a) => a.ik3 && a.volumes.length > 0),
+        turns: arms.some((a) => a.ik3 && a.turns.length >= 2),
+        clearPath: arms.some(
+          (a) =>
+            a.ik3 && a.volumes.length && !a.analysis?.collisions?.length && !a.analysis?.unreachable.length,
+        ),
+      }
+    : {
+        depth: arms.some((a) => a.keyed),
+        spatialLimits: arms.some((a) => a.limits),
+        foreshortening: arms.some((a) => a.shortened),
+        switchesOcclusion: arms.some((a) => a.crossing),
+        sameArm: arms.some((a) => a.keyed && a.limits && a.shortened && a.crossing),
+      };
+  return { technical, spatial, reports, checks };
 }

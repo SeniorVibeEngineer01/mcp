@@ -16,10 +16,12 @@ import { boneTasks, boneInstructions, verifyBones } from "./bones.js";
 import { musicPrompt, verifyMusic } from "./music.js";
 import { effectsPrompt, verifyEffects } from "./effects.js";
 import { atelierPrompt, atelierTechnical, verifyAtelier } from "./atelier.js";
-import { depthPrompt, depthTechnical, verifyDepth } from "./depth.js";
-const depthSuite = process.argv.includes("--depth") || process.argv.includes("--depth-auto");
+import { depthPrompt, depthTechnical, spatialTechnical, verifyDepth } from "./depth.js";
+const spatialSuite = process.argv.includes("--spatial");
+const depthSuite = spatialSuite || process.argv.includes("--depth") || process.argv.includes("--depth-auto");
 const atelierSuite = process.argv.includes("--atelier") || process.argv.includes("--atelier-auto");
-const guided = process.argv.includes("--atelier-auto") || process.argv.includes("--depth-auto");
+const guided =
+  spatialSuite || process.argv.includes("--atelier-auto") || process.argv.includes("--depth-auto");
 const limbSuite = process.argv.includes("--limbs");
 const boneSuite = process.argv.includes("--bones");
 const musicSuite = process.argv.includes("--music");
@@ -44,6 +46,7 @@ const [runName, sourceRun] = process.argv
         "--atelier-auto",
         "--depth",
         "--depth-auto",
+        "--spatial",
       ].includes(s),
   );
 if (oneShot && sourceRun) throw Error("One-shot tests always start with an empty store");
@@ -309,6 +312,7 @@ json(join(dir, "run.json"), {
   effectsSuite,
   atelierSuite,
   depthSuite,
+  spatialSuite,
   guided,
   automatic,
   resumedFrom: sourceRun,
@@ -316,7 +320,7 @@ json(join(dir, "run.json"), {
 });
 if (oneShot) {
   const prompt = depthSuite
-    ? depthPrompt + (guided ? depthTechnical : "")
+    ? depthPrompt + (spatialSuite ? spatialTechnical : guided ? depthTechnical : "")
     : atelierSuite
       ? atelierPrompt + (guided ? atelierTechnical : "")
       : effectsSuite
@@ -335,7 +339,7 @@ if (oneShot) {
   json(join(dir, "metrics.json"), { model, effort, elapsedMs, serverMs, ...result });
   check.ok(result.cliToolEvents > 0, "No MCP calls");
   const report = depthSuite
-    ? verifyDepth(store, log, guided)
+    ? verifyDepth(store, log, guided, spatialSuite)
     : atelierSuite
       ? verifyAtelier(store, log, guided)
       : effectsSuite
