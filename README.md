@@ -18,10 +18,12 @@ Codex lädt die [MCP-Konfiguration](.codex/config.toml), wenn du dem Projekt ver
 
 > Nutze music. Komponiere warmen Pixel-Folk für den 14-Sekunden-Clip von FarmingGame. Lass Platz für den Sprecher und exportiere die Einzelspuren.
 
-Die Projekte und Exporte liegen unter `artwork/`, `sounds/` und `soundtracks/`. Öffne die jeweilige `index.html` für die Offline-Vorschau.
+Die Projekte und Exporte liegen unter `artwork/`, `sounds/` und `soundtracks/`. Öffne die jeweilige `index.html` für die Offline-Vorschau. Geprüfte Pixel-Art-Exporte werden automatisch [geschützt](CHECKPOINTS.md).
 
 ## Tests
 
 `npm test` prüft alle Server lokal. `npm run test:codex -- <laufname>` startet einen Grafiktest mit Sol 6.2 Medium und verbraucht Modellkontingent. Ergänze `--atelier` für Figuren, `--music` für Musik oder `--effects` für Bild und Ton. Verwende einen neuen Laufnamen.
 
 [Figuren und Animation](ATELIER.md) · [2D-Skelette](BONES.md) · [Bewegungssuche mit optionalem Rust-Kern](OPTIMIZE.md) · [Testbericht](TESTBERICHT.md)
+
+[Sammelabfragen](BATCH.md) · [Kamera und Parallaxe](CAMERA.md) · [Figurenphysik](PHYSICS.md) · [Speicherstände](CHECKPOINTS.md)
