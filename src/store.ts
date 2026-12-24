@@ -68,7 +68,8 @@ export class Store {
     const target = this.file(p.id);
     const content = JSON.stringify(p, null, 2) + "\n";
     if (Buffer.byteLength(content) > 2_000_000) throw Error("Maximum project size 2 MB");
-    validate(projectSchema.parse(p), this.load);
+    const parsed = projectSchema.parse(p);
+    validate(parsed, this.load);
     if (create) {
       if (existsSync(target)) throw Error("Project exists, use inspect or edit");
       writeFileSync(target, content, { flag: "wx" });
@@ -77,7 +78,9 @@ export class Store {
     // A write never exposes a partially updated project. History survives restarts.
     if (!undo) {
       const prev = this.load(p.id);
-      if (JSON.stringify(prev) === JSON.stringify(p)) return;
+      // load() uses schema field order. Compare in that same order so retrying
+      // an unchanged clip (e.g. subpixel before/after durations) consumes no undo slot.
+      if (JSON.stringify(prev) === JSON.stringify(parsed)) return;
       const { dir, files } = this.history(p.id);
       const next = files.length ? Number(files.at(-1)!.slice(-15, -5)) + 1 : 1;
       writeFileSync(join(dir, String(next).padStart(10, "0") + ".json"), JSON.stringify(prev), {
