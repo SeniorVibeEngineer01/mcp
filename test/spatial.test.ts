@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { animate, newProject, validate, projectSchema, type Project, type Keys } from "../src/model.js";
 import { joints } from "../src/limbs.js";
 import { axes, rotate, length, sub, type Vec } from "../src/space.js";
-import { contacts, pair, points } from "../src/collision.js";
+import { contacts, pair, points, type BodyState } from "../src/collision.js";
 import { motion } from "../src/motion.js";
 import { sceneAnalysis } from "../src/scene.js";
 import { capture, transfer } from "../src/library.js";
@@ -93,6 +93,45 @@ test("Shoulder and hip turn in local axes, passing pitch and yaw to attachments 
   close(at[2], 2);
   animate(p, "hit", { keys: { turn: { chest: [], hips: [[0, 0, 30]] } } });
   close(state(p).bones.get("chest")!.z!, -7);
+});
+
+test("A fast forearm crosses a thin pin even when contact falls between sample times", () => {
+  const p = puppet();
+  p.rig!.arm.collisionRadius = 0.25;
+  const state = (x: number, pin: number, from: number, to: number): BodyState => ({
+    limbs: new Map([["arm", { root: [x, 4], joint: [x, 12], end: [x, 20], angle: 0, miss: 0 }]]),
+    volumes: [{ name: "pin", a: [pin, 16, from], b: [pin, 16, to], radius: 0.1 }],
+  });
+  // The axis at y=16 must cross x=26.5 during a slide from 10 to 42.
+  // Neither the elbow nor the wrist comes within four pixels of the pin.
+  for (const [from, to] of [
+    [0, 0],
+    [-2, 2],
+  ]) {
+    for (const drift of [0, -7, 11]) {
+      const start = state(10, 26.5, from, to);
+      const end = state(42 + drift, 26.5 + drift, from, to);
+      assert.deepEqual(contacts(p, start), []);
+      assert.deepEqual(contacts(p, end), []);
+      for (const [a, b] of [
+        [start, end],
+        [end, start],
+      ]) {
+        const hits = contacts(p, b, a);
+        assert.deepEqual(
+          hits.map((h) => [h.part, h.swept]),
+          [["lower", true]],
+          "missed forearm crossing",
+        );
+        close(hits[0].penetration, 0.35, 0.011);
+      }
+    }
+  }
+  // A parallel path just beyond the sum of radii and a co-moving pin must stay clear.
+  assert.deepEqual(contacts(p, state(42, 26.5, 0.36, 2), state(10, 26.5, 0.36, 2)), []);
+  assert.deepEqual(contacts(p, state(42, 58.5, 0, 0), state(10, 26.5, 0, 0)), []);
+  // A slow, shallow graze at x=10.25 is still a hit. It lasts less than a tenth of the frame.
+  assert.equal(contacts(p, state(11, 10.25, 0.347, 2), state(10, 10.25, 0.347, 2))[0]?.swept, true);
 });
 
 test("Capsule pairs handle skew, parallel and degenerate segments", () => {

@@ -92,6 +92,31 @@ export type Contact = {
   swept?: boolean;
 };
 export type BodyState = { limbs: Map<string, JointPose | null>; volumes: Capsule[] };
+
+// For two translating segments squared distance is convex in time. Its derivative
+// has the sign of the closest-point gap dotted with the relative velocity.
+// Find the minimum even if the entire contact fits between two sample times.
+function slideTime(arm: Capsule, body: Capsule, velocity: Vec) {
+  let lo = 0,
+    hi = 1;
+  for (let i = 0; i < 32; i++) {
+    const t = (lo + hi) / 2;
+    const offset = mul(velocity, t);
+    const [x, y] = pair(add(arm.a, offset), add(arm.b, offset), body.a, body.b);
+    const gap = sub(x, y);
+    const slope = dot(gap, velocity);
+    // The projected gap is a lower bound throughout the remaining interval.
+    if (
+      slope === 0 ||
+      dot(gap, gap) - (Math.abs(slope) * (hi - lo)) / 2 >= (arm.radius + body.radius) * length(gap)
+    )
+      return t;
+    if (slope > 0) hi = t;
+    else lo = t;
+  }
+  return (lo + hi) / 2;
+}
+
 export function contacts(p: Project, state: BodyState, prev?: BodyState): Contact[] {
   const out: Contact[] = [];
   // Check authored volumes for every driver. Limb-to-limb checks are
@@ -127,9 +152,15 @@ export function contacts(p: Project, state: BodyState, prev?: BodyState): Contac
             b: mix(a.b, b.b, t),
           });
           if (step > 1e-6) {
-            if (length(sub(sub(o.a, obstacle.a), sub(o.b, obstacle.b))) < 1e-6) {
-              const [x, y] = pair(add(before.b, sub(o.a, obstacle.a)), s.b, o.a, o.b);
+            const bodyMove = sub(o.a, obstacle.a);
+            if (length(sub(bodyMove, sub(o.b, obstacle.b))) < 1e-6) {
+              const [x, y] = pair(add(before.b, bodyMove), s.b, o.a, o.b);
               hit = Math.max(hit, s.radius + o.radius - length(sub(x, y)));
+              const armMove = sub(s.a, before.a);
+              if (length(sub(armMove, sub(s.b, before.b))) < 1e-6) {
+                const t = slideTime(before, obstacle, sub(armMove, bodyMove));
+                hit = Math.max(hit, test(at(before, s, t), at(obstacle, o, t)));
+              }
             }
             for (let u = 1; u < n; u++)
               hit = Math.max(hit, test(at(before, s, u / n), at(obstacle, o, u / n)));
