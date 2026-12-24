@@ -62,9 +62,11 @@ export function inspectClip(r: Renderer, p: Project, key: string, includeAnalysi
   const a = clip(p, key);
   const pixels = createHash("sha256").update(JSON.stringify([p.width, p.height, a.durations]));
   const guides = r.hasSkeleton(p, key) ? createHash("sha256") : undefined;
+  const clipping: number[] = [];
   const frames: Raster[] = [];
   for (let i = 0; i < a.durations.length; i++) {
     const f = r.frame(p, key, i);
+    clipping.push(f.clipped);
     pixels.update(Buffer.from(f.data.buffer, f.data.byteOffset, f.data.byteLength));
     if (guides) {
       const overlay = r.overlay(new Raster(p.width, p.height), p, key, i);
@@ -85,7 +87,11 @@ export function inspectClip(r: Renderer, p: Project, key: string, includeAnalysi
   if (guides) signatures.skeleton = preview + guides.digest("hex");
   if (data)
     signatures.analysis = createHash("sha256").update(preview).update(JSON.stringify(data)).digest("hex");
-  return { id: p.id + "/" + key, signatures, data };
+  // Keep the durable protection independent of changes to advisory analysis heuristics.
+  const integrity = createHash("sha256")
+    .update(JSON.stringify([preview, signatures.skeleton, clipping]))
+    .digest("hex");
+  return { id: p.id + "/" + key, signatures, data, integrity };
 }
 
 type Inspection = ReturnType<typeof inspectClip>;
