@@ -7,7 +7,7 @@ import { sheets, resolveViews } from "./views.js";
 import { lights, materials, validateLights, validateMaterials } from "./lighting.js";
 import { validateArticulation, validateHands } from "./hands.js";
 import { camera, validateCamera } from "./camera.js";
-import { body, validatePhysics } from "./physics.js";
+import { body, simulate } from "./physics.js";
 
 import { name, id, coord, size, point, palette, commands, index } from "./fields.js";
 export { name, id, coord, size, point, palette, commands, index };
@@ -925,6 +925,7 @@ export function validate(p: Project, load: (id: string) => Project) {
         last = i;
       }
     }
-    if (a.actors?.some((actor) => actor.body)) validatePhysics(a, load);
+    // Timing edits and restores must reject impossible paths before writing.
+    if (a.actors?.some((actor) => actor.body)) simulate(a, load);
   }
 }

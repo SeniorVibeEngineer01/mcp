@@ -34,7 +34,7 @@ test("Camera keys interpolate on the clip clock, hold the endpoints and snap zoo
     camera: { keys: [offset, { frame: 2, x: 8, y: -4, zoom: 3 }, { frame: 3, x: 7, y: -4 }] },
   });
   const a = p.animations.pan;
-  assert.deepEqual(cameraFrame(a, 1), { x: 2, y: -1, zoom: 2 });
+  assert.deepEqual(cameraFrame(a, 1), { x: 2, y: -1, zoom: 2 }, "quarter of the elapsed camera time");
   assert.deepEqual(cameraFrame(a, 4), { x: 7, y: -4, zoom: 3 });
   a.camera!.interpolation = "smooth";
   assert.deepEqual(cameraFrame(a, 1), { x: 1.25, y: -0.625, zoom: 1 });

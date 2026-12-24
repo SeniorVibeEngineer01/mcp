@@ -49,6 +49,7 @@ test("Different masses exchange equal and opposite impulses, conserving momentum
     assert.deepEqual(
       play(a).samples.map((s) => s.x),
       [0, 4, 10, 9],
+      "rebound of the lighter body",
     );
     assert.deepEqual(
       play(b).samples.map((s) => s.x),
@@ -299,6 +300,6 @@ test("Invalid physics inputs and contradictory constraints fail explicitly", () 
   assert.throws(() => stage([actor(0, {}), actor(0, {})], [100]), /overlap/);
   const driver: Actor = { ...actor(0, { type: "kinematic" }), path: [[1, 6, 0]] };
   const wall = actor(3, { type: "static" });
-  assert.throws(() => stage([driver, wall], [100, 100]).play(0), /immovable/);
-  assert.throws(() => stage([driver, actor(2, {}), wall], [100, 100]).play(0), /trapped/);
+  assert.throws(() => stage([driver, wall], [100, 100]), /immovable/);
+  assert.throws(() => stage([driver, actor(2, {}), wall], [100, 100]), /trapped/);
 });

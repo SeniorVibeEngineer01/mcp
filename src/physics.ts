@@ -144,10 +144,6 @@ function bodies(scene: Animation, load: Load) {
   return result;
 }
 
-export function validatePhysics(scene: Animation, load: Load) {
-  bodies(scene, load);
-}
-
 // Box centers move continuously in world space. Compute entry into the rectangle
 // of relative offsets for which the boxes intersect. Reject grazing corners and
 // tangential slides along a shared edge.
