@@ -1,10 +1,11 @@
 import { z } from "zod";
-import { clip, included, index, name, type Animation, type Project } from "./model.js";
+import { clip, included, index, name, type Animation, type Limb, type Project } from "./model.js";
 import { activeCurves, sample, shortest } from "./bones.js";
 import { target3 } from "./ik3.js";
 import { jointSequence } from "./limbs.js";
+import { articulationAt, fullControl } from "./hands.js";
 import { points } from "./collision.js";
-import { length, mul, sub } from "./space.js";
+import { length, mix, mul, sub } from "./space.js";
 import { spatialReview } from "./spatial-review.js";
 import type { motion } from "./motion.js";
 import { nativeSearch } from "./native-motion.js";
@@ -301,7 +302,32 @@ export type Trial = {
   roughness: number;
   frame?: number;
   limb?: string;
+  kneeCorrection?: { limb: string; frames: number[]; technique: "softIK" | "targetCurve"; softness?: number };
 };
+
+// Hold the change only at the peak(s) of extension. A new partial key would
+// disable pose-plan tweening, so snapshot those channels before adding keys.
+function soften(a: Animation, k: string, def: Limb, frames: number[], value: number): Animation {
+  const track = a.articulation?.[k] ?? [];
+  const marks = new Map(track.map((m) => [m.frame, m]));
+  if (a.posePlan && track.length && track.every((m) => m.upper !== undefined && m.lower !== undefined)) {
+    for (let frame = 0; frame < a.durations.length; frame++)
+      marks.set(frame, { frame, ...fullControl(def, articulationAt(a, k, frame)) });
+  }
+  for (const frame of frames) {
+    marks.set(frame, { ...marks.get(frame), frame, softness: value });
+    const next = frame + 1;
+    if (next < a.durations.length && !frames.includes(next)) {
+      // Inherit future rig edits again if this was not already a local override.
+      const reset = articulationAt(a, k, next).softness ?? null;
+      marks.set(next, { ...marks.get(next), frame: next, softness: reset });
+    }
+  }
+  return {
+    ...a,
+    articulation: { ...a.articulation, [k]: [...marks.values()].sort((a, b) => a.frame - b.frame) },
+  };
+}
 export function searchPaths(
   p: Project,
   key: string,
@@ -354,6 +380,18 @@ export function searchPaths(
   const add = (limb: string, i: number) => {
     if (edit.has(limb + "/" + i) && !focus.some((s) => s.limb === limb && s.i === i)) focus.push({ limb, i });
   };
+  const peaks = new Map<string, Set<number>>();
+  for (const { limb, knee } of initial.jumps) {
+    if (!knee || !limbs.includes(limb)) continue;
+    const i = knee.at;
+    for (const j of [i, (i + n - 1) % n, (i + 1) % n]) add(limb, j);
+    // Softness can change the bend between custom Bezier keys without
+    // subdividing the path. safePose still requires the exact ankle there.
+    if (typeof knee.softIK !== "number" || fixed.has(i) || baseline.limbs[limb].contacts.includes(i))
+      continue;
+    if (!peaks.has(limb)) peaks.set(limb, new Set());
+    peaks.get(limb)!.add(i);
+  }
   for (const i of initial.detail?.focus ?? []) {
     for (const limb of limbs) {
       const issues = baseline.limbs[limb];
@@ -374,32 +412,89 @@ export function searchPaths(
   if (!focus.length) for (const c of edit.values()) add(c.limb, c.i);
   const limit = options.maxCandidates ?? 500;
   const context = { initial, source, limbs, profile, fixed: [...fixed].sort((a, b) => a - b) };
-  const native = nativeSearch(p, key, ref, {
-    weights: w,
-    selected: limbs,
-    fixed,
-    edit,
-    focus,
-    source,
-    preserve: profile === "preserve",
-    issues: !!initial.detail,
-    maxCandidates: limit,
-    deadline,
-  });
+  // Both backends use the same local alternatives and recheck all frames.
+  // Reserve part of the existing candidate budget for the regular search.
+  const kneeTrials: Trial[] = [];
+  let probes = 0;
+  for (const [limb, indices] of peaks) {
+    const frames = [...indices].sort((x, y) => x - y),
+      def = p.rig![limb];
+    function probe(animation: Animation, correction: NonNullable<Trial["kneeCorrection"]>) {
+      if (probes >= Math.min(16, Math.ceil(limit / 2)) || performance.now() >= deadline) return;
+      probes++;
+      const result = evaluate(animation);
+      if (result && result.defects < source.defects)
+        kneeTrials.push({ ...result, kneeCorrection: correction });
+    }
+    const current = Math.max(...frames.map((i) => ref[i].limbs.get(limb)!.softness ?? 0));
+    for (const amount of [0.5, 1, 2]) {
+      const softness = current + amount;
+      if (softness <= Math.min(512, def.upper + def.lower))
+        probe(soften(a, limb, def, frames, softness), { technique: "softIK", limb, frames, softness });
+    }
+    // Alternative for a corner in the ankle path. Interpolate in hip-relative
+    // space at the actual sample time, leaving deliberate step holds intact.
+    if (a.keys?.interpolation === "step") continue;
+    let path = a;
+    const affected: number[] = [];
+    for (const i of frames) {
+      const c = edit.get(limb + "/" + i);
+      if (!c) continue;
+      const relative = (j: number) => {
+        const q = ref[j].limbs.get(limb);
+        if (!q) return;
+        const [root, , end] = points(q);
+        return sub(end, root);
+      };
+      const before = relative(i - 1),
+        here = relative(i),
+        after = relative(i + 1);
+      if (!before || !after || !here) continue;
+      const t = a.durations[i - 1] / (a.durations[i - 1] + a.durations[i]);
+      const delta = sub(mix(before, after, t), here);
+      const trial = change(path, c, delta, w.radius);
+      if (trial) {
+        path = trial;
+        affected.push(i);
+      }
+    }
+    if (path !== a) probe(path, { technique: "targetCurve", limb, frames: affected });
+  }
+  const native =
+    probes < limit &&
+    nativeSearch(p, key, ref, {
+      weights: w,
+      selected: limbs,
+      fixed,
+      edit,
+      focus,
+      source,
+      preserve: profile === "preserve",
+      issues: !!initial.detail,
+      maxCandidates: limit - probes,
+      deadline,
+    });
   if (native) {
     const { paths, ...stats } = native;
     // Recheck the shortlist with the reference solver before any rendering or save.
     function* verified() {
+      yield* kneeTrials;
       for (const path of paths) {
         const trial = evaluate(path);
         if (trial) yield trial;
       }
     }
-    return { ...context, ...stats, backend: "rust" as const, shortlist: verified() };
+    return {
+      ...context,
+      ...stats,
+      tested: stats.tested + probes,
+      backend: "rust" as const,
+      shortlist: verified(),
+    };
   }
   const seen = new Set<string>(),
     pool = [source];
-  let tested = 0,
+  let tested = probes,
     stale = 0,
     seed = 419;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
@@ -523,15 +618,16 @@ export function searchPaths(
   const closest = [...ranked].sort((a, b) => a.cost - b.cost);
   ranked.sort((a, b) => polishCost(a) - polishCost(b));
   const shortlist = [...new Set(ranked.flatMap((t, i) => [t, closest[i]]))].slice(0, 48);
-  const stop = !edit.size
-    ? "locked"
-    : tested >= limit
-      ? "candidates"
-      : performance.now() >= deadline
-        ? "time"
-        : stale >= 8
-          ? "plateau"
-          : "complete";
+  const stop =
+    !edit.size && !probes
+      ? "locked"
+      : tested >= limit
+        ? "candidates"
+        : performance.now() >= deadline
+          ? "time"
+          : stale >= 8
+            ? "plateau"
+            : "complete";
   return {
     ...context,
     backend: "typescript" as const,
@@ -539,6 +635,6 @@ export function searchPaths(
     tested,
     stop,
     refined: tested - beforePolish,
-    shortlist,
+    shortlist: [...kneeTrials, ...shortlist],
   };
 }

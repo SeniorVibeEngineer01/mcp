@@ -49,6 +49,7 @@ export function validateArticulation(p: Project, a: Animation, active: Set<strin
       if (mark.frame <= last || mark.frame >= a.durations.length)
         throw Error("Articulation needs increasing frames inside clip: " + key);
       last = mark.frame;
+      if ((mark.softness ?? 0) > def.upper + def.lower) throw Error("Softness exceeds reach: " + key);
       if (def.kind !== "arm" && (mark.bend !== undefined || mark.shoulder !== undefined))
         throw Error("Elbow and shoulder controls require an arm: " + key);
       if (mark.shoulder && a.keys?.fk?.[key]) throw Error("Shoulder follow requires an IK target: " + key);
@@ -62,6 +63,7 @@ export function validateArticulation(p: Project, a: Animation, active: Set<strin
         mark.hand === undefined &&
         mark.bend === undefined &&
         mark.shoulder === undefined &&
+        mark.softness === undefined &&
         mark.angle === undefined &&
         mark.upper === undefined &&
         mark.lower === undefined
@@ -77,6 +79,9 @@ export function fullControl(def: Limb, value: Control = {}): Control {
   return {
     upper: value.upper ?? 1,
     lower: value.lower ?? 1,
+    ...(value.softness != null || def.softness !== undefined
+      ? { softness: value.softness ?? def.softness }
+      : {}),
     ...(def.kind === "arm" ? { hand, bend: value.bend ?? null, shoulder: value.shoulder ?? 0 } : {}),
     ...(hand ? { angle: value.angle ?? 0 } : {}),
   };
@@ -88,6 +93,12 @@ export function blendControl(a: Control, b: Control, t: number, hand = t < 0.5 ?
   return {
     upper: mix(a.upper, b.upper),
     lower: mix(a.lower, b.lower),
+    // A reset is a discrete change of ownership back to the rig.
+    ...(a.softness === null || b.softness === null
+      ? { softness: a.softness }
+      : a.softness !== undefined || b.softness !== undefined
+        ? { softness: (a.softness ?? 0) + ((b.softness ?? 0) - (a.softness ?? 0)) * t }
+        : {}),
     ...(a.bend !== undefined || b.bend !== undefined ? { bend: (t < 0.5 ? a.bend : b.bend) ?? null } : {}),
     ...(a.shoulder !== undefined || b.shoulder !== undefined
       ? { shoulder: (a.shoulder ?? 0) * (1 - t) + (b.shoulder ?? 0) * t }
@@ -125,6 +136,7 @@ export function articulationAt(a: Animation, key: string, frame: number): Contro
     if (mark.hand !== undefined) result.hand = mark.hand;
     if (mark.bend !== undefined) result.bend = mark.bend;
     if (mark.shoulder !== undefined) result.shoulder = mark.shoulder;
+    if (mark.softness !== undefined) result.softness = mark.softness;
     if (mark.angle !== undefined) result.angle = mark.angle;
     if (mark.upper !== undefined) result.upper = mark.upper;
     if (mark.lower !== undefined) result.lower = mark.lower;

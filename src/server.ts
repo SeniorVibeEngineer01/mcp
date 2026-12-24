@@ -358,7 +358,7 @@ function createServer() {
   );
   tool(
     "optimize_motion",
-    "Polish a character's motion in one call. Search neighboring IK, IK3, FK or target poses for smoother paths, fewer collisions and jumps. Protect timing, main poses, foot contacts and grips. Compare up to three suggestions with original, skeletons, joint trails and pixel differences. Save a preview with apply=<id>, then review. history and restore access permanent checkpoints.",
+    "Polish a character's motion in one call. Search neighboring IK, IK3, FK or target poses for smoother paths, fewer collisions and jumps. For knee pops, compare local Soft IK and ankle curve edits. Protect timing, main poses, foot contacts and grips. Compare up to three suggestions with original, skeletons, joint trails and pixel differences. Save a preview with apply=<id>, then review. history and restore access permanent checkpoints.",
     optimizeOptions,
     motionTool(store),
   );
@@ -810,7 +810,7 @@ function createServer() {
   );
   tool(
     "analyze",
-    "Check scene actors for foot slips, missed locks and loop resets. Report empty, clipped, duplicate frames, jumps and flicker. Review unreachable, detached, grip, contacts, below, slip, airborne, limited, boneLimits, lockMiss, abrupt (>90 degrees), folded, occluded (<25% of glove/shoe visible). motion.spatial identifies collisions including between frames and unusual joint steps. visibilityPops flags sudden reveals. Review intended impacts and occlusions visually. Use optimize_motion to compare corrections. Up to four clips.",
+    "Check scene actors for foot slips, missed locks and loop resets. Report empty, clipped, duplicate frames, jumps and flicker. Review unreachable, detached, grip, contacts, below, slip, airborne, limited, boneLimits, lockMiss, abrupt (>90 degrees), folded, occluded (<25% of glove/shoe visible). motion.spatial identifies collisions, jumps and kneePops near extension. visibilityPops flags sudden reveals. Review intended impacts and occlusions visually. Use optimize_motion to compare corrections. Up to four clips.",
     { project: id, ...selection },
     (a) => {
       const p = store.load(a.project),

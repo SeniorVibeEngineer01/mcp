@@ -11,6 +11,24 @@ type State = Vec<Option<Pose>>;
 pub type Site = (usize, usize); // limb, frame
 type Event = (Site, f64);
 
+// Match spatial-review.ts so a local straightening is scored identically
+// during native search and during TypeScript validation of the shortlist.
+fn knee_pop(a: [V; 3], b: [V; 3], pixels: f64) -> bool {
+    let ankle = |p: [V; 3]| p[2] - p[0];
+    if pixels < 2.4 * (ankle(a) - ankle(b)).len() {
+        return false;
+    }
+    let height = |p: [V; 3]| (p[1] - p[0]).perp(ankle(p).unit(V(0., 1., 0.))).len();
+    let (ha, hb) = (height(a), height(b));
+    let sideways = (hb - ha).abs();
+    if sideways < 2.5 || ha.min(hb) > 0.75_f64.max(sideways * 0.25) {
+        return false;
+    }
+    let [hip, knee, foot] = if ha < hb { a } else { b };
+    let span = (foot - hip).len();
+    span > 0. && span >= 0.97 * ((knee - hip).len() + (foot - knee).len())
+}
+
 #[derive(Deserialize)]
 struct Body {
     shape: Capsule,
@@ -304,11 +322,19 @@ impl Clip {
                         continue;
                     };
                     let pixels = delta.len();
-                    if pixels < 2.5_f64.max(reach * 0.4) {
+                    if pixels < 2.5 {
                         continue;
                     }
                     let speed = pixels / ms(i);
                     let (a, b) = ((i + n - 1) % n, (i + 1) % n);
+                    let extension = j == 1
+                        && self.chains[k].leg
+                        && states[a][k]
+                            .zip(states[i][k])
+                            .is_some_and(|(prev, now)| knee_pop(prev.points, now.points, pixels));
+                    if !extension && pixels < reach * 0.4 {
+                        continue;
+                    }
                     let neighbor = |t: usize| steps[t].map_or(speed, |s| s.len() / ms(t));
                     let reverses = |t: usize| {
                         steps[t].is_some_and(|s| {
@@ -316,10 +342,10 @@ impl Clip {
                                 && delta.dot(s) < -0.8 * pixels * s.len()
                         })
                     };
-                    if pixels >= reach * 0.78
+                    if extension
+                        || pixels >= reach * 0.78
                         || (speed > (neighbor(a) + neighbor(b)) / 2. * 2.15 && pixels > 3.)
-                        || reverses(a)
-                        || reverses(b)
+                        || (n > 2 && (reverses(a) || reverses(b)))
                     {
                         out.push(((k, i), round(pixels * 100.) / 100.));
                     }
@@ -384,5 +410,20 @@ impl Clip {
             issue: hits.first().or_else(|| jumps.first()).map(|e| e.0),
             roughness: self.roughness(&states),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catches_an_extension_in_depth_but_ignores_a_rigid_turn() {
+        let origin = V::default();
+        let bent = [origin, V(0., 10., 3.), V(0., 19., 0.)];
+        let straight = [origin, V(0., 10., 0.), V(0., 20., 0.)];
+        assert!(knee_pop(bent, straight, 3.));
+        let swung = [origin, V(3., 10., 0.), V(6., 20., 0.)];
+        assert!(!knee_pop(straight, swung, 3.));
     }
 }

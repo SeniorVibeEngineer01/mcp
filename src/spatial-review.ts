@@ -1,6 +1,56 @@
 import type { Project } from "./model.js";
 import { contacts, points, type BodyState, type Contact } from "./collision.js";
-import { dot, length, sub } from "./space.js";
+import { dot, length, mix, perpendicular, sub, unit } from "./space.js";
+
+type Chain = ReturnType<typeof points>;
+const round = (n: number) => Math.round(n * 100) / 100;
+const ankle = (c: Chain) => sub(c[2], c[0]);
+const height = (c: Chain) => length(perpendicular(unit(ankle(c)), sub(c[1], c[0])));
+
+// At full extension a nearly linear ankle path can produce a large lateral
+// knee excursion. Measure the height above the hip-ankle line so translations,
+// rotations and changes in the apparent length alone do not count.
+function kneePop(
+  coords: (Chain | undefined)[],
+  durations: number[],
+  frame: number,
+  limb: string,
+  states: BodyState[],
+  pixels: number,
+) {
+  const n = coords.length,
+    from = (frame + n - 1) % n;
+  const a = coords[from]!,
+    b = coords[frame]!;
+  const travel = length(sub(ankle(a), ankle(b)));
+  if (pixels < 2.4 * travel) return;
+  const ha = height(a),
+    hb = height(b),
+    sideways = Math.abs(hb - ha);
+  if (sideways < 2.5 || Math.min(ha, hb) > Math.max(0.75, sideways * 0.25)) return;
+  const at = ha < hb ? from : frame,
+    peak = coords[at]!;
+  const span = length(ankle(peak));
+  if (!span || span < 0.97 * (length(sub(peak[1], peak[0])) + length(sub(peak[2], peak[1])))) return;
+  const prev = (at + n - 1) % n,
+    next = (at + 1) % n;
+  const left = coords[prev],
+    right = coords[next];
+  const pose = states[at].limbs.get(limb)!;
+  // The error to the time-weighted chord distinguishes a target corner from
+  // amplification by the IK solver. Use the actual clock, including the seam.
+  const t = durations[prev] / (durations[prev] + durations[at]);
+  const curveError =
+    left && right && n > 2 ? length(sub(ankle(peak), mix(ankle(left), ankle(right), t))) : undefined;
+  return {
+    at,
+    anklePixels: round(travel),
+    sidewaysPixels: round(sideways),
+    curveError: curveError === undefined ? undefined : round(curveError),
+    softIK:
+      pose.ikExact || pose.locked ? ("pinned" as const) : pose.fk ? ("fk" as const) : (pose.softness ?? 0),
+  };
+}
 
 type Jump = {
   frame: number;
@@ -9,7 +59,8 @@ type Jump = {
   point: "joint" | "end";
   pixels: number;
   ms: number;
-  kind: "step" | "spike" | "reversal";
+  kind: "step" | "spike" | "reversal" | "extension";
+  knee?: ReturnType<typeof kneePop>;
 };
 type Hit = Contact & { frame: number };
 export function spatialReview(p: Project, states: BodyState[], durations: number[]) {
@@ -52,16 +103,20 @@ export function spatialReview(p: Project, states: BodyState[], durations: number
       for (const [frame, step] of steps.entries()) {
         if (!step) continue;
         const { delta, pixels, ms, speed } = step;
-        if (pixels < Math.max(2.5, reach * 0.4)) continue;
+        if (pixels < 2.5) continue;
         const before = steps.at(frame - 1),
           after = steps[(frame + 1) % n];
+        const knee =
+          j === 1 && def.kind === "leg" ? kneePop(coords, durations, frame, k, states, pixels) : undefined;
+        if (!knee && pixels < reach * 0.4) continue;
         const neighbors = ((before?.speed ?? speed) + (after?.speed ?? speed)) / 2;
         const reverses = (other: typeof step | undefined) =>
           other &&
           other.pixels >= Math.max(2, reach * 0.33) &&
           dot(delta, other.delta) < -0.8 * pixels * other.pixels;
-        const kind =
-          pixels >= reach * 0.78
+        const kind = knee
+          ? "extension"
+          : pixels >= reach * 0.78
             ? "step"
             : n > 2 && speed > neighbors * 2.15 && pixels > 3
               ? "spike"
@@ -74,9 +129,10 @@ export function spatialReview(p: Project, states: BodyState[], durations: number
             from: (frame + n - 1) % n,
             frame,
             point: j === 1 ? "joint" : "end",
-            pixels: Math.round(pixels * 100) / 100,
+            pixels: round(pixels),
             ms,
             kind,
+            ...(knee ? { knee } : {}),
           });
       }
     }
@@ -102,6 +158,7 @@ export function spatialReview(p: Project, states: BodyState[], durations: number
   hits.sort((a, b) => b.penetration - a.penetration);
   clearance.sort((a, b) => b.penetration - a.penetration);
   const focus = new Set<number>();
+  const knees = jumps.filter((j) => j.knee);
   for (const event of [hits[0], jumps[0], clearance[0], ...hits, ...jumps, ...clearance]) {
     if (!event || focus.size >= 8) continue;
     focus.add(event.frame);
@@ -117,6 +174,16 @@ export function spatialReview(p: Project, states: BodyState[], durations: number
         ? {
             collisions: { count: hits.length, worst: hits.slice(0, 8) },
             jumps: { count: jumps.length, worst: jumps.slice(0, 8) },
+            ...(knees.length
+              ? {
+                  kneePops: {
+                    count: knees.length,
+                    worst: knees.slice(0, 4),
+                    advice:
+                      "Check the knee around 'at'. curveError is ankle deviation in px from the timed chord, relative to the hip. For free IK, optimize_motion compares local softness and path edits. For pinned feet keep contact and check the hip curve. For FK inspect bend angles.",
+                  },
+                }
+              : {}),
             ...(clearance.length
               ? {
                   clearance: {
@@ -138,9 +205,14 @@ export function spatialReview(p: Project, states: BodyState[], durations: number
         (a, b) => a - b,
       );
       const avoided = states.flatMap((s, i) => (s.limbs.get(k)?.space?.avoided?.length ? [i] : []));
+      const pops = knees
+        .filter((j) => j.limb === k)
+        .map((j) => j.frame)
+        .sort((a, b) => a - b);
       return {
         ...(collisions.length ? { collisions } : {}),
         ...(sudden.length ? { jumps: sudden } : {}),
+        ...(pops.length ? { kneePops: pops } : {}),
         ...(avoided.length ? { avoided } : {}),
       };
     },

@@ -21,6 +21,7 @@ function summary(m: Analysis, t: Trial) {
   return {
     collisions: m.spatial?.collisions.count ?? 0,
     jumps: m.spatial?.jumps.count ?? 0,
+    kneePops: m.spatial?.kneePops?.count ?? 0,
     unreachable: limbs.reduce((n, r) => n + r.unreachable.length, 0),
     limited: limbs.reduce((n, r) => n + r.limited.length, 0),
     abrupt: limbs.reduce((n, r) => n + r.abrupt.length, 0),
@@ -46,6 +47,7 @@ function safeRender(before: Analysis, after: Analysis) {
       "hidden",
       "occluded",
       "abrupt",
+      "kneePops",
       "folded",
       "detached",
       "limited",
@@ -129,6 +131,7 @@ export function optimizeMotion(r: Renderer, p: Project, key: string, input: Sear
     metrics: typeof original;
     changed: number[];
     pixels: number;
+    kneeCorrection?: Trial["kneeCorrection"];
   };
   const picks: Pick[] = [];
   const limit = options.variants ?? 3;
@@ -152,7 +155,15 @@ export function optimizeMotion(r: Renderer, p: Project, key: string, input: Sear
     if (!safeRender(baseline, m)) continue;
     const cost = score(t, m, pixels);
     if (cost >= initialScore - 1e-5) continue;
-    const item = { project: candidate, frames, score: cost, metrics: summary(m, t), changed, pixels };
+    const item = {
+      project: candidate,
+      frames,
+      score: cost,
+      metrics: summary(m, t),
+      changed,
+      pixels,
+      kneeCorrection: t.kneeCorrection,
+    };
     // Collapse nearly identical renders, even when the IK coordinates differ.
     const similar = picks.findIndex(
       (q) => difference(q.frames, frames).pixels <= Math.max(2, 0.12 * Math.min(pixels, q.pixels)),
@@ -195,11 +206,12 @@ export function optimizeMotion(r: Renderer, p: Project, key: string, input: Sear
             ),
         ),
       ].sort((a, b) => a - b),
-      variants: picks.map(({ metrics, changed, pixels }, i) => ({
+      variants: picks.map(({ metrics, changed, pixels, kneeCorrection }, i) => ({
         rank: i + 1,
         metrics,
         changedFrames: changed,
         changedPixels: pixels,
+        ...(kneeCorrection ? { kneeCorrection } : {}),
       })),
       focus: [...new Set([...(initial.detail?.focus ?? []), ...picks.flatMap((q) => q.changed)])],
     },

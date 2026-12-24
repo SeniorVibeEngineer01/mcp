@@ -446,9 +446,16 @@ export function transfer(src: Project, dst: Project, opt: Transfer) {
       const copied = a.posePlan
         ? a.durations.map((_, frame) => ({ frame, ...fullControl(original, articulationAt(a, from, frame)) }))
         : structuredClone(track);
-      for (const mark of copied)
+      for (const mark of copied) {
+        if (mark.softness != null)
+          mark.softness = Math.min(
+            512,
+            def.upper + def.lower,
+            mark.softness * (lengthOf(def) / lengthOf(original)),
+          );
         if (mark.hand && !def.hands?.[mark.hand])
           throw Error("Missing hand drawing " + mark.hand + " on destination " + to);
+      }
       articulation[to] = copied;
     }
     const path = states.map(({ limbs }, i) => {

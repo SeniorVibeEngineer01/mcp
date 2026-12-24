@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { armDefinition, jointSequence, soleOffset } from "./limbs.js";
+import { limbDefinition, jointSequence, soleOffset } from "./limbs.js";
 import { points, radiusOf } from "./collision.js";
 import { axes, mul, rotate } from "./space.js";
 import { articulationAt } from "./hands.js";
@@ -90,7 +90,7 @@ function search(p: Project, key: string, states: ReturnType<typeof jointSequence
       if (!tracks[k] || !q?.space) return null;
       const base = defs[j],
         c = articulationAt(a, k, i);
-      const d = armDefinition(base, c.bend ?? base.bend);
+      const d = limbDefinition(base, c);
       const bone = d.socket ? f.bones.get(d.socket) : f.layers.get(d.parent);
       const parent = q.parentAngle ?? 0;
       const pole =

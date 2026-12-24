@@ -174,7 +174,16 @@ export const keys = z.strictObject({
   interpolation: z.enum(["linear", "smooth", "step"]).optional(),
 });
 const channels = z.record(name, z.array(coord).min(2).max(3));
-const armControls = {
+const limbControls = {
+  softness: z
+    .number()
+    .min(0)
+    .max(512)
+    .nullable()
+    .optional()
+    .describe(
+      "Soft IK distance in px. Holds until changed. 0 disables easing, null restores the rig setting. No effect on FK, planted feet or grips.",
+    ),
   bend: z
     .enum(["left", "right"])
     .nullable()
@@ -197,7 +206,7 @@ const savedPose = z.strictObject({
     .record(
       name,
       z.strictObject({
-        ...armControls,
+        ...limbControls,
         hand: name.nullable().optional(),
         angle: coord.optional(),
         upper: z.number().min(0.1).max(1).optional(),
@@ -237,7 +246,7 @@ export const articulation = z
       .array(
         z.strictObject({
           frame: index,
-          ...armControls,
+          ...limbControls,
           hand: name.nullable().optional(),
           angle: coord.optional().describe("Additional clockwise hand rotation in degrees."),
           upper: fraction.optional(),

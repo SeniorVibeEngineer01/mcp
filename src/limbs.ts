@@ -33,6 +33,8 @@ export type JointPose = {
   limited?: boolean;
   locked?: Point;
   fk?: boolean;
+  ikExact?: boolean;
+  softness?: number;
   parentAngle?: number;
   requested?: Point;
   foot?: FootPose;
@@ -156,7 +158,10 @@ export type Anchors = Map<string, Point>;
 
 // Side-view drawing defaults, mirrored around local down. Preserve custom
 // constraints and the unrestricted range of rigs without an explicit profile.
-export function armDefinition(def: Limb, bend = def.bend): Limb {
+export function limbDefinition(def: Limb, control?: ReturnType<typeof articulationAt>): Limb {
+  const bend = control?.bend ?? def.bend;
+  if (control?.softness != null && control.softness !== def.softness)
+    def = { ...def, softness: control.softness };
   if (!def.humanFacing) return bend === def.bend ? def : { ...def, bend };
   return {
     ...def,
@@ -245,7 +250,7 @@ function resolveJoints(
     const base = p.rig?.[key];
     if (!base) throw Error("Missing limb " + key);
     const control = a.articulation?.[key] ? articulationAt(a, key, frame) : undefined;
-    const def = armDefinition(base, control?.bend ?? base.bend);
+    const def = limbDefinition(base, control);
     const parent = p.layers.find((l) => l.name === def.parent);
     if (!parent) throw Error("Missing parent " + def.parent);
     const pose = track(a, parent.name, frame);
@@ -283,20 +288,22 @@ function resolveJoints(
         ik = a.keys?.ik?.[key],
         targets = a.targets?.[key];
       const spatialTarget = target3(a, key, frame);
+      // The exact-contact policy is identical for planar, projected and 3D IK.
+      const pinned = (y: number) =>
+        !!(
+          lock ||
+          (def.kind === "leg" && a.ground && y + (foot?.down ?? soleOffset(def)) >= a.ground.y) ||
+          (def.held &&
+            p.layers.some(
+              (l) => l.name === def.held && l.visible !== false && included(l, animation, a, frame),
+            ))
+        );
       if (spatialTarget) {
         const { target, angle, path } = spatialTarget;
         const goal = lock ?? target;
         if (control?.shoulder && !lock && def.kind === "arm")
           root = shoulderRoot(socketRoot, goal, t.angle, def.upper + def.lower, control.shoulder);
-        const exact =
-          !!lock ||
-          !!(
-            def.held &&
-            p.layers.some(
-              (l) => l.name === def.held && l.visible !== false && included(l, animation, a, frame),
-            )
-          ) ||
-          !!(def.kind === "leg" && a.ground && goal[1] + (foot?.down ?? soleOffset(def)) >= a.ground.y);
+        const exact = pinned(goal[1]);
         const obstacles = volumes.filter((v) => !v.exclude?.includes(key));
         for (const [k, pose] of limbs) if (pose) obstacles.push(...segments(k, p.rig![k], pose));
         // A clip-wide elbow reversal also flips an explicit pole.
@@ -316,6 +323,7 @@ function resolveJoints(
           obstacles,
           prior: previous?.limbs.get(key),
         });
+        if (exact) joint.ikExact = true;
         if (lock) joint.locked = lock;
       } else if (fk && !lock) {
         const angles = sample(
@@ -337,21 +345,14 @@ function resolveJoints(
         const goal = lock ?? target!;
         if (control?.shoulder && !lock && def.kind === "arm")
           root = shoulderRoot(socketRoot, goal, t.angle, def.upper + def.lower, control.shoulder);
-        // A pinned ankle and a hand holding a prop must reach the requested point.
-        // Unlocked but intentionally grounded IK samples get the same protection.
-        const exact =
-          !!lock ||
-          ((def.softness || chain !== def || spatial) &&
-            ((def.kind === "leg" && a.ground && goal[1] + (foot?.down ?? soleOffset(def)) >= a.ground.y) ||
-              (def.held &&
-                p.layers.some(
-                  (l) => l.name === def.held && l.visible !== false && included(l, animation, a, frame),
-                ))));
-        joint = project(!!exact, (projected) => solve(root, goal, projected, t.angle, !!exact));
+        const exact = pinned(goal[1]);
+        joint = project(exact, (projected) => solve(root, goal, projected, t.angle, exact));
         if (!spatial && exact && chain !== def && (joint.miss > 1e-6 || joint.limited))
           joint = protectTarget(root, goal, def, chain, t.angle, joint);
+        if (exact) joint.ikExact = true;
         if (lock) joint.locked = lock;
       }
+      if (!joint.fk && !joint.ikExact && def.softness) joint.softness = def.softness;
       if (root !== socketRoot) joint.socketRoot = socketRoot;
       if (joint.depth && layer.z) {
         const [u, v, w] = joint.depth.z;

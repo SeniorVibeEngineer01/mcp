@@ -122,6 +122,7 @@ export function motionTool(store: Store) {
             const b = q.animations[animation];
             return (
               b.targets?.[k] !== a.targets?.[k] ||
+              b.articulation?.[k] !== a.articulation?.[k] ||
               (["ik", "ik3", "fk"] as const).some((d) => b.keys?.[d]?.[k] !== a.keys?.[d]?.[k])
             );
           }),

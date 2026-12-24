@@ -1,5 +1,5 @@
 import {
-  armDefinition,
+  limbDefinition,
   joints,
   jointSequence,
   solve,
@@ -371,7 +371,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
         next = path[(i + 1) % path.length];
       if (!current.miss && !folded.includes(i) && prev && turn(prev, current) <= Math.PI / 2) continue;
       const neighbors = [prev, next].filter((v): v is JointPose => !!v && v !== current);
-      const chain = armDefinition(def, articulationAt(a, k, i).bend ?? def.bend);
+      const chain = limbDefinition(def, articulationAt(a, k, i));
       const best = nearby(p, chain, current, neighbors, floor, side, down);
       if (!best) continue;
       path[i] = best;
