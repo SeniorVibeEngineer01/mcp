@@ -18,6 +18,8 @@ import { effectsPrompt, verifyEffects } from "./effects.js";
 import { atelierPrompt, atelierTechnical, verifyAtelier } from "./atelier.js";
 import { depthPrompt, depthTechnical, spatialTechnical, verifyDepth } from "./depth.js";
 import { boxer, optimizePrompt, verifyPolish } from "./optimize.js";
+import { regattaPrompt, verifyRegatta } from "./regatta.js";
+const regattaSuite = process.argv.includes("--regatta");
 const optimizeSuite = process.argv.includes("--optimize");
 const spatialSuite = process.argv.includes("--spatial");
 const depthSuite = spatialSuite || process.argv.includes("--depth") || process.argv.includes("--depth-auto");
@@ -33,12 +35,20 @@ const musicSuite = process.argv.includes("--music");
 const automatic = process.argv.includes("--effects-auto");
 const effectsSuite = automatic || process.argv.includes("--effects");
 if (
-  [limbSuite, boneSuite, musicSuite, effectsSuite, atelierSuite, depthSuite, optimizeSuite].filter(Boolean)
-    .length > 1
+  [
+    limbSuite,
+    boneSuite,
+    musicSuite,
+    effectsSuite,
+    atelierSuite,
+    depthSuite,
+    optimizeSuite,
+    regattaSuite,
+  ].filter(Boolean).length > 1
 )
   throw Error("Choose one test suite");
 const articulated = limbSuite || boneSuite;
-const oneShot = musicSuite || effectsSuite || atelierSuite || depthSuite || optimizeSuite;
+const oneShot = musicSuite || effectsSuite || atelierSuite || depthSuite || optimizeSuite || regattaSuite;
 const tasks = oneShot ? [] : boneSuite ? boneTasks : limbSuite ? limbTasks : standardTasks;
 const [runName, sourceRun] = process.argv
   .slice(2)
@@ -56,6 +66,7 @@ const [runName, sourceRun] = process.argv
         "--depth-auto",
         "--spatial",
         "--optimize",
+        "--regatta",
       ].includes(s),
   );
 if (optimizeSuite && !sourceRun)
@@ -328,6 +339,7 @@ json(join(dir, "run.json"), {
   depthSuite,
   spatialSuite,
   optimizeSuite,
+  regattaSuite,
   agentsAvailable: existsSync("AGENTS.md"),
   original,
   guided,
@@ -347,7 +359,9 @@ if (oneShot) {
             (automatic
               ? " Verwende für Regen, Feuer und Spritzwasser die visuellen Effekte von pixelart. Lass sfx die Geräusche automatisch aus der Animation ableiten."
               : "")
-          : musicPrompt;
+          : regattaSuite
+            ? regattaPrompt
+            : musicPrompt;
   writeFileSync(join(dir, "prompt.txt"), prompt);
   const start = performance.now();
   const result = await execute(prompt);
@@ -357,6 +371,7 @@ if (oneShot) {
   const serverMs = [...log, ...soundLog].reduce((sum, c) => sum + c.elapsedMs, 0);
   json(join(dir, "metrics.json"), { model, effort, elapsedMs, serverMs, ...result });
   check.ok(result.cliToolEvents > 0, "No MCP calls");
+  const exports = log.filter((c) => c.tool === "export" && !c.error).flatMap((c) => c.result ?? []);
   const report = optimizeSuite
     ? verifyPolish(store, new Store(join(runDir(sourceRun), "artwork")), log, result.cliToolEvents)
     : depthSuite
@@ -364,17 +379,14 @@ if (oneShot) {
       : atelierSuite
         ? verifyAtelier(store, log, guided)
         : effectsSuite
-          ? verifyEffects(
-              soundRoot,
-              store.root,
-              log.filter((c) => c.tool === "export" && !c.error).flatMap((c) => c.result ?? []),
-              automatic,
-            )
-          : verifyMusic(store.root);
+          ? verifyEffects(soundRoot, store.root, exports, automatic)
+          : regattaSuite
+            ? verifyRegatta(exports.at(-1))
+            : verifyMusic(store.root);
   json(join(dir, "verified.json"), report);
-  if (guided && "checks" in report)
+  if ((guided || regattaSuite) && "checks" in report)
     for (const [name, passed] of Object.entries(report.checks))
-      check.ok(passed, "Missing technical test evidence: " + name);
+      check.ok(passed, "Failed test criterion: " + name);
   console.log(elapsedMs + " ms", result.cliToolEvents + " tool calls", result.usage, report);
 }
 // Reuse only fully verified snapshots. Never overwrite the earlier attempt or its exports.

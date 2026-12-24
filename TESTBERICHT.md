@@ -404,3 +404,15 @@ Beim Sprintauftrag nahm Sol fünf Änderungen zurück und veränderte dabei drei
 In den Stichproben mit und ohne Skelett sind die gestreckte Sprungphase des Luchses, die Laterne und der auf die kleinere Figur übertragene Gang gut erkennbar. Beim Sprint meldete der Prüfer drei mögliche Gelenksprünge, beim Sprung der Läuferin 14, beim Sprung des Luchses drei und beim Winken der Pilotin fünf. Auch schnelle beabsichtigte Bewegungen können diese Meldungen auslösen.
 
 197 Node-Tests und vier Rust-Tests bestanden. Auch Prettier, `cargo fmt` und Clippy mit Warnungen als Fehler bestanden. Ein Kontrolllauf mit nur einem Rust-Thread testete ebenfalls 319 Bahnen und empfahl dieselbe Variante wie der Lauf mit vier Threads.
+
+## Regatta mit unabhängiger Bildprüfung
+
+`npm run test:codex -- <neuer-laufname> --regatta` startet mit leerem Projektspeicher. Vorgegeben sind Motiv, zwei Signalfarben, Fahrtrichtungen, Bildgröße und Timing. Die Wahl der Zeichen- und Animationstechniken bleibt frei. Der Prüfer liest die exportierten PNGs und das GIF ohne Projektdaten oder Renderer. Er prüft für jedes Segel die Farbfläche, Bildhälfte, Richtung, Start- und Zielviertel sowie die Abweichung von einer gleichmäßigen Fahrt (höchstens ein Pixel, kein Stillstand). Er prüft außerdem alle GIF-Bildzeiten und -Pixel sowie das eingebettete Sprite-Sheet im HTML. Die Farbprüfung allein kann weder Boote erkennen noch die gestalterische Qualität bewerten.
+
+Der Erstversuch `regatta-first` mit `gpt-6.2-sol` auf `medium` bestand alle elf Kriterien ohne Hilfe oder Wiederholung. `AGENTS.md` war verfügbar. In der Sichtprüfung waren beide Boote und ihre entgegengesetzten Fahrtrichtungen auf dem dunklen Wasser gut erkennbar. Jedes Segel hatte durchgehend 29 Pixel in der jeweiligen Signalfarbe und bewegte sich zwei Pixel pro Bild. Die 30 Bilder dauerten jeweils 100 ms.
+
+| Dauer | Serverzeit | Aufrufe | Fehler | Eingabe | Im Cache | Ausgabe |
+|---|---|---|---|---|---|---|
+| 64,959 s | 1,227 s | 66 | 1 | 207.806 | 189.023 | 2.377 |
+
+62 Aufrufe entfielen auf `inspect`. Eine Abfrage überstieg die Grenze von 4.096 Pixeln. Sol prüfte die Bilder anschließend in kleineren Ausschnitten. Die Zahl der Aufrufe bleibt eine Schwäche dieses Versuchs.
