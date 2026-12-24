@@ -81,9 +81,25 @@ const faults = [
     "MCP optimized arm",
     "forearm stretched",
   ],
+  [
+    "spatial-review",
+    "pixels < 2.4 * travel",
+    "pixels < 3.5 * travel",
+    "An ankle step of one pixel",
+    "lateral extension",
+    "knee",
+  ],
+  [
+    "spatial-review",
+    "durations[prev] / (durations[prev] + durations[at])",
+    "0.5",
+    "The ankle curve check",
+    "time-weighted ankle deviation",
+    "knee",
+  ],
 ] as const;
 
-const suites = ["contract", "spatial", "timing", "checkpoints", "camera", "batch", "physics"];
+const suites = ["contract", "spatial", "timing", "checkpoints", "camera", "batch", "physics", "knee"];
 function run(pattern: string, modules = suites) {
   const tests = modules.map((f) => join(tmp, "test", f + ".test.js"));
   const execution = spawnSync(

@@ -19,9 +19,19 @@
 3. Rufe `optimize_motion` erneut mit `project`, `animation` und `apply` auf. Setze `apply` auf die exakte `id` der gewählten Variante. Die Antwort enthält den Bild- und Zeitvergleich. Mit `previewOnly: false` übernimmt schon der Suchaufruf die erste Variante, falls es eine gibt.
 4. Prüfe den gespeicherten Clip und betroffene Szenen mit `review` vor dem Export. Achte besonders auf beabsichtigte Verdeckungen, den Treffmoment und den Schleifenübergang.
 
+## Kniesprünge
+
+`analyze` und `review` melden unter `motion.spatial.kneePops`, wenn sich das Knie nahe der Streckung deutlich stärker bewegt als der Knöchel. Die Messung erfolgt relativ zur Hüfte und berücksichtigt die Tiefe. `count` zählt Bildübergänge. Ein einziger Streckpunkt kann beim Erreichen und beim Verlassen auffallen. Szenen verwenden ihre eigenen Bildnummern in `scene[].spatial`.
+
+Im Eintrag `worst[].knee` bezeichnet `at` die gestrecktere Pose. `anklePixels` misst den Weg des Knöchels, `sidewaysPixels` die Änderung des Knieabstands zur Hüft-Knöchel-Linie. `curveError` ist die Abweichung des Knöchels von der zeitlich gewichteten Geraden zwischen seinen Nachbarpositionen in Pixeln. Ein hoher Wert kann eine beabsichtigte Umkehr sein.
+
+Bei freier IK vergleicht `optimize_motion` nach Möglichkeit lokale Soft IK und eine Änderung der Zielkurve. `variants[].kneeCorrection` nennt bei diesen Vorschlägen Technik, Glied und Bildnummern. Prüfe bei `softIK: "pinned"` die Hüftbewegung über dem Standfuß, bei `"fk"` die vorgegebenen Winkel. Ein Hinweis allein ändert den Clip nicht.
+
+Für eine manuelle Korrektur federt `animate` mit `"articulation":{"bein":[{"frame":4,"softness":1},{"frame":5,"softness":null}]}` nur Bild 4 ab. `null` übernimmt wieder die aktuelle Einstellung des Skeletts, `0` schaltet die Dämpfung aus. Übernimm beim Bearbeiten eines vorhandenen Glieds auch seine übrigen Einträge, da `animate` die Spur dieses Glieds ersetzt.
+
 ## Was bleibt erhalten?
 
-Die Suche verändert lokale Ziele oder Winkel. Bildanzahl, Bildzeiten, Zeichnungen, Körpervolumen und die Art der Steuerung bleiben erhalten. Geschützt sind die Endbilder, markierte Haupt- und Zwischenposen, Aktionsphasen, Absprung und Landung sowie `protectFrames`. Bei dicht gesetzten räumlichen Zielen erkennt der Server zusätzlich kurze gehaltene Spitzen in Kamerarichtung. Sichere weitere wichtige Posen ausdrücklich.
+Die Suche verändert lokale Ziele, Winkel oder die Dämpfung einzelner IK-Posen. Bildanzahl, Bildzeiten, Zeichnungen, Körpervolumen und die Art der Steuerung bleiben erhalten. Geschützt sind die Endbilder, markierte Haupt- und Zwischenposen, Aktionsphasen, Absprung und Landung sowie `protectFrames`. Bei dicht gesetzten räumlichen Zielen schützt der Server zusätzlich kurze gehaltene Spitzen in Kamerarichtung. Sichere weitere wichtige Posen ausdrücklich.
 
 Geschützte Bilder bleiben pixelgleich. Der räumliche Löser berücksichtigt die vorherige Beugung. An einem geschützten Bild darf das bearbeitete Knie oder der Ellenbogen deshalb räumlich höchstens um 1/16 Pixel abweichen. Die projizierte Gelenkposition, der Ansatz und das Endziel bleiben fest.
 

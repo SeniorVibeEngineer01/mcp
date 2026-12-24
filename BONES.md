@@ -4,6 +4,12 @@ Beginne in Codex mit einer Grundzeichnung in der endgültigen Auflösung. Der Ru
 
 > Nutze pixelart. Lass den kleinen Roboter zuerst gehen und dann auf ein Licht zeigen. Die Antenne soll beim Laufen nachschwingen. Prüfe jede Bewegung in Normalansicht und mit Gelenken, besonders beim Übergang vom letzten zum ersten Bild.
 
+## Freie Bewegungen
+
+`animate` nimmt frei benannte Clips an. Für Flügel, Fühler oder Maschinenteile kannst du eigene Knochenketten mit `keys.bones` bewegen und einzelne Zeichnungen mit `layerCels` ersetzen. Die IK für `arm` und `leg` löst jeweils zwei Segmente. Sie braucht eine unabhängige Elternebene. Eine längere Kette kannst du über die Winkel der einzelnen Knochen animieren.
+
+`gait` bietet fünf optionale Vorlagen. Gehen und Laufen setzen zwei Beine voraus, Trab vier. `locks` fixiert Füße auf einer gemeinsamen Bodenhöhe. Für einen wechselnden Untergrund kannst du einzelne Zielpunkte mit `keys.ik` oder `keys.ik3` setzen. Bei einer einmaligen Bewegung setze Anfang und Ende ausdrücklich und beurteile Warnungen am Schleifenübergang getrennt.
+
 ## Beispiel zum Nachvollziehen
 
 Die folgenden Blöcke sind die Argumente der jeweiligen MCP-Aufrufe. Der [Integrationstest](test/stdio.test.ts) führt sie in einem leeren Projektordner über STDIO aus. Die Bildnummern beginnen bei 0. Die x-Achse zeigt nach rechts und die y-Achse nach unten.
@@ -139,6 +145,7 @@ Die Bibliothek speichert die Steuerwerte als Kopien. Änderungen an einer benann
 
 - **Bahn und Tempo.** In `animate` steuert `keys.curves` jedes Segment ab seinem Startschlüssel bis zum nächsten Schlüssel, auch über Bild 0 hinweg. Beispiel für einen vorhandenen IK-Kanal mit Schlüssel bei Bild 0 ist `{"ik":{"nearArm":[{"frame":0,"via":[[10,8],[22,4]],"ease":[0.3,0,0.6,1]}]}}`. Die zwei Bézier-Kontrollpunkte in `via` sind absolute IK-Ziele oder lokale Versätze bei `bones`. `ease` akzeptiert auch bei `fk` eine Zeitkurve `[x1,y1,x2,y2]` mit Werten von 0 bis 1 oder `linear`, `smooth`, `step`. Ohne `frame` gilt das Tempo für den Kanal. `[]` entfernt seine Sonderkurven.
 - **Streckung.** `softness: 3` am Glied in `rig` federt die letzten drei Pixel vor voller Streckung ab. Das kann das freie Ziel geringfügig verfehlen. Fixierte Standfüße und Griffe bleiben exakt.
+- **Knie.** Bei `motion.spatial.kneePops` zeigt `knee.at` die am weitesten gestreckte Pose des betroffenen Bildpaars. Vergleiche [lokale Soft IK und die Zielkurve](OPTIMIZE.md#kniesprünge) in der Vorschau.
 - **Abrollen.** Setze `footRoll: true` in `gait` bei `walk` oder `run`. Eine breite, flache Sohle in `tip` macht Ferse, Sohle, Ballen und Zehen gut unterscheidbar. Für eigene Bewegungen nimmt `keys.roll` je Bein einen Winkel pro Bild von −75 bis 75 Grad, positiv im Uhrzeigersinn. `locks.x` bezieht sich auf den flachen Fuß.
 - **Bahnen prüfen.** `motion_trails` zeichnet mit `limbs: ["nearArm"]` und `points: ["joint","end"]` Ellenbogen und Handgelenk. `space` wählt `scene`, `torso` oder `parent`. Mit `torso` lässt sich der Bezugsknochen angeben. In Szenen mit mehreren Figuren ist `actor` der Index ab 0. Bis zu acht Bahnen inklusive `bones` sind möglich.
 

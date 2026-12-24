@@ -534,3 +534,32 @@ Die beiden Roboter-Gespräche wurden jeweils unter derselben Gesprächs-ID mit i
 Alle sechs Erstaufträge lieferten abspielbare, geprüfte und geschützte Exporte. Über die neun Exporte einschließlich der erneuten Nachtfassung stimmten alle 384 Bilder der Offline-HTML-Vorschauen in Chromium, der GIFs und der Spritesheets mit den PNG-Dateien überein. Bildzeiten und Projektstände passten ebenfalls. Die fünf fehlerhaften MCP-Aufrufe betrafen ein Gelenk, zwei ganzzahlige Parameter, Bildzeiten und die erneute Exportprüfung. Sol korrigierte alle selbst.
 
 Zusätzlich scheiterten zehn Shell-Abfragen zum Nachschlagen und Auflisten von Dateien. Die CLI verwarf einen Fortsetzungsstart noch vor dem Modellaufruf wegen des nur beim Erststart gültigen Schalters `--no-subagents`. Nach Entfernen dieses Schalters lief das unveränderte Gespräch weiter. Die lokalen Rohdaten, Erstversuche und Prüfungen liegen unter `runs/alltag-kurz/`.
+
+## 24.12.2026 · Knie bei fast gestrecktem Bein
+
+Alle vier Läufe verwendeten die Codex-CLI mit `gpt-6.2-sol` auf `medium` und verfügbarer `AGENTS.md`. Sol arbeitete ohne Eingriffe. Die Zeiten sind die addierten Laufzeiten der jeweiligen Aufträge. Die MCP-Spalte enthält auch Aufrufe, die bei der Eingabeprüfung scheiterten. Gecachte Tokens sind in der Eingabe enthalten.
+
+| Lauf unter `runs/` | Sekunden | MCP | Fehler | Eingabe | Gecacht | Ausgabe |
+|---|---:|---:|---:|---:|---:|---:|
+| `knee-free`, erster Änderungsauftrag | 36,6 | 12 | 0 | 313.298 | 292.791 | 957 |
+| `knee-reset`, unabhängige Wiederholung | 60,7 | 13 | 1 | 398.709 | 376.699 | 1.632 |
+| `knee-limbs`, vier technische Aufgaben | 444,3 | 97 | 3 | 1.801.712 | 1.683.219 | 17.456 |
+| `knee-bones`, zwei technische Aufgaben | 206,8 | 54 | 2 | 1.204.971 | 1.129.250 | 8.007 |
+
+### Freie Wahl der Korrektur
+
+> Mach die Bewegung im Projekt fold geschmeidiger und exportiere sie.
+
+Beide Läufe starteten mit einer eigenen Kopie desselben mechanischen Gelenks. Zwei Segmente von je zehn Pixeln erreichen in neun Bildern zu je 80 ms die Abstände 16, 17, 18, 19, 20, 19, 18, 17 und 16 Pixel. Am Umkehrpunkt springt das Knie seitlich drei Pixel hin und zurück. Die Diagnose zählt zwei Übergänge.
+
+Im ersten Versuch wählte Sol aus der Vorschau die lokale Soft IK mit einem Pixel Dämpfung in Bild 4. Die seitlichen Knieabstände änderten sich von `6 5 4 3 0 3 4 5 6` auf `6 5 4 3 2 3 4 5 6`. Alle Knöchelpixel und Bildzeiten blieben gleich. Am Umkehrpunkt bleibt eine leichte Beugung sichtbar.
+
+Nach der Änderung am Zurücksetzen der Dämpfung erhielt Sol denselben Auftrag nochmals mit der ursprünglichen Eingabe. Der Server lehnte gebrochene Zielkoordinaten ab. Sol setzte anschließend zwölf Winkelposen zu je 60 ms. In dieser Fassung streckt sich das Gelenk vollständig. Der größte seitliche Schritt beträgt bei beiden Lösungen einen Pixel. Beide Prüfungen melden null Kniesprünge. Pro Lauf scheiterte außerdem eine Dateisuche außerhalb des MCP. Zwei Läufe am selben Gelenk belegen keine allgemeine Trefferquote.
+
+### Technische Aufgaben und Gegenproben
+
+`npm run test:codex` mit `--limbs` und `--bones` startete je Reihe mit leerem Projektspeicher. Folgeaufgaben nutzten die bereits erstellte Läuferin beziehungsweise Pilotin. Alle zehn Clips bestanden beim ersten Versuch. Keiner löste den speziellen Kniehinweis aus. Die hintere Hand der Läuferin ist beim Gehen in sechs und beim Sprint in vier Bildern weitgehend verdeckt. Beim Luchs gibt es drei allgemeine Sprungwarnungen. Beim Winken bleibt die Fliegerbrille sichtbar.
+
+Zum Vergleich benötigte `guard-limbs` 95 Aufrufe, 484,7 s und 16.593 Ausgabetokens. Damals war die hintere Hand in sechs beziehungsweise drei Bildern verdeckt. `rust-bones` brauchte 44 Aufrufe, 213,1 s und 8.126 Ausgabetokens. Beim Winken sank die Zahl allgemeiner Gelenkwarnungen von fünf auf null. Die Figuren wurden neu gezeichnet. Die Unterschiede lassen sich keiner einzelnen Änderung zuschreiben.
+
+In Chromium stimmten alle 131 Bilder der zwölf HTML-Exporte mit den PNG-Dateien überein. Alle Skelettansichten ließen sich einschalten. Die Fehlersimulation erkannte 20 von 20 eingebauten Fehlern, darunter eine zu unempfindliche Knieprüfung und das Ignorieren der Bildzeiten bei der Kurvenmessung.
