@@ -16,6 +16,7 @@ import { detailOptions, checkDetails } from "./details.js";
 import { sheetOptions, useSheet } from "./sheets.js";
 import { lightingOptions, setLighting } from "./lighting.js";
 import { Store } from "./store.js";
+import { checkpointId } from "./checkpoints.js";
 import { compareClips } from "./compare.js";
 import {
   animate,
@@ -50,6 +51,9 @@ import { capture, compressTargets, insertPoses, insertArticulation, transfer } f
 import { gait, gaitOptions } from "./gait.js";
 import { transition, transitionOptions } from "./transition.js";
 import { budget, frameChoice, planTiming, previewFrames, times, timing } from "./timing.js";
+import { camera, cameraFrame } from "./camera.js";
+import { physicsFrame } from "./scene.js";
+import { batchOptions, inspectBatch } from "./batch.js";
 
 const store = new Store(process.argv[2] ?? "artwork");
 const trace = process.argv[3] === "--trace";
@@ -59,10 +63,18 @@ const area = z
   .pipe(z.tuple([coord, coord, size, size]))
   .describe("[x,y,width,height]");
 const layers = z.array(layer).min(1).max(64);
+const sceneCamera = camera
+  .nullable()
+  .optional()
+  .describe(
+    "Animated camera. keys=[{frame,x,y,zoom?}]. Parallax by layer or actor, tile layers for continuous pans. Use null to reset.",
+  );
 
 function summary(p: Project) {
   return {
     project: p.id,
+    protected: store.archive.protected(p.id),
+    sessionStart: store.archive.start(p.id),
     size: [p.width, p.height],
     layers: p.layers.map((l) => l.name),
     clips: Object.fromEntries(Object.entries(p.animations).map(([k, a]) => [k, a.durations.length])),
@@ -283,6 +295,7 @@ function createServer() {
       project: id,
       animation: name,
       ...timing,
+      camera: sceneCamera,
       tracks: tracks.optional(),
       poses: z
         .array(poseMark)
@@ -312,6 +325,7 @@ function createServer() {
             a.animation,
             {
               durations,
+              camera: a.camera ?? undefined,
               tracks: a.tracks,
               subpixel: a.subpixel,
               articulation: a.poses
@@ -325,6 +339,7 @@ function createServer() {
             },
             a.replace,
           );
+          if (a.camera === null) delete clip(p, a.animation).camera;
         }),
       ),
   );
@@ -516,29 +531,89 @@ function createServer() {
     },
   );
   tool(
+    "checkpoint",
+    "Save, list, preview or restore complete project states across sessions, including rigs, drawings, animations and linked sources. The first edit saves 'start'. Use preview to see which projects would change. Restore keeps existing protections, creates a safety copy and requires includeLinked when linked projects changed. Use compare with checkpoint for pixel differences.",
+    {
+      project: id,
+      action: z.enum(["save", "list", "preview", "restore"]),
+      label: z.string().trim().min(1).max(120).optional(),
+      checkpoint: checkpointId.optional(),
+      includeLinked: z.boolean().optional(),
+    },
+    ({ project, action, label, checkpoint, includeLinked }) => {
+      if (label !== undefined && action !== "save") throw Error("label is for save only");
+      if (includeLinked !== undefined && action !== "restore")
+        throw Error("includeLinked is for restore only");
+      if (action === "preview" || action === "restore") {
+        if (!checkpoint) throw Error("Supply a checkpoint id or start");
+        return { data: store.restore(project, checkpoint, includeLinked, action === "preview") };
+      }
+      if (checkpoint) throw Error("Choose preview or restore to use a checkpoint");
+      if (action === "list")
+        return {
+          data: {
+            project,
+            sessionStart: store.archive.start(project),
+            checkpoints: store.archive.list(project),
+          },
+        };
+      return { data: store.archive.save(project, "manual", label) };
+    },
+  );
+
+  tool(
+    "protection",
+    "Reviewed exports are automatically protected across sessions, including linked scene pixels, timing and skeletons. Use status to see locks or lock after review. Only unlock named clips for intentional revisions to those clips. Unlock saves a backup. Never unlock earlier clips to work around an unrelated edit or undo.",
+    {
+      project: id,
+      action: z.enum(["status", "lock", "unlock"]),
+      animations: z.array(name).min(1).max(32).optional(),
+    },
+    ({ project, action, animations }) => {
+      const p = store.load(project);
+      if (action === "status") return { data: { project, protected: store.archive.protected(project) } };
+      if (!animations) throw Error("Explicitly name the animations to " + action);
+      if (action === "unlock") return { data: store.archive.unlock(project, animations) };
+      const r = new Renderer(store.load);
+      const selected = animations.map((key) => {
+        const inspection = inspectClip(r, p, key);
+        if (reviews.missing(inspection).length) throw Error("Run review before locking " + key);
+        return [key, inspection.integrity] as const;
+      });
+      return { data: { protected: store.archive.lock(project, Object.fromEntries(selected), "lock") } };
+    },
+  );
+
+  tool(
     "compare",
-    "Compare up to 32 clips pixel by pixel including timings and clipping. Default baseline is the previous saved project version (revisionsBack=1..20). Or set referenceProject / referenceAnimation for a live comparison. Linked scene sprites always use current versions. Missing frames count as full-frame changes.",
+    "Compare up to 32 clips pixel by pixel including timings and clipping. Use checkpoint='start' for all changes since the first edit of this session or a checkpoint id for frozen linked sources. Default compares only the previous saved revision (revisionsBack=1..20) with live sources. Or set referenceProject / referenceAnimation for a live comparison. Missing frames count as full-frame changes.",
     {
       project: id,
       ...selection,
       animations: z.array(name).min(1).max(32).optional(),
       revisionsBack: z.int().min(1).max(20).optional(),
+      checkpoint: checkpointId.optional(),
       referenceProject: id.optional(),
       referenceAnimation: name.optional(),
     },
     (a) => {
-      if (a.revisionsBack && a.referenceProject) throw Error("Choose history or a reference project");
+      if ([a.revisionsBack, a.referenceProject, a.checkpoint].filter(Boolean).length > 1)
+        throw Error("Choose revision, checkpoint or reference project");
       const current = store.load(a.project),
         keys = selected(a);
       if (a.referenceAnimation && keys.length !== 1)
         throw Error("Choose one animation with referenceAnimation");
-      const ref = a.referenceProject
-        ? store.load(a.referenceProject)
-        : a.revisionsBack || !a.referenceAnimation
-          ? store.previous(a.project, a.revisionsBack)
-          : current;
+      const saved = a.checkpoint ? store.archive.open(a.project, a.checkpoint) : undefined;
+      const ref = saved
+        ? saved.load(a.project)
+        : a.referenceProject
+          ? store.load(a.referenceProject)
+          : a.revisionsBack || !a.referenceAnimation
+            ? store.previous(a.project, a.revisionsBack)
+            : current;
       const results = keys.map(
-        (k) => [k, compareClips(store.load, ref, a.referenceAnimation ?? k, current, k)] as const,
+        (k) =>
+          [k, compareClips(store.load, ref, a.referenceAnimation ?? k, current, k, saved?.load)] as const,
       );
       return { data: a.animations ? Object.fromEntries(results) : results[0][1] };
     },
@@ -574,22 +649,37 @@ function createServer() {
   );
   tool(
     "compose_scene",
-    "Place sprite clips above the background. x,y = top left, path = increasing [frame,x,y] absolute linear keyframes. flip mirrors horizontally. Omit cycles for native timing or set cycles='fit' for seamless phase. Optional groundY and plantFeet pin stances in scene space. Check analyze.scene for slip and loop. Supports durationMs.",
-    { project: id, animation: name, ...timing, actors: z.array(actor).min(1).max(16) },
+    "Place sprite clips above the background. x,y = top left, path = increasing [frame,x,y] absolute linear keyframes. flip mirrors horizontally. Omit cycles for native timing or set cycles='fit' for seamless phase. Optional groundY and plantFeet pin stances. camera pans and zooms with parallax. Only actors with body collide. Use dynamic bodies with velocity, mass, gravity or impulses, static obstacles or kinematic path pushers. Check analyze.scene for contacts, slip and loop. Supports durationMs.",
+    { project: id, animation: name, ...timing, actors: z.array(actor).min(1).max(16), camera: sceneCamera },
     (a) =>
       changed(
         store.change(a.project, (p) => {
-          animate(p, a.animation, { durations: times(a, p), actors: a.actors });
+          animate(p, a.animation, {
+            durations: times(a, p),
+            actors: a.actors,
+            camera: a.camera ?? undefined,
+          });
           const r = new Renderer(store.load);
           const scene = clip(p, a.animation);
+          if (a.camera === null) delete scene.camera;
           for (const actor of a.actors) if (actor.plantFeet) r.playback(scene, actor);
         }),
       ),
   );
 
   tool(
+    "inspect_batch",
+    "Measure all frames in one call instead of repeating inspect. colors (RRGGBB, #RRGGBB or palette keys) give exact pixel counts, centers and boxes per region. Also tracks details, actor placements and joint visibility in screen space. Optional start/end/step, summaryOnly for compact reports.",
+    { project: id, animation: name.optional(), ...batchOptions },
+    ({ project, animation, ...options }) => ({
+      data: inspectBatch(new Renderer(store.load), store.load(project), animation ?? "base", options),
+    }),
+    true,
+  );
+
+  tool(
     "inspect",
-    "List projects or inspect size, palette, pivots and clips. Use allLayers=true for ALL source commands in one call. Supply layer for a single source, animation for tracks, frame to limit to ONE pose with joint depths, spatial angles and projected lengths, region for pixel rows.",
+    "List projects or inspect size, palette, pivots and clips. Use allLayers=true for all source commands. Supply layer for a single source, animation for tracks, frame for ONE pose including camera, physics and joints, region for up to 4096 pixels. Use inspect_batch for multiple frames.",
     {
       project: id.optional(),
       allLayers: z.boolean().optional(),
@@ -630,6 +720,10 @@ function createServer() {
               : {
                   frame,
                   ms: timeline.durations[frame],
+                  camera: cameraFrame(timeline, frame),
+                  physics: timeline.actors?.some((actor) => actor.body)
+                    ? physicsFrame(new Renderer(store.load), timeline, frame)
+                    : undefined,
                   action: timeline.action,
                   effects: timeline.effects?.filter(
                     (e) => frame >= (e.start ?? 0) && frame <= (e.end ?? Infinity),
@@ -807,29 +901,43 @@ function createServer() {
 
   tool(
     "export",
-    "Run review first on the final version in this session. Exports HTML player, GIF, PNG frames and sheet.png + sheet.json per clip. Omit animations for all including base. Set requireReview=false only for explicitly unchecked drafts.",
+    "Run review first. Exports HTML, GIF, PNG frames and sprite sheet for each clip. By default protects reviewed exports against future changes, even by undo. Use protect=false for work in progress. This never removes existing locks. Omit animations for all including base. requireReview=false is for unchecked drafts.",
     {
       project: id,
       animations: z.array(name).min(1).max(32).optional(),
       requireReview: z.boolean().optional(),
+      protect: z.boolean().optional(),
     },
     (a) => {
       const p = store.load(a.project);
       const keys = a.animations ?? Object.keys(p.animations);
       // Cache the same dependency snapshots for preflight and rendering.
       const r = new Renderer(store.load);
-      const checks = keys.map((key) => ({ key, missing: reviews.missing(inspectClip(r, p, key)) }));
+      const checks = keys.map((key) => {
+        const inspected = inspectClip(r, p, key);
+        return { key, missing: reviews.missing(inspected), integrity: inspected.integrity };
+      });
       const pending = checks.filter((c) => c.missing.length);
       if (a.requireReview !== false && pending.length)
         throw Error(
           "Run review on the final clips (up to 4 at once), then export again. Missing or stale: " +
             pending.map((c) => c.key + " (" + c.missing.join(", ") + ")").join("; "),
         );
+      if (a.protect && pending.length) throw Error("Run review before protecting a draft");
+      const exported = checks.map(({ key, missing }) => ({
+        ...exportClip(store, p, key, r),
+        reviewed: !missing.length,
+        ...(missing.length ? { missing } : {}),
+      }));
+      const locked =
+        (a.protect ?? a.requireReview !== false) && !pending.length
+          ? store.archive.lock(p.id, Object.fromEntries(checks.map((c) => [c.key, c.integrity])), "export")
+          : store.archive.protected(p.id);
       return {
-        data: checks.map(({ key, missing }) => ({
-          ...exportClip(store, p, key, r),
-          reviewed: !missing.length,
-          ...(missing.length ? { missing } : {}),
+        data: exported.map((c) => ({
+          ...c,
+          protected: !!locked[c.animation],
+          checkpoint: locked[c.animation],
         })),
       };
     },

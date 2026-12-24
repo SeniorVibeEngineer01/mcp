@@ -90,6 +90,18 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.ok(existsSync(join(result.data[0].path, "index.html")));
   assert.equal(result.data[0].reviewed, true);
   const lake = { ...scene, animations: ["lake"] };
+  assert.equal(result.data[0].protected, true);
+  assert.ok((await call("protection", { ...scene, action: "status" })).data.protected.lake);
+  await call("protection", { ...lake, action: "unlock" });
+  const savedLake = (await call("checkpoint", { ...scene, action: "save", label: "lake" })).data;
+  assert.equal(
+    (await call("compare", { ...scene, animation: "lake", checkpoint: savedLake.checkpoint })).data.identical,
+    true,
+  );
+  assert.equal(
+    (await call("inspect_batch", { ...sprite, animation: "swim", colors: ["23aaf0"] })).data.frames.length,
+    3,
+  );
   await call("draw", { ...sprite, layers: [{ name: "fin", ops: ["dot A 3 2"] }] });
   assert.match((await call("export", lake, true)).data, /review.*lake/);
   await call("analyze", lake);
@@ -98,7 +110,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.equal(proof.image.type, "image");
   assert.equal(proof.data.lake.scene[0].loop.differingPixels, 0);
   await call("draw", { ...sprite, layers: [{ name: "fin", ops: ["dot A 3 2"] }] });
-  assert.equal((await call("export", lake)).data[0].reviewed, true);
+  assert.equal((await call("export", { ...lake, protect: false })).data[0].reviewed, true);
   await call("animate", { ...scene, animation: "lake", frames: 3, ms: 110 });
   await call("export", lake, true);
   assert.equal((await call("export", { ...lake, requireReview: false })).data[0].reviewed, false);
@@ -225,7 +237,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   );
   await call("export", { project: "funke", animations: ["polish"] }, true);
   await call("review", polish);
-  await call("export", { project: "funke", animations: ["polish"] });
+  await call("export", { project: "funke", animations: ["polish"], protect: false });
   await call("optimize_motion", { ...polish, apply: trial.data.recommended }, true);
   const history = await call("optimize_motion", { ...polish, history: true });
   assert.equal(history.data.versions.length, 2);
@@ -455,7 +467,15 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
     details: [{ name: "eye", layer: "fin", at: [7, 7] }],
   });
   assert.equal(detail.data.details[0].name, "eye");
-  await call("rig", { project: "bote", bones: { scarf: { pivot: [10, 14], parent: "body" } } });
+  const addScarf = { project: "bote", bones: { scarf: { pivot: [10, 14], parent: "body" } } };
+  // Even an unpainted new bone changes the exported skeleton overlay.
+  assert.match((await call("rig", addScarf, true)).data, /Protected clip bote/);
+  await call("protection", {
+    project: "bote",
+    action: "unlock",
+    animations: ["gehen", "shortstep", "tempo", "keys"],
+  });
+  await call("rig", addScarf);
   const followThrough = { project: "bote", animation: "gehen", chain: ["scarf"] };
   assert.equal((await call("secondary_motion", { ...followThrough, previewOnly: true })).data.saved, false);
   assert.ok(!(await call("inspect", { project: "bote", animation: "gehen" })).data.timeline.keys.bones.scarf);
@@ -536,7 +556,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   assert.match((await call("export", reachExport, true)).data, /preview/);
   const review = (await call("review", reach)).data;
   assert.deepEqual(review.motion.limbs.farArm.depth.end, [-2, 6]);
-  assert.equal((await call("export", reachExport)).data[0].reviewed, true);
+  assert.equal((await call("export", { ...reachExport, protect: false })).data[0].reviewed, true);
   await call("animate", { ...reach, keys: { depth: { farArm: [] } } });
   await call("export", reachExport, true);
   await call("undo", { project: "robo" });
@@ -597,7 +617,7 @@ test("stdio client negotiates the catalog and uses all tools", async (t) => {
   await call("export", around, true);
   const verified = await call("review", spatial);
   assert.ok(verified.data.motion.limbs.farArm.depth);
-  assert.equal((await call("export", around)).data[0].reviewed, true);
+  assert.equal((await call("export", { ...around, protect: false })).data[0].reviewed, true);
   await call("rig", { project: "robo", volumes: {} });
   await call("export", around, true);
   await call("undo", { project: "robo" });

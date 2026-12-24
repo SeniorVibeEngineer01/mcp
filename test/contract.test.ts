@@ -177,6 +177,9 @@ test("A one-pixel source edit in the middle of a scene blocks the whole batch be
   const batch = { project: scene.project, animations: ["base", "duet"] };
   await call("review", batch);
   const previous = (await call("export", batch)).data;
+  assert.ok(previous.every((item: { protected: boolean }) => item.protected));
+  await call("edit", { ...sprite, replace: true, cels: { 2: ["dot R 0 1"] } }, /Protected clip harbor\/duet/);
+  await call("protection", { ...batch, action: "unlock" });
   const files = () => readdirSync(join(root, "exports", scene.project)).sort();
   const before = files();
   // Only wave frame 2 changes. Neither the first nor the last scene frame displays it.
@@ -200,6 +203,162 @@ test("A one-pixel source edit in the middle of a scene blocks the whole batch be
   await call("export", batch, /base.*duet/);
   await call("review", batch);
   assert.equal((await call("export", batch)).data.length, 2);
+});
+
+test("A panning collision keeps world and screen tracks separate across export and recovery", async (t) => {
+  const { call, restart } = await session(t);
+  for (const [project, color] of [
+    ["left", "R"],
+    ["right", "B"],
+  ])
+    await call("create_project", {
+      project,
+      width: 1,
+      height: 1,
+      palette,
+      layers: [{ name: "lamp", ops: ["dot " + color + " 0 0"] }],
+    });
+  const project = "station",
+    shot = { project, animation: "collision" };
+  await call("create_project", {
+    project,
+    width: 12,
+    height: 3,
+    palette,
+    layers: [{ name: "sky", ops: ["dot G 10 0"] }],
+  });
+  await call("compose_scene", {
+    ...shot,
+    frames: 5,
+    ms: 100,
+    actors: [
+      { project: "left", animation: "base", x: 4, y: 2, body: { velocity: [10, 0], restitution: 1 } },
+      { project: "right", animation: "base", x: 9, y: 2, body: { velocity: [-10, 0], restitution: 1 } },
+    ],
+    camera: {
+      keys: [
+        { frame: 0, x: 0, y: 0 },
+        { frame: 4, x: 4, y: 0 },
+      ],
+      layers: { sky: 0.25 },
+    },
+  });
+  const query = { ...shot, colors: ["R", "B", "G"], actors: [0, 1] };
+  const report = (await call("inspect_batch", query)).data;
+  const xs = (series: { samples: number[][] }, i: number) => series.samples.map((row) => row[i]);
+  // The left lamp exactly follows the camera until impact, while the other
+  // moves two screen pixels per frame. Equal masses then swap velocities.
+  assert.deepEqual(xs(report.colors[0], 1), [4, 4, 4, 2, 0]);
+  assert.deepEqual(xs(report.colors[1], 1), [9, 7, 5, 5, 5]);
+  assert.deepEqual(xs(report.actors[0], 4), [4, 5, 6, 5, 4]);
+  assert.deepEqual(xs(report.actors[1], 4), [9, 8, 7, 8, 9]);
+  assert.equal(report.colors[2].last[1], 9);
+  const { timeline } = (await call("inspect", { ...shot, frame: 2 })).data;
+  assert.equal(timeline.camera.x, 2);
+  assert.equal(timeline.physics[0].events[0].timeMs, 200);
+  assert.equal(timeline.physics[0].vx, -10);
+  await call("review", shot);
+  const { checkpoint } = (await call("export", { project, animations: [shot.animation] })).data[0];
+  await restart();
+  await call("animate", { ...shot, camera: null }, /Protected clip/);
+  await call("protection", { project, action: "unlock", animations: [shot.animation] });
+  await call("animate", { ...shot, camera: null });
+  assert.deepEqual(xs((await call("inspect_batch", query)).data.colors[0], 1), [4, 5, 6, 5, 4]);
+  await call("checkpoint", { project, action: "restore", checkpoint });
+  assert.deepEqual((await call("inspect_batch", query)).data, report);
+});
+
+test("Reviewed exports survive retries, shared edits, excessive undo and restarts until explicitly unlocked", async (t) => {
+  const { call, restart } = await session(t);
+  await harbor(call);
+  const project = { project: sprite.project };
+  const selected = { ...project, animations: [sprite.animation] };
+  await call("protection", { ...selected, action: "lock" }, /review/);
+  await call("review", sprite);
+  const frozen = (await call("export", selected)).data[0];
+  assert.ok(frozen.protected && frozen.checkpoint);
+  await restart();
+  assert.equal((await call("inspect", project)).data.protected.wave, frozen.checkpoint);
+  await call("animate", { ...project, animation: "other", frames: 3 });
+  await call("undo", project);
+  // The next undo would remove wave. A rejected request must never pop history.
+  for (let n = 0; n < 2; n++) await call("undo", project, /Protected clip flag\/wave/);
+  await call("edit", { ...project, palette: { R: "ff3399" } }, /Protected clip/);
+  await call("animate", { ...sprite, durations: [40, 100, 60] }, /Protected clip/);
+  await call("edit", { ...project, palette: { U: "101010" } }); // unused color
+  await call("draw", { ...project, layers: [{ name: "otherArt", onlyIn: ["other"], ops: ["dot B 0 0"] }] });
+  assert.equal((await call("compare", { ...sprite, checkpoint: "start" })).data.identical, true);
+  await call("export", { ...selected, requireReview: false, protect: false });
+  await call("edit", { ...project, palette: { R: "ff3399" } }, /Protected clip/);
+  const released = (await call("protection", { ...selected, action: "unlock" })).data;
+  assert.ok(released.backup.checkpoint);
+  await call("animate", { ...sprite, durations: [40, 100, 60] });
+  await call("animate", { ...project, animation: "other", frames: 6 });
+  assert.equal((await call("compare", sprite)).data.identical, true);
+  const delta = (await call("compare", { ...sprite, checkpoint: "start" })).data;
+  assert.equal(delta.timingChanges, 2);
+  assert.equal(delta.changedPixels, 0);
+  await call("review", sprite);
+  await call("protection", { ...selected, action: "lock" });
+  await call(
+    "checkpoint",
+    { ...project, action: "restore", checkpoint: frozen.checkpoint },
+    /Protected clip/,
+  );
+  await call("protection", { ...selected, action: "unlock" });
+  const restored = (
+    await call("checkpoint", { ...project, action: "restore", checkpoint: frozen.checkpoint })
+  ).data;
+  assert.deepEqual(restored.restored, ["flag"]);
+  const original = (await call("inspect", sprite)).data;
+  assert.deepEqual(original.timeline.durations, spriteMs);
+  assert.equal(original.clips.other, undefined);
+  assert.equal(original.palette.U, undefined);
+  await call("checkpoint", { ...project, action: "restore", checkpoint: restored.backup.checkpoint });
+  assert.equal((await call("inspect", sprite)).data.clips.other, 6);
+});
+
+test("A frozen scene compares historical sources and restores the entire graph even beyond undo", async (t) => {
+  const { call, restart } = await session(t);
+  await harbor(call);
+  const project = { project: scene.project };
+  const snap = (await call("checkpoint", { ...project, action: "save", label: "First cut" })).data;
+  assert.deepEqual(snap.linked, ["flag"]);
+  const ref = { ...project, checkpoint: snap.checkpoint };
+  await call("edit", { project: sprite.project, palette: { R: "55aa77" } });
+  const changed = (await call("compare", { ...ref, animation: scene.animation })).data;
+  assert.equal(changed.changedFrames, 7);
+  assert.equal(changed.timingChanges, 0);
+  for (let i = 0; i < 22; i++)
+    await call("animate", { ...project, animation: "other", frames: 1, ms: 100 + i * 10 });
+  await restart();
+  assert.ok(
+    (await call("checkpoint", { ...project, action: "list" })).data.checkpoints.some(
+      (c: { label: string }) => c.label === "First cut",
+    ),
+  );
+  const plan = (await call("checkpoint", { ...ref, action: "preview" })).data;
+  assert.deepEqual(plan.difference, ["harbor", "flag"]);
+  await call("checkpoint", { ...ref, action: "restore" }, /includeLinked/);
+  await call("review", sprite);
+  await call("protection", { project: sprite.project, action: "lock", animations: ["wave"] });
+  await call("checkpoint", { ...ref, action: "restore", includeLinked: true }, /Protected clip/);
+  assert.equal((await call("inspect", project)).data.clips.other, 1, "no half restore");
+  await call("protection", { project: sprite.project, action: "unlock", animations: ["wave"] });
+  await call("checkpoint", { ...ref, action: "restore", includeLinked: false });
+  assert.equal((await call("inspect", project)).data.clips.other, undefined);
+  assert.equal((await call("compare", { ...ref, animation: scene.animation })).data.changedFrames, 7);
+  const restored = (await call("checkpoint", { ...ref, action: "restore", includeLinked: true })).data;
+  assert.deepEqual(restored.restored, ["flag"]);
+  assert.equal((await call("compare", { ...ref, animation: scene.animation })).data.identical, true);
+  await call("review", scene);
+  const output = (await call("export", { ...project, animations: ["duet"] })).data[0];
+  checkExport(
+    output.path,
+    10,
+    sceneMs,
+    duet.map((rows) => expected(rows, "102030ff")),
+  );
 });
 
 test("Retries of an unchanged subpixel animation do not hide the previous edit from compare and undo", async (t) => {
@@ -345,6 +504,8 @@ test("A color change in linked artwork reveals exactly the visible detail, leavi
     );
   }
   await check("R");
+  await call("edit", { ...atlas, palette: { R: "00ff00" } }, /Protected clip face\/look/);
+  await call("protection", { ...selection, action: "unlock" });
   await call("edit", { ...atlas, palette: { R: "00ff00" } });
   await call("export", selection, /look.*preview/);
   await check("G");
@@ -427,7 +588,7 @@ for (const backend of ["typescript", "rust"]) {
       async function exportedPixels() {
         const proof = await call("review", clip);
         assert.deepEqual(proof.data.images, ["normal", "skeleton"]);
-        const result = await call("export", { ...actor, animations: [clip.animation] });
+        const result = await call("export", { ...actor, animations: [clip.animation], protect: false });
         const dir = join(result.data[0].path, "frames");
         return readdirSync(dir)
           .sort()
