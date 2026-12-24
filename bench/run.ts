@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { resolve, join } from "node:path";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, cpSync } from "node:fs";
 import { strict as check } from "node:assert";
 import { GifReader } from "omggif";
 import { PNG } from "pngjs";
@@ -19,12 +19,15 @@ import { atelierPrompt, atelierTechnical, verifyAtelier } from "./atelier.js";
 import { depthPrompt, depthTechnical, spatialTechnical, verifyDepth } from "./depth.js";
 import { boxer, optimizePrompt, verifyPolish } from "./optimize.js";
 import { regattaPrompt, verifyRegatta } from "./regatta.js";
+import { interactionPrompt, verifyInteraction } from "./interaction.js";
+const interactionSuite = process.argv.includes("--interaction");
 const regattaSuite = process.argv.includes("--regatta");
 const optimizeSuite = process.argv.includes("--optimize");
 const spatialSuite = process.argv.includes("--spatial");
 const depthSuite = spatialSuite || process.argv.includes("--depth") || process.argv.includes("--depth-auto");
 const atelierSuite = process.argv.includes("--atelier") || process.argv.includes("--atelier-auto");
 const guided =
+  interactionSuite ||
   optimizeSuite ||
   spatialSuite ||
   process.argv.includes("--atelier-auto") ||
@@ -44,11 +47,19 @@ if (
     depthSuite,
     optimizeSuite,
     regattaSuite,
+    interactionSuite,
   ].filter(Boolean).length > 1
 )
   throw Error("Choose one test suite");
 const articulated = limbSuite || boneSuite;
-const oneShot = musicSuite || effectsSuite || atelierSuite || depthSuite || optimizeSuite || regattaSuite;
+const oneShot =
+  musicSuite ||
+  effectsSuite ||
+  atelierSuite ||
+  depthSuite ||
+  optimizeSuite ||
+  regattaSuite ||
+  interactionSuite;
 const tasks = oneShot ? [] : boneSuite ? boneTasks : limbSuite ? limbTasks : standardTasks;
 const [runName, sourceRun] = process.argv
   .slice(2)
@@ -67,6 +78,7 @@ const [runName, sourceRun] = process.argv
         "--spatial",
         "--optimize",
         "--regatta",
+        "--interaction",
       ].includes(s),
   );
 if (optimizeSuite && !sourceRun)
@@ -340,6 +352,7 @@ json(join(dir, "run.json"), {
   spatialSuite,
   optimizeSuite,
   regattaSuite,
+  interactionSuite,
   agentsAvailable: existsSync("AGENTS.md"),
   original,
   guided,
@@ -361,7 +374,9 @@ if (oneShot) {
               : "")
           : regattaSuite
             ? regattaPrompt
-            : musicPrompt;
+            : interactionSuite
+              ? interactionPrompt
+              : musicPrompt;
   writeFileSync(join(dir, "prompt.txt"), prompt);
   const start = performance.now();
   const result = await execute(prompt);
@@ -382,7 +397,9 @@ if (oneShot) {
           ? verifyEffects(soundRoot, store.root, exports, automatic)
           : regattaSuite
             ? verifyRegatta(exports.at(-1))
-            : verifyMusic(store.root);
+            : interactionSuite
+              ? verifyInteraction(store, log)
+              : verifyMusic(store.root);
   json(join(dir, "verified.json"), report);
   if ((guided || regattaSuite) && "checks" in report)
     for (const [name, passed] of Object.entries(report.checks))
@@ -390,7 +407,16 @@ if (oneShot) {
   console.log(elapsedMs + " ms", result.cliToolEvents + " tool calls", result.usage, report);
 }
 // Reuse only fully verified snapshots. Never overwrite the earlier attempt or its exports.
+// The live archive in a failed run may contain later, unverified changes. Freeze
+// the server's own metadata at each verified step and resume from the last one.
+function copyArchive(from: string, to: string) {
+  for (const name of [".protected", ".checkpoints"]) {
+    const source = join(from, name);
+    if (existsSync(source)) cpSync(source, join(to, name), { recursive: true });
+  }
+}
 let resume = Boolean(sourceRun);
+let verifiedArchive: string | undefined;
 for (const [i, task] of tasks.entries()) {
   const out = join(dir, String(i + 1));
   mkdirSync(out);
@@ -418,9 +444,15 @@ for (const [i, task] of tasks.entries()) {
       ])
         copyFileSync(join(previous, f), join(out, f));
       copyFileSync(join(out, "project.json"), join(store.root, task.project + ".json"));
+      copyArchive(previous, out);
+      verifiedArchive = out;
       continue;
     }
     resume = false;
+  }
+  if (verifiedArchive) {
+    copyArchive(verifiedArchive, store.root);
+    verifiedArchive = undefined;
   }
   const start = performance.now(),
     first = calls().length;
@@ -455,9 +487,11 @@ for (const [i, task] of tasks.entries()) {
   console.log(elapsedMs + " ms", log.length + " tool calls", stats.usage);
   check.ok(result.cliToolEvents > 0, "No pixelart tool calls in Codex JSONL");
   const report = verify(i, log, out);
+  copyArchive(store.root, out);
   json(join(out, "verified.json"), report);
   console.log("Verified", Object.keys(report));
 }
+if (verifiedArchive) copyArchive(verifiedArchive, store.root);
 if (limbSuite) console.log(writeGallery(dir));
 if (boneSuite) {
   const pilot = store.load("pilot"),

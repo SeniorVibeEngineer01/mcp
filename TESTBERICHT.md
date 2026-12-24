@@ -452,3 +452,40 @@ Im ersten Sprintauftrag nutzte Sol viermal `undo` und meldete die früheren Clip
 Die beiden Folgeaufträge für Laterne und Luchs bestanden ebenfalls. Beim Luchs sind die geduckte Ausgangsposition und die gestreckte Flugphase gut unterscheidbar. Im Trab liegen die Beine zeitweise eng übereinander. Die zusätzliche Offline-Prüfung im Browser öffnete alle sieben Clips der Galerie und verglich die 30 Regatta-Bilder im HTML-Player pixelweise mit den PNG-Dateien. Alle stimmten überein.
 
 Der abschließende Lauf mit geladenem Rust-Modul bestand alle 209 Node-Tests ohne übersprungene Fälle. Fünf Rust-Tests, Prettier, `cargo fmt` und Clippy mit Warnungen als Fehler bestanden ebenfalls.
+
+## 24.12.2026 · Clipschutz, Speicherstände, Sammelabfragen und Szenenphysik
+
+Alle drei neuen Läufe starteten mit leerem Projektspeicher über die Codex-CLI mit `gpt-6.2-sol` auf `medium`. Sol hatte Zugriff auf die damalige `AGENTS.md`. Die Hinweise zu den neuen Werkzeugen in dieser Datei kamen erst anschließend hinzu. Sol erstellte und prüfte alle Grafiken selbst. Es gab keine Eingriffe, Korrekturhinweise oder Wiederholungen. Die Auswertung unten erfolgte unabhängig. Die Regatta gab Motiv und Messkriterien vor und ließ die Werkzeugwahl offen. Der Roboter- und der Gliedmaßentest waren technische Aufträge.
+
+| Lauf | Dauer | CLI | Server | Fehler | Eingabe | Im Cache | Ausgabe |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `regatta-first`, frühere Referenz | 64,959 s | 66 | 66 | 1 | 207.806 | 189.023 | 2.377 |
+| `batch-regatta` | 62,935 s | 7 | 6 | 1 | 208.983 | 178.990 | 2.041 |
+| `collision-first` | 83,192 s | 12 | 12 | 0 | 315.367 | 292.736 | 3.137 |
+| `guard-limbs`, vier Aufgaben | 484,661 s | 95 | 94 | 4 | 1.995.196 | 1.848.716 | 16.593 |
+
+Die CLI zählt auch Aufrufe, die bereits an der Eingabeprüfung scheitern. Die Serverzeiten der drei neuen Läufe summierten sich je Lauf auf 4,015 s, 3,976 s und 29,387 s. Die Eingabetokens enthalten die im Cache gefundenen Tokens.
+
+### Regatta
+
+Beim identischen Auftrag sank die Gesamtzahl der Aufrufe um 89 %. Sol verwendete zwei `inspect_batch` statt 62 einzelner `inspect`. Ein `edit` mit leerer Ebenenliste scheiterte. Beide Boote blieben in ihrer Bildhälfte und bewegten sich gleichmäßig. Vor dem dunklen Wasser waren die roten und blauen Segel in allen 30 Bildern gut zu unterscheiden. Sie enthielten je 40 Pixel der Messfarbe. Zwei eigenständige Zeichnungen und je ein Lauf reichen für eine Aussage über Zeit- oder Tokenersparnis nicht aus.
+
+Ein zusätzlicher technischer Test fragte beide Farben in der ursprünglichen Szene mit **einem** Aufruf ab. Für alle 60 Messungen stimmten Pixelzahlen, Schwerpunkte auf drei Nachkommastellen und Begrenzungsrechtecke mit den unabhängig dekodierten PNGs überein. Die Antwort umfasste 2.938 Byte.
+
+### Zwei Lieferroboter auf dem Bahnsteig
+
+`npm run test:codex -- <laufname> --interaction` prüft die Szene anhand vorgegebener Eckdaten. Beide gleich schweren Roboter starten mit 40 Pixel Abstand und fahren mit je 20 Pixeln pro Sekunde aufeinander zu. Die Lampen zeigen nach einer Sekunde den Richtungswechsel. Die Kamera fährt 20 Pixel nach rechts und der ferne Stern wandert fünf Pixel nach links. Alle 21 PNGs folgten den aus dem Auftrag errechneten Bahnen. Beide Roboter bleiben am Kontakt unterscheidbar. Die Kamera springt beim Wiederholen auf die Startposition zurück.
+
+Sol speicherte einen benannten Stand und exportierte die Szene mit aktivem Schutz. Eine zusätzliche Prüfung derselben Dateien bestätigte Körperabstände, Massen, Geschwindigkeiten, Abprall, GIF-Pixel und Bildzeiten. Im Offline-Browser entsprachen alle 51 Bilder beider neuen Szenen in der HTML-Vorschau den PNG-Dateien.
+
+### Vier Figurenaufträge
+
+Ruhe und Gehen, Sprint und Sprung, Laternensignal sowie Trab und Satz des Luchses bestanden jeweils beim ersten Versuch. Die beiden Folgeaufträge übernahmen die zuvor geprüfte Läuferin. Alle früheren Bilder und Zeiten der Läuferin blieben erhalten. Keiner der sieben Clips wurde entsperrt. Sol korrigierte drei widersprüchliche Zeitangaben und eine ungültige Angabe für die Gliedmaßenbreite selbst.
+
+Die Galerie ließ sich offline mit allen sieben Clips und Skelettansichten bedienen. Die Flugphase des Luchses und das Anheben der Laterne sind deutlich lesbar. Die Analyse meldet am hinteren Arm der Läuferin Verdeckungen in sechs Gehbildern, drei Sprintbildern und einem Sprungbild. In der Sichtprüfung verschwindet der Handschuh dabei weitgehend hinter dem Körper. Der Schutz bewahrt auch solche gestalterischen Schwächen.
+
+### Technische Gegenproben
+
+Alle 239 Node-Tests und die Formatprüfung bestanden. Die Tests decken unter anderem wiederholtes `undo`, verknüpfte Quellen, fehlende Projektdateien und die Wiederherstellung nach über 20 Schritten ab. Eine separate Wiederaufnahme aus einer Testkopie erhielt die sieben Sperren und die zugehörigen Speicherstände. Die Testumgebung sichert diese Metadaten künftig mit jedem bestandenen Schritt.
+
+Beim ersten Fehlertest erkannte die Sicherheitskopie eine beschädigte Quelle auch bei deaktivierter Prüfung im Leseweg. Eine zusätzliche Gegenprobe prüft jetzt die schreibfreie Vorschau. Im Abschlusslauf wurden alle 18 absichtlich eingebauten Fehler erkannt. Fünf davon betreffen die neuen Funktionen und simulieren eine wirkungslose Sperre, eine fehlende Integritätsprüfung, falsches Kameratiming, gerundete Farbschwerpunkte und ignorierte Massen.

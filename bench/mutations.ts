@@ -12,7 +12,31 @@ mkdirSync(runs, { recursive: true });
 const tmp = mkdtempSync(join(runs, "mutations-"));
 const playback = "MCP playback";
 const faults = [
-  // module, single edit, replacement, expected test, failure evidence
+  // module, single edit, replacement, expected test, failure evidence, optional test file
+  [
+    "checkpoints",
+    "signature !== protection.integrity",
+    "false",
+    "Reviewed exports survive",
+    "edit ",
+    "contract",
+  ],
+  [
+    "checkpoints",
+    "fingerprint(text) !== hash",
+    "false",
+    "Corruption in the last dependency",
+    "Missing expected exception",
+  ],
+  [
+    "camera",
+    "elapsed / total",
+    "(i - left.frame) / (key.frame - left.frame)",
+    "Camera keys interpolate",
+    "quarter of the elapsed camera time",
+  ],
+  ["batch", "precise(sx / n)", "Math.round(sx / n)", "A single full-canvas batch", "red sail centroid"],
+  ["physics", "1 / (b.mass ?? 1)", "1", "Different masses exchange", "rebound of the lighter body"],
   ["scene", "if (ms < t)", "if (ms <= t)", playback, "scene preview"],
   ["scene", "actor.offsetMs ?? 0", "0", playback, "scene preview"],
   ["scene", "ms * cycles * period", "ms * cycles * length", playback, "scene preview"],
@@ -48,6 +72,7 @@ const faults = [
     "0.5",
     "A fast forearm",
     "missed forearm crossing",
+    "spatial",
   ],
   [
     "ik3",
@@ -58,8 +83,9 @@ const faults = [
   ],
 ] as const;
 
-function run(pattern: string) {
-  const tests = ["contract", "spatial", "timing"].map((f) => join(tmp, "test", f + ".test.js"));
+const suites = ["contract", "spatial", "timing", "checkpoints", "camera", "batch", "physics"];
+function run(pattern: string, modules = suites) {
+  const tests = modules.map((f) => join(tmp, "test", f + ".test.js"));
   const execution = spawnSync(
     process.execPath,
     ["--test", "--test-reporter=tap", "--test-name-pattern=" + pattern, ...tests],
@@ -83,13 +109,14 @@ try {
   for (const name of titles) check.ok(control.log.includes(" - " + name), "Missing control test " + name);
   console.log("Unmodified control passed");
   const failures: string[] = [];
-  for (const [module, original, fault, title, evidence] of faults) {
+  for (const [module, original, fault, title, evidence, fileOverride] of faults) {
     const file = join(tmp, "src", module + ".js");
     const code = readFileSync(file, "utf8");
     const label = module + ": " + original + " -> " + fault;
     check.equal(code.split(original).length, 2, "Missing or ambiguous mutation site " + label);
     writeFileSync(file, code.replace(original, fault));
-    const result = run("^" + title);
+    const suite = fileOverride ?? (suites.includes(module) ? module : "contract");
+    const result = run("^" + title, [suite]);
     writeFileSync(file, code);
     // A crash, import error or unrelated assertion must never count as a detection.
     const expected =
