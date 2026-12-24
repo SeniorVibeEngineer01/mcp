@@ -1,0 +1,109 @@
+// Optional fault injection against disposable copies of the compiled server.
+// Never change the working tree, running MCP processes, native binary or original build.
+import { strict as check } from "node:assert";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const dist = fileURLToPath(new URL("../", import.meta.url));
+const runs = join(dist, "..", "runs");
+mkdirSync(runs, { recursive: true });
+const tmp = mkdtempSync(join(runs, "mutations-"));
+const playback = "MCP playback";
+const faults = [
+  // module, single edit, replacement, expected test, failure evidence
+  ["scene", "if (ms < t)", "if (ms <= t)", playback, "scene preview"],
+  ["scene", "actor.offsetMs ?? 0", "0", playback, "scene preview"],
+  ["scene", "ms * cycles * period", "ms * cycles * length", playback, "scene preview"],
+  ["render", "img.blit(frame, x, y, actor.flip)", "img.blit(frame, x, y, false)", playback, "scene preview"],
+  [
+    "render",
+    "[x, y, angle = 0] = held",
+    "[x, y, angle] = held",
+    "A color change in linked artwork",
+    "clipped",
+  ],
+  ["export", "delay: durations[i]", "delay: durations[0]", playback, "GIF timing"],
+  ["export", "dispose: 2", "dispose: 1", playback, "GIF playback"],
+  ["export", "metadata[i].file), png(f)", "metadata[i].file), png(frames[0])", playback, "PNG pixels"],
+  ["server", "a.requireReview !== false && pending.length", "false", "A one-pixel source edit", "export "],
+  [
+    "store",
+    "JSON.stringify(parsed)",
+    "JSON.stringify(p)",
+    "Retries of an unchanged",
+    "retry consumed an undo slot",
+  ],
+  [
+    "timing",
+    "Math.round((i * ticks) / frames)",
+    "Math.floor((i * ticks) / frames)",
+    "A timing plan",
+    "prefix ",
+  ],
+  [
+    "collision",
+    "slideTime(before, obstacle, sub(armMove, bodyMove))",
+    "0.5",
+    "A fast forearm",
+    "missed forearm crossing",
+  ],
+  [
+    "ik3",
+    "points: [root, best, end]",
+    "points: [root, best, add(end, [1, 0, 0])]",
+    "MCP optimized arm",
+    "forearm stretched",
+  ],
+] as const;
+
+function run(pattern: string) {
+  const tests = ["contract", "spatial", "timing"].map((f) => join(tmp, "test", f + ".test.js"));
+  const execution = spawnSync(
+    process.execPath,
+    ["--test", "--test-reporter=tap", "--test-name-pattern=" + pattern, ...tests],
+    {
+      cwd: tmp,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 120_000,
+    },
+  );
+  if (execution.error) throw execution.error;
+  return { code: execution.status, log: execution.stdout + execution.stderr };
+}
+
+try {
+  cpSync(join(dist, "src"), join(tmp, "src"), { recursive: true });
+  cpSync(join(dist, "test"), join(tmp, "test"), { recursive: true });
+  const titles = [...new Set(faults.map((f) => f[3]))];
+  const control = run("^(" + titles.join("|") + ")");
+  check.equal(control.code, 0, control.log);
+  for (const name of titles) check.ok(control.log.includes(" - " + name), "Missing control test " + name);
+  console.log("Unmodified control passed");
+  const failures: string[] = [];
+  for (const [module, original, fault, title, evidence] of faults) {
+    const file = join(tmp, "src", module + ".js");
+    const code = readFileSync(file, "utf8");
+    const label = module + ": " + original + " -> " + fault;
+    check.equal(code.split(original).length, 2, "Missing or ambiguous mutation site " + label);
+    writeFileSync(file, code.replace(original, fault));
+    const result = run("^" + title);
+    writeFileSync(file, code);
+    // A crash, import error or unrelated assertion must never count as a detection.
+    const expected =
+      result.code === 1 &&
+      result.log.includes("ERR_ASSERTION") &&
+      new RegExp("^not ok [0-9]+ - " + title, "m").test(result.log) &&
+      result.log.includes(evidence);
+    if (!expected) {
+      failures.push(label);
+      console.error(label, result.log.slice(-2500));
+    } else console.log("Detected", label);
+  }
+  console.log(`${faults.length - failures.length}/${faults.length} faults detected`);
+  check.deepEqual(failures, []);
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}

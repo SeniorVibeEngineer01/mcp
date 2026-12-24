@@ -16,6 +16,7 @@
     "start:music": "node dist/src/music/server.js",
     "start:sfx": "node dist/src/sfx/server.js",
     "test": "npm run build && cd dist && node --test",
+    "test:mutations": "npm run build && node dist/bench/mutations.js",
     "format:check": "prettier --check src test bench",
     "test:codex": "npm run build && node dist/bench/run.js",
     "compare": "npm run build && node dist/bench/compare.js"

@@ -416,3 +416,39 @@ Der Erstversuch `regatta-first` mit `gpt-6.2-sol` auf `medium` bestand alle elf 
 | 64,959 s | 1,227 s | 66 | 1 | 207.806 | 189.023 | 2.377 |
 
 62 Aufrufe entfielen auf `inspect`. Eine Abfrage überstieg die Grenze von 4.096 Pixeln. Sol prüfte die Bilder anschließend in kleineren Ausschnitten. Die Zahl der Aufrufe bleibt eine Schwäche dieses Versuchs.
+
+## Unabhängige Prüfungen für den Pixel-Art-Server
+
+`npm test` startet für die neuen MCP-Abläufe jeweils einen eigenen Server über stdio. Die erwarteten Bilder einer kleinen Szene sind von Hand vorgegeben. Geprüft werden unter anderem verdeckte und transparente Pixel, unterschiedliche Abspielgeschwindigkeiten, Spiegelung, exakte Bildwechsel sowie GIF-Wiedergabe mit dem vorherigen Bild im Speicher. Weitere Abläufe prüfen den gemeinsamen Export mehrerer Clips, verknüpfte Zeichnungen und die letzten 20 Änderungen über Neustarts hinweg.
+
+Für 420 Kombinationen aus Laufzeit, Bildrate, Gangart und Leinwandgröße zählt der Test alle erlaubten Bildanzahlen auf. Er prüft die gewählte Bildrate und höchstens 5 ms Rundungsabweichung an jeder Bildgrenze. Bei 72 Kombinationen aus Vierteldrehungen, Drehpunkten und Verschiebungen liefert eine ganzzahlige Koordinatentransformation die Sollwerte für beide Rotationsverfahren.
+
+Der Test für `optimize_motion` überprüft die TypeScript- und die Rust-Variante jeweils an denselben geometrischen Vorgaben. Die Hand liegt anfangs in Bild 3 im Zentrum einer Kugel. Nach der Korrektur müssen die Knochenlängen, die geschützten Handpositionen und Bildpixel sowie die Bildzeiten erhalten bleiben. Pro Bahn werden 117.390 Abstände an beiden Armsegmenten einschließlich des Schleifenübergangs geprüft. Das ist eine Stichprobe. Sie kann beliebig kurze Kontakte zwischen Messpunkten verfehlen. Rust läuft mit, wenn das native Modul gebaut ist.
+
+### Drei reproduzierte Fehler
+
+| Beobachtung vor der Korrektur | Gegenprobe nach der Korrektur |
+|---|---|
+| Eine wiederholte Subpixel-Animation verbrauchte einen weiteren Rückgängig-Schritt, weil die Feldreihenfolge beim Laden wechselte. | Einmaliges `undo` stellt den vorigen Clip wieder her. `compare` erkennt den einzelnen geänderten Pixel. |
+| Bei einer Verschiebung von x=10 auf x=42 übersahen beide Rechenkerne das Hindernis bei x=26,5 zwischen zwei Prüfpunkten. | Für reine Verschiebungen wird zusätzlich der kleinste Abstand gesucht. Vorwärts, rückwärts und mitbewegte Hindernisse sind abgedeckt. Bei Drehungen bleibt die zeitliche Abtastung eine Grenze. |
+| `pixel_checks` meldete einen über den Rand verschobenen Punkt bei fehlendem Drehwinkel als verloren. | Der Bericht nennt nun die Position außerhalb der Leinwand und unterscheidet den Fall von einer Verdeckung und einer ausgeblendeten Ebene. |
+
+`npm run test:mutations` verändert jeweils eine Stelle in einer temporären Kopie des kompilierten JavaScript-Servers und prüft zuerst die unveränderte Kopie. Alle 13 gezielt eingebauten Fehler lösten die vorgesehene Assertion aus. Dazu gehören die drei reproduzierten Fehler, falsche GIF-Zeiten, stehenbleibende Pixel und ein gestreckter Unterarm. Ein Programmabsturz zählt nicht als Treffer. Die Zahl gilt für diese 13 Fälle. Bei Änderungen am kompilierten Code müssen die Eingriffspunkte gegebenenfalls angepasst werden.
+
+### Technischer Sol-Test für die Gliedmaßen
+
+`contracts-limbs` startete mit leerem Projektspeicher. `contracts-limbs-resume` übernahm nur den bestandenen Stand von Aufgabe 1. Beide liefen mit `gpt-6.2-sol` auf `medium` und verfügbarer `AGENTS.md`, ohne Eingriffe oder Hinweise. Die Aufrufe und Fehler stammen aus dem CLI-Protokoll. Die Spalte Server zählt die im MCP protokollierten Aufrufe. Die CLI erfasst auch schon bei der Eingabe abgelehnte Aufrufe.
+
+| Auftrag | Dauer | CLI | Server | Fehler | Eingabe | Im Cache | Ausgabe |
+|---|---|---|---|---|---|---|---|
+| Ruhe und Gehen | 104,179 s | 17 | 16 | 2 | 345.549 | 321.841 | 4.069 |
+| Sprint und Sprung, Erstversuch gescheitert | 140,449 s | 75 | 73 | 2 | 735.649 | 693.957 | 5.284 |
+| Sprint und Sprung, Wiederholung | 123,536 s | 41 | 41 | 1 | 578.534 | 546.474 | 4.816 |
+| Laterne heben | 96,733 s | 22 | 22 | 1 | 451.326 | 426.234 | 3.336 |
+| Trab und Sprung des Luchses | 118,485 s | 20 | 20 | 2 | 388.404 | 356.786 | 4.568 |
+
+Im ersten Sprintauftrag nutzte Sol viermal `undo` und meldete die früheren Clips als unverändert. Gegenüber dem gesicherten Stand wichen zehn von zwölf Gehbildern und zwei von sechs Ruhebildern ab. Die Grundpose blieb gleich. Ein Vergleich allein mit dem letzten Bearbeitungsschritt kann diese Abweichung vom Auftragsbeginn übersehen. Der zweite Versuch bestand die Kontrolle. In der Sichtprüfung waren Absprung, Landung und das Heben der Laterne erkennbar. Beim Gehen war der hintere Handschuh in sieben Bildern weitgehend verdeckt.
+
+Die beiden Folgeaufträge für Laterne und Luchs bestanden ebenfalls. Beim Luchs sind die geduckte Ausgangsposition und die gestreckte Flugphase gut unterscheidbar. Im Trab liegen die Beine zeitweise eng übereinander. Die zusätzliche Offline-Prüfung im Browser öffnete alle sieben Clips der Galerie und verglich die 30 Regatta-Bilder im HTML-Player pixelweise mit den PNG-Dateien. Alle stimmten überein.
+
+Der abschließende Lauf mit geladenem Rust-Modul bestand alle 209 Node-Tests ohne übersprungene Fälle. Fünf Rust-Tests, Prettier, `cargo fmt` und Clippy mit Warnungen als Fehler bestanden ebenfalls.
