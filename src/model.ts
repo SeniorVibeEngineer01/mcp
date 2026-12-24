@@ -6,6 +6,8 @@ import { actionState, validateAction } from "./action.js";
 import { sheets, resolveViews } from "./views.js";
 import { lights, materials, validateLights, validateMaterials } from "./lighting.js";
 import { validateArticulation, validateHands } from "./hands.js";
+import { camera, validateCamera } from "./camera.js";
+import { body, validatePhysics } from "./physics.js";
 
 import { name, id, coord, size, point, palette, commands, index } from "./fields.js";
 export { name, id, coord, size, point, palette, commands, index };
@@ -342,6 +344,7 @@ export const ground = z.strictObject({ y: z.int().min(0).max(511), advanceX: spe
 export const cels = z.record(z.string().regex(/^(0|[1-9]\d?)$|^1[0-7]\d$/), commands);
 export const layerCels = z.record(name, cels);
 export const actor = z.strictObject({
+  body: body.optional(),
   project: id,
   animation: name,
   x: coord,
@@ -435,6 +438,7 @@ export const posePlanState = z.strictObject({
   breakdowns: z.array(poseMark).max(48),
 });
 const animation = z.strictObject({
+  camera: camera.optional(),
   lights: lights.optional(),
   action: actionState.optional(),
   articulation: articulation.optional(),
@@ -519,6 +523,7 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
   const durations = patch.durations ?? prev?.durations;
   if (!durations) throw Error("Set frame count or durations for a new animation");
   const actors = patch.actors ?? prev?.actors;
+  const view = patch.camera ?? prev?.camera;
   const layerSources = patch.layerSources ?? prev?.layerSources;
   const drawingFrames = patch.drawingFrames ?? prev?.drawingFrames;
   const ground = patch.ground ?? prev?.ground;
@@ -556,6 +561,7 @@ export function animate(p: Project, key: string, patch: Partial<Animation>, repl
   const action = patch.action ?? prev?.action;
   const lighting = patch.lights ?? prev?.lights;
   p.animations[key] = {
+    ...(view ? { camera: view } : {}),
     ...(lighting?.length ? { lights: lighting } : {}),
     ...(action ? { action } : {}),
     durations,
@@ -857,6 +863,7 @@ export function validate(p: Project, load: (id: string) => Project) {
     }
   }
   for (const [key, a] of Object.entries(p.animations)) {
+    if (a.camera) validateCamera(p, a);
     if (a.action) validateAction(p, key);
     if (a.lights) validateLights(a);
     const n = a.durations.length;
@@ -918,5 +925,6 @@ export function validate(p: Project, load: (id: string) => Project) {
         last = i;
       }
     }
+    if (a.actors?.some((actor) => actor.body)) validatePhysics(a, load);
   }
 }

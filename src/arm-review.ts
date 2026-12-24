@@ -5,6 +5,7 @@ import type { Anchors, JointPose } from "./limbs.js";
 import type { Project } from "./model.js";
 import type { Raster } from "./pixels.js";
 import type { Renderer } from "./render.js";
+import { worldProject } from "./camera.js";
 
 // A dark enclosed dot is only a candidate, never a semantic identification.
 // Use an explicit layer.eyes for a face drawn into another layer or larger eyes.
@@ -57,6 +58,7 @@ export function armReview(
   poses: Poses,
   playback?: { frame: number; anchors?: Anchors }[],
 ) {
+  p = worldProject(p, key);
   const names = [...poses[0].keys()].filter((k) => p.rig![k].kind === "arm");
   if (!names.length) return { owners: poses.map((_, i) => r.layerIds(p, key, i)) };
   const faces = new Set(

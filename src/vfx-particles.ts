@@ -1,6 +1,7 @@
 import type { Effect } from "./model.js";
 import type { Point } from "./bones.js";
 import { rgba, type Palette, type Raster } from "./pixels.js";
+import { screenPoint, type CameraFrame } from "./camera.js";
 
 // Nominal cycle in milliseconds (0 means one burst), particle count, dark-to-light ramp.
 const presets: Record<Effect["kind"], [number, number, ...string[]]> = {
@@ -33,14 +34,20 @@ function noise(seed: number, id: number, lane = 0) {
   return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
 }
 
-function brush(img: Raster, [cx, cy]: Point, ramp: number[]) {
+function brush(img: Raster, origin: Point, ramp: number[], view?: CameraFrame) {
+  const [cx, cy] = screenPoint(view, origin),
+    size = view?.zoom ?? 1;
   // Effects may enter and leave through the canvas border. Clip analytically so
   // intended weather doesn't trigger the diagnostics for cropped sprite artwork.
   const dot = (x: number, y: number, light: number) => {
-    const u = cx + Math.round(x),
-      v = cy + Math.round(y);
-    if (u >= 0 && v >= 0 && u < img.w && v < img.h)
-      img.set(u, v, ramp[Math.round(clamp(light) * (ramp.length - 1))]);
+    const u = cx + size * Math.round(x),
+      v = cy + size * Math.round(y);
+    if (u >= img.w || v >= img.h || u + size <= 0 || v + size <= 0) return;
+    const color = ramp[Math.round(clamp(light) * (ramp.length - 1))];
+    if (size === 1) img.set(u, v, color);
+    else
+      for (let j = Math.max(v, 0); j < Math.min(img.h, v + size); j++)
+        for (let i = Math.max(u, 0); i < Math.min(img.w, u + size); i++) img.set(i, j, color);
   };
   function streak(x: number, y: number, dx: number, dy: number, light: number) {
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
@@ -91,10 +98,11 @@ export function paintParticles(
   elapsed: number,
   span: number,
   frames: number,
+  view?: CameraFrame,
 ) {
   const [period, baseCount, ...colors] = presets[e.kind];
   const ramp = (e.colors ? [...e.colors].map((c) => palette[c]) : colors).map(rgba);
-  const { dot, star, streak, puff, ring } = brush(img, origin, ramp);
+  const { dot, star, streak, puff, ring } = brush(img, origin, ramp, view);
   const cycles =
     e.cycles ?? (period ? Math.max(1, Math.min(Math.floor(frames / 4), Math.round(span / period))) : 1);
   // Integer time modulo gives exactly the same raster on repeated beats.

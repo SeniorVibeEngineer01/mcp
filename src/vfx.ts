@@ -4,6 +4,7 @@ import { transform, rounded, type Point } from "./bones.js";
 import type { Renderer } from "./render.js";
 import type { Raster } from "./pixels.js";
 import { paintParticles } from "./vfx-particles.js";
+import { viewFor, type CameraFrame } from "./camera.js";
 
 export { effect, effects, kinds, type Effect } from "./model.js";
 
@@ -76,6 +77,7 @@ export function drawEffects(
   frame: number,
   pose: Pose,
   plane: NonNullable<Effect["plane"]>,
+  camera?: CameraFrame,
 ) {
   const a = clip(p, key);
   for (const e of a.effects ?? []) {
@@ -86,6 +88,16 @@ export function drawEffects(
     const ms = a.durations.slice(0, frame).reduce((sum, d) => sum + d, 0);
     const span = endMs - startMs;
     const frames = (e.end ?? a.durations.length - 1) - (e.start ?? 0) + 1;
-    paintParticles(img, p.palette, e, origin, ms - startMs, span, frames);
+    // Global weather fills the viewport. Local effects follow their anchor,
+    // including the parallax factor of an actor.
+    const global =
+      !e.at &&
+      !e.bone &&
+      !e.limb &&
+      e.actor === undefined &&
+      !e.radius &&
+      ["rain", "snow", "leaves", "fog", "fireflies"].includes(e.kind);
+    const view = camera && !global ? viewFor(a, frame, e.actor, camera) : undefined;
+    paintParticles(img, p.palette, e, origin, ms - startMs, span, frames, view);
   }
 }

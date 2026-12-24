@@ -2,6 +2,7 @@ import type { Point } from "./bones.js";
 import { clip, included, type Project } from "./model.js";
 import type { Renderer, LayerTrace } from "./render.js";
 import { Raster } from "./pixels.js";
+import { screenPoint, viewFor, worldPoint } from "./camera.js";
 
 export type Detail = { name: string; layer: string; at: Point; actor?: number; ignore?: number[] };
 export type Target = Detail & { source: "requested" | "protect" | "contrast" };
@@ -124,12 +125,12 @@ export function detailTargets(
 }
 
 type Projection = { at: Point; state: "missing" | "lost" | "clipped"; hits: Point[] };
-type Trace = { raster: Raster; owners: Uint8Array; points: Map<Target, Projection> };
+export type Trace = { raster: Raster; owners: Uint8Array; points: Map<Target, Projection> };
 
 // Label *all* painted source pixels so the exact stable-rotation permutation,
 // protected-pixel swaps and diagonal repair match the normal layer render.
 function traceLayer(targets: Target[], points: Trace["points"]): LayerTrace {
-  return (l, source, project, { pivot: [px, py], x: dx, y: dy, angle }) => {
+  return (l, source, project, { pivot: [px, py], x: dx, y: dy, angle, view }) => {
     const tracked = targets.filter((t) => t.layer === l.name);
     if (!tracked.length) return;
     const { w, h } = source;
@@ -144,8 +145,10 @@ function traceLayer(targets: Target[], points: Trace["points"]): LayerTrace {
       const id = y * w + x + 1;
       const hits = requested.get(id) ?? [];
       const opaque = source.get(x, y);
-      const outside = u < 0 || u >= w || v < 0 || v >= h;
-      points.set(target, { at: [u, v], hits, state: !opaque ? "missing" : outside ? "clipped" : "lost" });
+      const at = screenPoint(view, [u, v]),
+        size = view?.zoom ?? 1;
+      const outside = at[0] + size <= 0 || at[0] >= w || at[1] + size <= 0 || at[1] >= h;
+      points.set(target, { at, hits, state: !opaque ? "missing" : outside ? "clipped" : "lost" });
       if (opaque) requested.set(id, hits);
     }
     if (!requested.size) return;
@@ -169,16 +172,27 @@ function owner(p: Project, id: number) {
   return p.layers[id - 1]?.name ?? "@erased";
 }
 
-export function trackDetails(r: Renderer, p: Project, key: string, targets: Target[], existing?: Raster[]) {
+export function trackDetails(
+  r: Renderer,
+  p: Project,
+  key: string,
+  targets: Target[],
+  existing?: Raster[],
+  options?: {
+    indices?: number[];
+    collect?: boolean;
+    visit?: (i: number, root: Trace, scene: (slot?: number) => Trace) => void;
+  },
+) {
   const a = clip(p, key);
   const rows = targets.map((target) => ({ target, samples: [] as Sample[] }));
   const frames = existing ?? [];
-  if (!targets.length) return { frames: existing ?? r.all(p, key), rows };
+  if (!targets.length && !options) return { frames: existing ?? r.all(p, key), rows };
   const indices = targets.map((t) => {
     const sprite = t.actor === undefined ? p : r.playback(a, a.actors![t.actor]).sprite;
     return sprite.layers.findIndex((l) => l.name === t.layer) + 1;
   });
-  for (let i = 0; i < a.durations.length; i++) {
+  for (const i of options?.indices ?? a.durations.keys()) {
     // The top-level composition and each relevant sprite need distinct ownership
     // maps. Render another actor only if its pixels actually cover a probe.
     const cache = new Map<number, Trace>();
@@ -210,13 +224,14 @@ export function trackDetails(r: Renderer, p: Project, key: string, targets: Targ
       return item;
     }
     const root = scene();
-    if (!existing) frames.push(root.raster);
-    function covering(id: number, [x, y]: Point) {
+    if (!existing && options?.collect !== false) frames.push(root.raster);
+    function covering(id: number, at: Point) {
       if (id < 65 || id > 80) return owner(p, id);
       const slot = id - 65,
         actor = a.actors![slot],
         play = r.playback(a, actor),
         pos = play.samples[i];
+      const [x, y] = worldPoint(viewFor(a, i, slot), at);
       const dx = x - pos.x,
         w = play.sprite.width;
       const local = scene(slot).owners[(y - pos.y) * w + (actor.flip ? w - 1 - dx : dx)];
@@ -231,25 +246,31 @@ export function trackDetails(r: Renderer, p: Project, key: string, targets: Targ
       const play = actor && r.playback(a, actor),
         sprite = play?.sprite ?? p,
         pos = play?.samples[i];
-      const world = ([x, y]: Point): Point =>
-        pos ? [pos.x + (actor!.flip ? sprite.width - 1 - x : x), pos.y + y] : [x, y];
-      if (!source.hits.length) return { state: source.state, at: world(source.at) };
+      const view = pos ? viewFor(a, i, t.actor) : undefined;
+      const screen = ([x, y]: Point): Point =>
+        pos ? screenPoint(view, [pos.x + (actor!.flip ? sprite.width - 1 - x : x), pos.y + y]) : [x, y];
+      if (!source.hits.length) return { state: source.state, at: screen(source.at) };
       let hidden: Sample | undefined;
       for (const hit of source.hits) {
-        const at = world(hit),
-          [x, y] = at;
-        if (x < 0 || y < 0 || x >= p.width || y >= p.height) continue;
-        const top = root.owners[y * p.width + x],
-          local = owners[hit[1] * sprite.width + hit[0]];
-        if (local === index && (t.actor === undefined || top === 65 + t.actor))
-          return { state: "visible", at };
-        const internal = t.actor !== undefined && (top === 65 + t.actor || !local);
-        const by = internal ? owner(sprite, local) : covering(top, at);
-        hidden ??= { state: by === "@erased" ? "erased" : "occluded", at, by };
+        const [u, v] = screen(hit),
+          size = view?.zoom ?? 1;
+        const local = owners[hit[1] * sprite.width + hit[0]];
+        // A projected pixel may be partially covered or straddle the viewport.
+        for (let y = Math.max(v, 0); y < Math.min(p.height, v + size); y++)
+          for (let x = Math.max(u, 0); x < Math.min(p.width, u + size); x++) {
+            const at: Point = [x, y],
+              top = root.owners[y * p.width + x];
+            if (local === index && (t.actor === undefined || top === 65 + t.actor))
+              return { state: "visible", at };
+            const internal = t.actor !== undefined && (top === 65 + t.actor || !local);
+            const by = internal ? owner(sprite, local) : covering(top, at);
+            hidden ??= { state: by === "@erased" ? "erased" : "occluded", at, by };
+          }
       }
-      return hidden ?? { state: "clipped", at: world(source.hits[0]) };
+      return hidden ?? { state: "clipped", at: screen(source.hits[0]) };
     }
     rows.forEach(({ target, samples }, j) => samples.push(inspect(target, indices[j])));
+    options?.visit?.(i, root, scene);
   }
   return { rows, frames };
 }

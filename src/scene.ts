@@ -4,6 +4,7 @@ import { footContact } from "./motion.js";
 import { armReview } from "./arm-review.js";
 import { spatialReview } from "./spatial-review.js";
 import type { Renderer } from "./render.js";
+import { position, simulate, physicsSummary } from "./physics.js";
 
 function atTime(ms: number, timings: number[]) {
   ms %= timings.reduce((a, b) => a + b, 0);
@@ -14,25 +15,35 @@ function atTime(ms: number, timings: number[]) {
   return 0;
 }
 
-function position(actor: Actor, i: number) {
-  let prev = 0,
-    x = actor.x,
-    y = actor.y;
-  for (const [t, u, v] of actor.path ?? []) {
-    if (i < t) {
-      const f = (i - prev) / (t - prev);
-      return [Math.round(x + f * (u - x)), Math.round(y + f * (v - y))];
-    }
-    prev = t;
-    x = u;
-    y = v;
-  }
-  return [x, y];
-}
-
 const duration = (a: Animation) => a.durations.reduce((sum, t) => sum + t, 0);
 const mirror = (x: number, sprite: Project, actor: Actor) => (actor.flip ? sprite.width - 1 - x : x);
 type Placement = { frame: number; x: number; y: number; anchors?: Anchors };
+
+// All actors in a render request share one solved timeline. Seeking or requesting a
+// skeleton, a material mask or an isolated frame cannot advance the simulation.
+const simulations = new WeakMap<Renderer, WeakMap<Animation, ReturnType<typeof simulate>>>();
+function physicsTracks(renderer: Renderer, scene: Animation) {
+  let cache = simulations.get(renderer);
+  if (!cache) {
+    cache = new WeakMap();
+    simulations.set(renderer, cache);
+  }
+  let tracks = cache.get(scene);
+  if (!tracks) {
+    tracks = simulate(scene, (id) => renderer.sprite(id));
+    cache.set(scene, tracks);
+  }
+  return tracks;
+}
+
+export function physicsFrame(renderer: Renderer, scene: Animation, frame: number) {
+  const tracks = physicsTracks(renderer, scene);
+  return scene.actors?.flatMap((actor, index) => {
+    const track = tracks.get(actor);
+    if (!track) return [];
+    return [{ index, ...track.samples[frame], events: track.events.filter((e) => e.frame === frame) }];
+  });
+}
 
 function grounding(sprite: Project, source: Animation, actor: Actor, scene: Animation) {
   const others = new Set(Object.values(sprite.animations).flatMap((a) => (a.ground ? [a.ground.y] : [])));
@@ -60,16 +71,18 @@ export function playback(renderer: Renderer, scene: Animation, actor: Actor, spr
       (cycles ? Math.floor((ms * cycles * period) / length) : ms) + (actor.offsetMs ?? 0),
       source.durations,
     );
+  const physics = actor.body ? physicsTracks(renderer, scene).get(actor) : undefined;
   let time = 0;
   const samples: Placement[] = scene.durations.map((ms, i) => {
-    const [x, y] = position(actor, i),
+    const sample = physics?.samples[i];
+    const [x, y] = sample ? [Math.round(sample.x + 1e-9), Math.round(sample.y + 1e-9)] : position(actor, i),
       frame = frameAt(time);
     time += ms;
     return { frame, x, y };
   });
   const ground = grounding(sprite, source, actor, scene);
   const legs = [...activeLimbs(sprite, source)].filter((k) => sprite.rig?.[k]?.kind === "leg");
-  const result = { sprite, samples, ground, legs, continued: frameAt(length), fit, cycles };
+  const result = { sprite, samples, ground, legs, continued: frameAt(length), fit, cycles, physics };
   if (actor.plantFeet) {
     if (!ground || !legs.length)
       throw Error("plantFeet requires active rigged legs and a known ground. Set groundY.");
@@ -141,7 +154,7 @@ export function footPositions(
       const pose = joints(sprite, actor.animation, s.frame, s.anchors).limbs.get(limb);
       value = null;
       if (pose) {
-        const layer = renderer.frame(sprite, actor.animation, s.frame, limb, false, undefined, s.anchors);
+        const layer = renderer.frame(sprite, actor.animation, s.frame, limb, true, undefined, s.anchors);
         const { contact, sole } = footContact(
           layer,
           pose,
@@ -169,7 +182,11 @@ export function footPositions(
       }
       if (!s.anchors) cache.set(s.frame, value);
     }
-    return value ? { ...value, x: s.x + mirror(value.x, sprite, actor), sole: value.sole + s.y } : null;
+    if (!value) return null;
+    const sole = value.sole + s.y;
+    // A physical jump lifts the whole sprite, including feet that are down in the source clip.
+    const airborne = actor.body && (actor.body.type ?? "dynamic") === "dynamic" && sole < ground!.y;
+    return { ...value, contact: value.contact && !airborne, x: s.x + mirror(value.x, sprite, actor), sole };
   });
 }
 
@@ -195,8 +212,8 @@ export function sceneAnalysis(renderer: Renderer, p: Project, key: string) {
       : undefined;
     const first = samples[0],
       last = samples.at(-1)!;
-    const expected = renderer.frame(sprite, actor.animation, continued),
-      reset = renderer.frame(sprite, actor.animation, first.frame);
+    const expected = renderer.frame(sprite, actor.animation, continued, undefined, true),
+      reset = renderer.frame(sprite, actor.animation, first.frame, undefined, true);
     let differingPixels = 0;
     for (let i = 0; i < reset.data.length; i++) if (expected.data[i] !== reset.data[i]) differingPixels++;
     const seamDistance = Math.hypot(first.x - last.x, first.y - last.y);
@@ -230,6 +247,7 @@ export function sceneAnalysis(renderer: Renderer, p: Project, key: string) {
       index,
       project: actor.project,
       animation: actor.animation,
+      ...(play.physics ? { physics: physicsSummary(play.physics) } : {}),
       ...(spatial ? { spatial } : {}),
       ...(arms
         ? { arms: { scope: "Self-occlusion within this actor, indexed by scene frame", ...arms } }

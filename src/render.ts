@@ -12,6 +12,7 @@ import { DrawingCache } from "./drawings.js";
 import { deformLayer, drawSmear } from "./action.js";
 import { depthBuffer, depthLabels, depthPixels } from "./depth-buffer.js";
 import { projectPlane } from "./plane.js";
+import { cameraBlit, cameraFrame, layerWindow, viewFor, type CameraFrame } from "./camera.js";
 
 // An inspection can project a labelled mask through the very same transforms
 // as a painted layer, even when two overlapping layers use the same color.
@@ -19,7 +20,7 @@ export type LayerTrace = (
   layer: Layer,
   source: Raster,
   project: (source: Raster) => Raster,
-  placed: { pivot: [number, number]; x: number; y: number; angle: number },
+  placed: { pivot: [number, number]; x: number; y: number; angle: number; view?: CameraFrame },
 ) => void;
 
 // Caches only live for one request so external sprite edits appear on the next preview.
@@ -58,11 +59,16 @@ export class Renderer {
     return plans.get(l)!;
   }
 
+  sprite(id: string): Project {
+    const sprite = this.sprites.get(id) ?? this.load(id);
+    this.sprites.set(id, sprite);
+    return sprite;
+  }
+
   playback(scene: Animation, actor: Actor) {
     const cached = this.plays.get(actor);
     if (cached?.scene === scene) return cached.play;
-    const sprite = this.sprites.get(actor.project) ?? this.load(actor.project);
-    this.sprites.set(actor.project, sprite);
+    const sprite = this.sprite(actor.project);
     const play = playback(this, scene, actor, sprite);
     this.plays.set(actor, { scene, play });
     return play;
@@ -82,8 +88,10 @@ export class Renderer {
 
   overlay(img: Raster, p: Project, key: string, i: number) {
     const a = clip(p, key);
-    skeleton(img, p, key, i);
-    for (const actor of a.actors ?? []) {
+    const camera = cameraFrame(a, i);
+    if (camera) cameraBlit(img, skeleton(new Raster(p.width, p.height), p, key, i), camera);
+    else skeleton(img, p, key, i);
+    for (const [index, actor] of (a.actors ?? []).entries()) {
       const { sprite, samples } = this.playback(a, actor);
       const { frame, x, y, anchors } = samples[i];
       const overlay = skeleton(
@@ -93,7 +101,9 @@ export class Renderer {
         frame,
         anchors,
       );
-      img.blit(overlay, x, y, actor.flip);
+      const view = camera && viewFor(a, i, index, camera);
+      if (view) cameraBlit(img, overlay, view, x, y, actor.flip);
+      else img.blit(overlay, x, y, actor.flip);
     }
     return img;
   }
@@ -118,6 +128,8 @@ export class Renderer {
     const a = clip(p, key);
     if (!Number.isInteger(i) || i < 0 || i >= a.durations.length) throw Error("Frame out of bounds " + i);
     if (nested && a.actors?.length) throw Error("Nested scenes are not supported");
+    // A placed sprite contributes its world artwork, not a second camera.
+    const camera = nested ? undefined : cameraFrame(a, i);
     if (solo && !p.layers.some((l) => l.name === solo)) throw Error("Unknown layer " + solo);
     const img = new Raster(p.width, p.height, owners);
     if (trace && owners) img.owner = 81;
@@ -126,7 +138,7 @@ export class Renderer {
     const sources =
       a.lights && !this.depthView ? emitters(a, i, (e) => effectPosition(this, p, key, i, e, rig)) : [];
     if (sceneLights) sources.push(...sceneLights);
-    if (!solo && !this.depthView && a.effects?.length) drawEffects(this, img, p, key, i, rig, "back");
+    if (!solo && !this.depthView && a.effects?.length) drawEffects(this, img, p, key, i, rig, "back", camera);
     for (const [id, l] of p.layers.entries()) {
       if (!included(l, key, a, i) || (solo ? l.name !== solo : l.visible === false)) continue;
       const limb = rig.limbs.get(l.name),
@@ -167,23 +179,45 @@ export class Renderer {
           : pose;
       const before = img.clipped;
       if (owners) img.owner = id + 1;
+      const view = camera && viewFor(a, i, l.name, camera);
+      const tile = a.camera?.tile?.[l.name];
+      const window = view && layerWindow(view, tile, x, y);
+      const tx = x - (window?.ox ?? 0),
+        ty = y - (window?.oy ?? 0);
       const deform = (source: Raster) => (a.action ? deformLayer(source, p, key, i, l.name) : source);
-      const project = (source: Raster) => {
+      const place = (source: Raster) => {
         source = deform(source);
-        if (plane) return projectPlane(source, plane, surface);
+        if (plane)
+          return projectPlane(
+            source,
+            window ? { ...plane, origin: [plane.origin[0] - window.ox, plane.origin[1] - window.oy] } : plane,
+            surface,
+          );
         if (angle && l.rotation === "stable")
-          return this.rotation(p, key, l).rotate(source, i, pivot, x, y, l.protect);
-        if (angle) return source.rotated(angle, pivot, x, y);
+          return this.rotation(p, key, l).rotate(source, i, pivot, tx, ty, l.protect);
+        if (angle) return source.rotated(angle, pivot, tx, ty);
         const placed = new Raster(p.width, p.height);
-        placed.blit(source, x, y);
+        placed.blit(source, tx, ty);
         return placed;
       };
-      trace?.(l, layer, project, { pivot, x, y, angle });
+      const project = (source: Raster, lit = false) => {
+        let placed = place(source);
+        if (window) placed.clipped = source.clipped;
+        if (lit && sources.length && p.materials) {
+          const lights = window
+            ? sources.map((v) => ({ ...v, x: v.x - window.ox, y: v.y - window.oy }))
+            : sources;
+          placed = illuminate(placed, p, l.name, lights);
+        }
+        return window ? window.project(placed, surface) : placed;
+      };
+      trace?.(l, layer, project, { pivot, x, y, angle, view });
       if (depth?.contains(id)) {
-        const placed = project(layer);
-        const ink = sources.length && p.materials ? illuminate(placed, p, l.name, sources) : placed;
+        const ink = project(layer, true);
         const base = (l.z ?? 0) + (held?.depth?.z[2] ?? bone?.z ?? 0);
-        const labels = zMap ? depthLabels(layer, project, !!(angle || x || y || a.action)) : undefined;
+        const labels = zMap
+          ? depthLabels(layer, project, !!(angle || x || y || a.action || view))
+          : undefined;
         depth.blit(img, ink, base, surface ?? zMap, labels);
       } else if (plane) {
         img.blit(project(layer), 0, 0);
@@ -191,15 +225,16 @@ export class Renderer {
         const placed = project(layer);
         for (let j = 0; j < placed.data.length; j++) if (placed.data[j]) placed.data[j] = 0xff40362e;
         img.blit(placed, 0, 0);
-      } else if (sources.length && p.materials)
-        img.blit(illuminate(project(layer), p, l.name, sources), 0, 0);
+      } else if (view && !angle && !(sources.length && p.materials))
+        cameraBlit(img, deform(layer), view, x, y, false, tile);
+      else if (window || (sources.length && p.materials)) img.blit(project(layer, true), 0, 0);
       else if (angle) img.blit(project(layer), 0, 0);
       else img.blit(deform(layer), x, y);
       if (img.clipped > before) img.clippedSources.add(p.id + "/" + l.name);
     }
     if (solo) return img;
     img.owner = trace && owners ? 81 : 0;
-    if (!this.depthView && a.effects?.length) drawEffects(this, img, p, key, i, rig, "middle");
+    if (!this.depthView && a.effects?.length) drawEffects(this, img, p, key, i, rig, "middle", camera);
     for (const [actorIndex, actor] of (a.actors ?? []).entries()) {
       if (trace && owners) img.owner = 65 + actorIndex;
       const { sprite, samples } = this.playback(a, actor);
@@ -234,16 +269,23 @@ export class Renderer {
         }
       }
       const before = img.clipped;
-      img.blit(frame, x, y, actor.flip);
+      const view = camera && viewFor(a, i, actorIndex, camera);
+      if (view) cameraBlit(img, frame, view, x, y, actor.flip);
+      else img.blit(frame, x, y, actor.flip);
       for (const source of frame.clippedSources) img.clippedSources.add(source);
       if (img.clipped > before + frame.clipped) img.clippedSources.add("actor/" + actor.project);
     }
     if (this.depthView) return img;
     if (trace && owners) img.owner = 81;
-    if (a.effects?.length) drawEffects(this, img, p, key, i, rig, "front");
+    if (a.effects?.length) drawEffects(this, img, p, key, i, rig, "front", camera);
     if (trace && owners) img.owner = 82;
     const before = img.clipped;
-    if (a.action) drawSmear(img, p, key, i);
+    if (a.action && camera) {
+      const streaks = new Raster(p.width, p.height);
+      drawSmear(streaks, p, key, i);
+      cameraBlit(img, streaks, camera);
+    } else if (a.action) drawSmear(img, p, key, i);
+    // Final cels are edits to the displayed frame (titles or HUD).
     paint(img, p.palette, a.cels[i] ?? []);
     if (img.clipped > before) img.clippedSources.add(p.id + "/@overlay");
     return img;

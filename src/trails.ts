@@ -5,6 +5,7 @@ import { rad, rounded, type Point } from "./bones.js";
 import { line, Raster, rgba } from "./pixels.js";
 import { png } from "./export.js";
 import type { Renderer } from "./render.js";
+import { viewFor, screenPoint } from "./camera.js";
 
 const point = z.enum(["root", "joint", "end"]);
 export const trailOptions = {
@@ -242,10 +243,13 @@ export function motionTrails(r: Renderer, p: Project, key: string, input: Option
     if (!reference) throw Error("No active visible poses for " + specs[k].name);
     const { origin, angle } = reference.basis;
     guides.push(
-      path.map((s) => {
+      path.map((s, i) => {
         if (!s) return null;
         const [x, y] = rotate(s.position, angle);
-        return [origin[0] + x, origin[1] + y];
+        const view = viewFor(a, space === "scene" ? i : frame, actorIndex);
+        const [u, v] = screenPoint(view, [origin[0] + x, origin[1] + y]);
+        const half = ((view?.zoom ?? 1) - 1) / 2;
+        return [u + half, v + half];
       }),
     );
     const xy = path.map((s) => s && s.position);
