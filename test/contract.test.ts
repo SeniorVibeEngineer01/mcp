@@ -1,23 +1,29 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { GifReader } from "omggif";
 import { PNG } from "pngjs";
 
 // Drive the installed interface in a separate process. No in-process server or shared caches.
-async function session(t: TestContext) {
+async function session(t: TestContext, backend = "auto") {
   const root = mkdtempSync(join(tmpdir(), "pixel-contract-"));
   const entry = fileURLToPath(new URL("../src/server.js", import.meta.url));
   let client: Client;
   async function restart() {
     await client?.close();
     client = new Client({ name: "contract", version: "1" });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [entry, root] }));
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [entry, root],
+        env: { ...getDefaultEnvironment(), PIXELART_MOTION: backend },
+      }),
+    );
   }
   t.after(async () => {
     await client?.close();
@@ -274,3 +280,185 @@ test("Only committed edits consume the 20 undo slots, including after a restart 
   assert.equal(await value(), "000003");
   assert.deepEqual((await call("inspect", { ...id, layer: "ink" })).data.source.ops, ["dot K 0 0"]);
 });
+
+test("A color change in linked artwork reveals exactly the visible detail, leaving detached copies alone", async (t) => {
+  const { call, restart } = await session(t);
+  const atlas = { project: "atlas" };
+  const actor = { project: "face" };
+  const clip = { ...actor, animation: "look" };
+  await call("create_project", { ...atlas, width: 1, height: 1, palette: { R: "ff0000" } });
+  await call("drawings", { ...atlas, define: { eye: { width: 1, height: 1, ops: ["dot R 0 0"] } } });
+  await call("create_project", {
+    ...actor,
+    width: 5,
+    height: 2,
+    palette: { R: "ff0000" },
+    layers: [
+      { name: "moving", ops: [] },
+      { name: "fixed", ops: [] },
+      { name: "cover", ops: ["dot R 1 0"] },
+    ],
+  });
+  const link = { source: "atlas", drawing: "eye" };
+  await call("drawings", {
+    ...actor,
+    place: [
+      { ...link, id: "left", layer: "moving", at: [0, 0] },
+      { ...link, id: "right", layer: "fixed", at: [4, 1] },
+    ],
+  });
+  await call("drawings", { ...actor, detach: ["right"] });
+  await call("animate", {
+    ...clip,
+    frames: 6,
+    tracks: { moving: [[0, 0], [1, 0], [2, 0], [5, 0], false, [3, 0]] },
+  });
+  await restart();
+  const report = await call("pixel_checks", {
+    ...clip,
+    crops: false,
+    details: [{ name: "iris", layer: "moving", at: [0, 0] }],
+  });
+  const iris = report.data.details[0];
+  // Frames 1, 3 and 4 look identical. They get there by three different mechanisms.
+  assert.deepEqual(iris.counts, { visible: 3, occluded: 1, clipped: 1, hidden: 1 });
+  const clipped = report.data.findings.find((f: { kind: string }) => f.kind === "clipped");
+  assert.deepEqual(clipped?.at, [5, 0], "off-canvas detail position");
+  assert.deepEqual(
+    iris.spans.map((s: { state: string; start: number }) => [s.start, s.state]),
+    [
+      [1, "occluded"],
+      [3, "clipped"],
+      [4, "hidden"],
+    ],
+  );
+  const selection = { ...actor, animations: ["look"] };
+  async function check(color: string) {
+    await call("review", clip);
+    const result = await call("export", selection);
+    const rows = ["XR...", ".R...", ".RX..", ".R...", ".R...", ".R.X."];
+    checkExport(
+      result.data[0].path,
+      5,
+      Array(6).fill(100),
+      rows.map((row) => expected(row.replace("X", color) + "/....R")),
+    );
+  }
+  await check("R");
+  await call("edit", { ...atlas, palette: { R: "00ff00" } });
+  await call("export", selection, /look.*preview/);
+  await check("G");
+});
+
+type Point3 = [number, number, number];
+type Arm = [Point3, Point3, Point3];
+const distance = (a: Point3, b: Point3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+// Independently probe the swept arm, including the loop seam. No contact solver
+// or optimizer score participates. Each probe tests distance to a known sphere.
+function clearance(poses: Arm[]) {
+  let min = Infinity;
+  for (const [i, pose] of poses.entries()) {
+    const next = poses[(i + 1) % poses.length];
+    for (let n = 0; n <= 64; n++) {
+      const points = pose.map((p, j) => p.map((x, k) => x + ((next[j][k] - x) * n) / 64));
+      for (let bone = 0; bone < 2; bone++) {
+        const [a, b] = [points[bone], points[bone + 1]];
+        for (let u = 0; u <= 128; u++) {
+          const x = a[0] + ((b[0] - a[0]) * u) / 128 - 24;
+          const y = a[1] + ((b[1] - a[1]) * u) / 128 - 16;
+          const z = a[2] + ((b[2] - a[2]) * u) / 128;
+          min = Math.min(min, x * x + y * y + z * z);
+        }
+      }
+    }
+  }
+  return Math.sqrt(min) - 1.4;
+}
+
+for (const backend of ["typescript", "rust"]) {
+  const missing =
+    backend === "rust" && !existsSync(new URL("../native/pixelart-motion.node", import.meta.url));
+  test(
+    "MCP optimized arm clears the obstacle in physical space using " + backend,
+    { skip: missing },
+    async (t) => {
+      const { call } = await session(t, backend);
+      const actor = { project: "reach" };
+      const clip = { ...actor, animation: "grab" };
+      await call("create_project", {
+        ...actor,
+        width: 40,
+        height: 40,
+        palette,
+        layers: [
+          { name: "body", ops: ["box G 14 9 10 14"] },
+          { name: "arm", ops: [] },
+        ],
+      });
+      const volumes = { pin: { a: [24, 16, 0], radius: 0.4 } };
+      const arm = {
+        parent: "body",
+        kind: "arm",
+        root: [18, 16],
+        upper: 7,
+        lower: 6,
+        width: 2,
+        colors: "KRGB",
+        pole: [0, 1, 0],
+        bend: "right",
+      };
+      await call("rig", { ...actor, limbs: { arm }, volumes });
+      const durations = [120, 80, 70, 80, 60, 90, 120];
+      const targets = [-5, -4, -2, 0, -2, -4, -5].map((z, i) => [i, 24, 16, z]);
+      await call("animate", { ...clip, durations, keys: { ik3: { arm: targets } } });
+      async function poses() {
+        const out: Arm[] = [];
+        for (const frame of durations.keys()) {
+          const state = (await call("inspect", { ...clip, frame })).data;
+          const pose: Arm = state.timeline.joints.arm.space.points;
+          assert.deepEqual(pose[0], [18, 16, 0]);
+          assert.ok(Math.abs(distance(pose[0], pose[1]) - 7) < 1e-6, "upper arm stretched");
+          assert.ok(Math.abs(distance(pose[1], pose[2]) - 6) < 1e-6, "forearm stretched");
+          out.push(pose);
+        }
+        return out;
+      }
+      async function exportedPixels() {
+        const proof = await call("review", clip);
+        assert.deepEqual(proof.data.images, ["normal", "skeleton"]);
+        const result = await call("export", { ...actor, animations: [clip.animation] });
+        const dir = join(result.data[0].path, "frames");
+        return readdirSync(dir)
+          .sort()
+          .map((file) => PNG.sync.read(readFileSync(join(dir, file))).data);
+      }
+      const before = await poses();
+      assert.deepEqual(before[3][2], [24, 16, 0]);
+      assert.ok(clearance(before) < -1.39, "the original hand intersects the obstacle");
+      const original = await exportedPixels();
+      const suggestion = (await call("optimize_motion", { ...clip, protectFrames: [1], maxCandidates: 90 }))
+        .data;
+      assert.equal(suggestion.backend, backend);
+      assert.ok(suggestion.recommended, "expected a feasible detour");
+      assert.deepEqual(await poses(), before, "preview mutated the original");
+      await call("optimize_motion", { ...clip, apply: suggestion.recommended });
+      const saved = (await call("inspect", clip)).data;
+      assert.deepEqual(saved.volumes, volumes);
+      assert.deepEqual(saved.rig.arm, arm);
+      assert.deepEqual(saved.timeline.durations, durations);
+      const after = await poses();
+      // The protected-frame contract covers visible pixels, not unrounded 3D elbow coordinates.
+      const updated = await exportedPixels();
+      for (const i of [0, 1, 6]) {
+        assert.deepEqual(after[i][2], before[i][2], "protected wrist " + i);
+        assert.ok(updated[i].equals(original[i]), "protected pixels " + i);
+      }
+      assert.ok(!updated[3].equals(original[3]), "correction must reach the rendered frame");
+      const gap = clearance(after);
+      assert.ok(gap >= -1e-5, "arm still penetrates the obstacle by " + -gap + "px");
+      await call("undo", actor);
+      assert.deepEqual(await poses(), before, "undo must restore the original path");
+    },
+  );
+}

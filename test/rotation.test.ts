@@ -9,6 +9,47 @@ const palette = { A: "ffe089", B: "826259" };
 const gold = rgba(palette.A);
 const pixelsOf = (img: Raster, color: number) => img.data.reduce((n, v) => n + Number(v === color), 0);
 
+test("Quarter turns preserve every labeled pixel or report it clipped at its integer destination", () => {
+  const angles = [0, 90, 180, 270, 360, -90, -180, -270];
+  const stable = new StableRotation(angles);
+  const src = new Raster(7, 4);
+  for (let i = 0; i < src.data.length; i++) if (i % 5 !== 2) src.data[i] = 0xff000001 + i;
+  for (const pivot of [
+    [0, 0],
+    [4, 2],
+    [6, 3],
+  ] as [number, number][]) {
+    const [px, py] = pivot;
+    for (const [dx, dy] of [
+      [0, 0],
+      [1, -1],
+      [-3, 2],
+    ]) {
+      for (const [frame, angle] of angles.entries()) {
+        // A clockwise quarter turn in screen coordinates swaps the axes and negates y.
+        // Map each label forward with integers only, independently of both samplers.
+        const result = new Uint32Array(28);
+        let clipped = 0;
+        for (const [i, value] of src.data.entries()) {
+          if (!value) continue;
+          let x = (i % 7) - px,
+            y = Math.floor(i / 7) - py;
+          for (let n = (angle + 360) % 360; n > 0; n -= 90) [x, y] = [-y, x];
+          x += px + dx;
+          y += py + dy;
+          if (x < 0 || y < 0 || x >= 7 || y >= 4) clipped++;
+          else result[y * 7 + x] = value;
+        }
+        for (const out of [src.rotated(angle, pivot, dx, dy), stable.rotate(src, frame, pivot, dx, dy)]) {
+          const label = JSON.stringify({ pivot, angle, dx, dy });
+          assert.deepEqual(out.data, result, label);
+          assert.equal(out.clipped, clipped, label);
+        }
+      }
+    }
+  }
+});
+
 test("A single buckle pixel survives 9/10/11 degree rotation with opt-in stable sampling", () => {
   const p = newProject({
     id: "pin",

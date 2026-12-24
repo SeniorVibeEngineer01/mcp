@@ -160,7 +160,7 @@ export class Renderer {
       const plane = l.plane && bone?.basis ? bone : undefined;
       const surface = plane && depth ? new Float64Array(layer.data.length) : undefined;
       const pivot = bone?.pivot ?? l.pivot ?? [p.width >> 1, p.height >> 1];
-      const [x, y, angle] = held
+      const [x, y, angle = 0] = held
         ? [held.end[0] - pivot[0], held.end[1] - pivot[1], held.angle]
         : bone
           ? [Math.round(bone.origin[0]) - pivot[0], Math.round(bone.origin[1]) - pivot[1], bone.angle]
