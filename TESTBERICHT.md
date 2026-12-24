@@ -489,3 +489,48 @@ Die Galerie ließ sich offline mit allen sieben Clips und Skelettansichten bedie
 Alle 239 Node-Tests und die Formatprüfung bestanden. Die Tests decken unter anderem wiederholtes `undo`, verknüpfte Quellen, fehlende Projektdateien und die Wiederherstellung nach über 20 Schritten ab. Eine separate Wiederaufnahme aus einer Testkopie erhielt die sieben Sperren und die zugehörigen Speicherstände. Die Testumgebung sichert diese Metadaten künftig mit jedem bestandenen Schritt.
 
 Beim ersten Fehlertest erkannte die Sicherheitskopie eine beschädigte Quelle auch bei deaktivierter Prüfung im Leseweg. Eine zusätzliche Gegenprobe prüft jetzt die schreibfreie Vorschau. Im Abschlusslauf wurden alle 18 absichtlich eingebauten Fehler erkannt. Fünf davon betreffen die neuen Funktionen und simulieren eine wirkungslose Sperre, eine fehlende Integritätsprüfung, falsches Kameratiming, gerundete Farbschwerpunkte und ignorierte Massen.
+
+## 24.12.2026 · Kurze Alltagsaufträge
+
+Sechs neue Gespräche mit `gpt-6.2-sol` auf `medium` und vier Folgeaufträge. Die Codex-CLI erhielt ausschließlich die unten zitierten Sätze. Alle Erstaufträge begannen mit leerem Projektspeicher. In drei Fällen war das Arbeitsverzeichnis leer und das Laden der Projektanleitung deaktiviert. Drei weitere liefen im Repository mit verfügbarer `AGENTS.md`. Beide Umgebungen boten denselben `pixelart`-Server mit seinen Werkzeugbeschreibungen an. Die Shell hatte nur Lesezugriff. Sol entschied selbst, wie es zeichnet, prüft und ausliefert. Alle Ergebnisse stammen vom ersten Versuch, ohne Hinweise oder Eingriffe in die Grafiken.
+
+| Auftrag | Wortlaut |
+|---|---|
+| Boote | mach ne kurze pixelart animation wo zwei segelboote aneinander vorbeifahren |
+| Ninja | mach mal nen schwimmenden ninja als pixelart animation |
+| Ritter | mach mir ne laufanimation für nen ritter |
+| Roboter | mach mal ne pixelart animation wo nachts zwei kleine roboter zusammenstoßen und wieder auseinanderrollen. die kamera soll mitfahren |
+| Folge 1 | mach das mal bei tag, aber ich will danach wieder zurück können |
+| Folge 2 | ne die erste war besser mach die wieder |
+
+| Auftrag | AGENTS.md | Dauer | MCP-Aufrufe | Davon Fehler | Eingabe | Im Cache | Ausgabe |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Boote | ohne | 65,4 s | 4 | 0 | 223.057 | 206.167 | 2.414 |
+| Ninja | ohne | 82,0 s | 4 | 0 | 225.039 | 207.635 | 3.247 |
+| Ninja | mit | 114,6 s | 9 | 0 | 460.071 | 433.570 | 4.205 |
+| Ritter | mit | 82,2 s | 12 | 2 | 429.489 | 399.315 | 2.936 |
+| Roboter | ohne | 137,3 s | 6 | 1 | 302.410 | 281.506 | 5.587 |
+| Folge 1 | ohne | 59,2 s | 8 | 0 | 279.038 | 271.941 | 2.034 |
+| Folge 2 | ohne | 9,9 s | 0 | 0 | 38.969 | 38.824 | 106 |
+| Roboter | mit | 151,5 s | 20 | 1 | 398.796 | 373.842 | 6.017 |
+| Folge 1 | mit | 88,2 s | 21 | 0 | 380.635 | 372.078 | 3.138 |
+| Folge 2 | mit | 19,6 s | 4 | 1 | 189.283 | 187.568 | 385 |
+
+Die Tabelle zählt nur MCP-Aufrufe der CLI einschließlich abgewiesener Eingaben. Die Eingabetokens enthalten den Cacheanteil. Bei Fortsetzungen sind die Differenzen der kumulierten Tokenzähler angegeben. Einige Aufträge liefen parallel. Je ein Versuch pro Kombination erlaubt keine allgemeine Aussage über die Geschwindigkeit oder den Einfluss der Projektanleitung.
+
+### Was mit einem Satz gelang
+
+- **Boote.** Beide Segelboote kreuzen auf unterschiedlichen Bahnen vor dem Sonnenuntergang. Ein- und Ausfahrt erklären die am Bildrand abgeschnittenen Sprites. Das Wasser bewegt sich am Schleifenübergang weiter.
+- **Ninja.** Ohne Projektanleitung zeichnete Sol zwölf Bilder mit wechselnden Arm- und Beinformen. Die Spritzer machen den Beinschlag lesbar. Die Armführung wirkt beim Wechsel über den Kopf steif. Im Projekt setzte Sol vier Gelenkketten ein, verglich Bewegungsvarianten und prüfte nach der Bearbeitung erneut. Die 16 Bilder zeigen den Rückholbogen deutlicher. Der vordere Arm überdeckt in vier Bildern Teile des Gesichts, im ersten Bild auch das markierte Auge.
+- **Ritter.** Sol lieferte auf sieben Wörter einen transparenten Laufzyklus mit Umhang und Helmfeder. Pro Fuß gibt es vier Kontaktbilder ohne gemeldetes Rutschen. Die hintere Hand ist in neun der zwölf Bilder weitgehend verdeckt. Das erschwert es, den gegengleichen Armschwung zu erkennen.
+- **Roboter.** Beide Fassungen zeigen Kamerafahrt, Parallaxe und einen sichtbaren Aufprall. Ohne Projektanleitung bewegte Sol Ebenen. Im Projekt erstellte es zwei separate Figuren, animierte sie auf Pfaden und nutzte `inspect_batch`. Beim Vergleich der sichtbaren Körper und Räder ohne Schatten oder Funken sank der horizontale Abstand in beiden Fassungen auf null, ohne Überlappung. Sol nutzte in keinem der beiden Fälle `body`. Die freien Aufträge belegen daher keinen spontanen Einsatz der Physiksimulation.
+
+### Was beim Zurückwechseln geschah
+
+Die beiden Roboter-Gespräche wurden jeweils unter derselben Gesprächs-ID mit ihren eigenen, unveränderten Projekten fortgesetzt. Sol legte in beiden Fällen eine Tageskopie an. Kamera, Bewegungsbahnen und Zeiten blieben gleich. Die Nachtprojekte und ihre Sperren blieben bytegleich erhalten. Ohne Projektanleitung verlinkte Sol anschließend direkt den ursprünglichen Export. Im Projekt wurde der erste erneute Export wegen der fehlenden aktuellen Prüfung abgewiesen. Sol holte die Prüfung nach und exportierte eine bytegleiche Nachtfassung. Beide Aufträge gelangen ohne `checkpoint.restore`.
+
+### Unabhängige Kontrolle
+
+Alle sechs Erstaufträge lieferten abspielbare, geprüfte und geschützte Exporte. Über die neun Exporte einschließlich der erneuten Nachtfassung stimmten alle 384 Bilder der Offline-HTML-Vorschauen in Chromium, der GIFs und der Spritesheets mit den PNG-Dateien überein. Bildzeiten und Projektstände passten ebenfalls. Die fünf fehlerhaften MCP-Aufrufe betrafen ein Gelenk, zwei ganzzahlige Parameter, Bildzeiten und die erneute Exportprüfung. Sol korrigierte alle selbst.
+
+Zusätzlich scheiterten zehn Shell-Abfragen zum Nachschlagen und Auflisten von Dateien. Die CLI verwarf einen Fortsetzungsstart noch vor dem Modellaufruf wegen des nur beim Erststart gültigen Schalters `--no-subagents`. Nach Entfernen dieses Schalters lief das unveränderte Gespräch weiter. Die lokalen Rohdaten, Erstversuche und Prüfungen liegen unter `runs/alltag-kurz/`.
