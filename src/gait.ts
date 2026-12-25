@@ -1,9 +1,10 @@
+import { core } from "./core.js";
 import { z } from "zod";
 import { animate, duration, name, speed, type Project, type Keys } from "./model.js";
-import { budget, times, travel } from "./timing.js";
+import { budget, times } from "./timing.js";
 import { joints, soleOffset } from "./limbs.js";
 import { compact } from "./library.js";
-import { rollCycle, rolledFoot } from "./feet.js";
+import { tipRadius } from "./feet.js";
 
 export const gaitOptions = {
   action: z.enum(["idle", "walk", "run", "jump", "trot"]),
@@ -36,7 +37,6 @@ export const gaitOptions = {
 const schema = z.strictObject(gaitOptions);
 type Options = z.infer<typeof schema>;
 
-const tau = Math.PI * 2;
 export function gait(p: Project, key: string, input: Options) {
   const opt = schema.parse(input);
   const { root, arms = [], legs, groundY, action } = opt;
@@ -82,86 +82,46 @@ export function gait(p: Project, key: string, input: Options) {
   const bob = opt.bob ?? Math.max(1, Math.round(len * (running ? 0.12 : 0.06)));
   const lift = opt.lift ?? Math.max(2, Math.round(len * (jump ? 0.5 : running ? 0.45 : 0.26)));
   const durations = planned ?? Array<number>(n).fill(opt.ms ?? (running ? 60 : action === "idle" ? 140 : 80));
-  const rise = Math.floor(n * 0.25),
-    land = n - rise;
-  const air = (i: number) => i > rise && i < land;
-  const flight = (i: number) => (air(i) ? (4 * (i - rise) * (land - i)) / (land - rise) ** 2 : 0);
-  const squat = (i: number) =>
-    i <= rise
-      ? Math.sin((Math.PI * i) / rise)
-      : i >= land
-        ? Math.sin((Math.PI * (i - land)) / (n - land))
-        : 0;
-  const body = durations.map((_, i) => {
-    const y = jump
-      ? Math.round(squat(i) * len * 0.23 - flight(i) * lift)
-      : moving
-        ? Math.round(bob * Math.sin((2 * tau * i) / n))
-        : Math.round(bob * 0.5 * (1 - Math.cos((tau * i) / n)));
-    const deg = lean + (jump ? Math.round(9 * direction * squat(i)) : 0);
-    return [0, y, deg];
-  });
-  const paths: Record<string, number[][]> = {},
-    roll: NonNullable<Keys["roll"]> = {},
-    locks: NonNullable<Keys["locks"]> = {};
-  for (const [idx, k] of legs.entries()) {
-    const def = p.rig![k],
-      ankle = groundY - soleOffset(def);
-    const start = idx === 0 || idx === 3 ? 0 : half;
-    if (opt.footRoll)
-      roll[k] = durations.map((_, i) => rollCycle((i - start + n) % n, n, stance, running, direction));
-    const spread = travel(advance, start, start + stance - 1, n) / 2;
-    const rest = p.animations.base.targets?.[k]?.[0];
-    const x = moving ? def.root[0] : (rest?.[0] ?? def.root[0] + (idx % 2 ? 2 : -2));
-    const front = Math.round(x + spread),
-      back = front - 2 * spread;
-    // On four legs the front paws lift first, the rear paws push off last.
-    const stagger = four && n >= 8;
-    const release = rise - (stagger && idx < 2 ? 1 : 0);
-    const landing = land + (stagger && idx >= 2 ? 1 : 0);
-    locks[k] = moving
-      ? [{ start, end: start + stance - 1, x: front }]
-      : jump
-        ? [{ start: landing, end: release, x }]
-        : [{ start: 0, end: n - 1, x }];
-    paths[k] = durations.map((_, i) => {
-      if (!moving) {
-        if (!jump || i <= release || i >= landing) return [x, ankle];
-        const tuck = (4 * (i - release) * (landing - i)) / (landing - release) ** 2;
-        const side = idx % 2 ? 1 : -1;
-        // Keep the far hind paw tucked under the belly in a side view.
-        const extend = four ? [0.26, 0.26, -0.26, 0.07][idx] : side * 0.13;
-        return [
-          x + Math.round(tuck * extend * direction * len),
-          ankle - Math.max(1, Math.round(flight(i) * lift + tuck * len * (0.22 + side * 0.07))),
-        ];
-      }
-      const phase = (i - start + n) % n;
-      const foot = opt.footRoll ? rolledFoot(def, roll[k][i]) : undefined;
-      const shift = foot?.shift ?? 0,
-        y = foot ? groundY - foot.down : ankle;
-      if (phase < stance) return [front + shift - travel(advance, start, start + phase, n), y];
-      const t = (phase - stance + 1) / (n - stance + 1);
-      const arc = Math.sin(t * Math.PI);
-      const stretch = direction * len * (running ? 0.32 : 0.12) * Math.sin(t * tau);
-      const height = lift * arc * (running ? 1 + 0.38 * Math.cos(t * Math.PI) : 1);
-      return [Math.round(back + (front - back) * t - stretch) + shift, y - Math.max(1, Math.round(height))];
-    });
-  }
-  const fk: NonNullable<Keys["fk"]> = {};
-  for (const [idx, k] of arms.entries()) {
-    const flex = running ? 88 : moving ? 42 : 25;
-    const neutral =
-      ((p.rig![k].bend === "left" ? 1 : -1) * flex) / 2 -
-      lean -
-      direction * (running ? 24 : moving ? 8 : idx ? 15 : -8);
-    const swing = opt.armSwing ?? (running ? 55 : moving ? 32 : jump ? 87 : 4);
-    fk[k] = durations.map((_, i) => {
-      const cycle = Math.cos((tau * (i - (running ? 0 : -0.5))) / n) * (idx ? -1 : 1);
-      const angle = neutral + direction * (jump ? 32 * squat(i) - swing * flight(i) : swing * cycle);
-      return [i, Math.round(angle), Math.round(flex + (moving ? 9 * Math.sin((tau * i) / n) : 0))];
-    });
-  }
+  const generated: {
+    body: number[][];
+    legs: { points: number[][]; roll: number[]; lock: { start: number; end: number; x: number } }[];
+    arms: number[][][];
+  } = JSON.parse(
+    core.gait(
+      JSON.stringify({
+        action,
+        frames: n,
+        groundY,
+        advance,
+        direction,
+        lean,
+        bob,
+        lift,
+        len,
+        armSwing: opt.armSwing,
+        footRoll: opt.footRoll,
+        arms: arms.map((k) => p.rig![k].bend === "left"),
+        legs: legs.map((k, index) => {
+          const def = p.rig![k];
+          return {
+            x: moving
+              ? def.root[0]
+              : (p.animations.base.targets?.[k]?.[0]?.[0] ?? def.root[0] + (index % 2 ? 2 : -2)),
+            ankle: groundY - soleOffset(def),
+            tip: def.tip ?? "",
+            colors: def.colors,
+            pad: tipRadius(def),
+            right: def.bend === "right",
+          };
+        }),
+      }),
+    ),
+  );
+  const body = generated.body;
+  const paths = Object.fromEntries(legs.map((key, i) => [key, generated.legs[i].points]));
+  const locks = Object.fromEntries(legs.map((key, i) => [key, [generated.legs[i].lock]]));
+  const roll = Object.fromEntries(legs.map((key, i) => [key, generated.legs[i].roll]));
+  const fk = Object.fromEntries(arms.map((key, i) => [key, generated.arms[i]]));
   // Resolve the moving hip before fixing the pelvis height. This keeps both feet
   // planted even when the torso leans and the model has asymmetric leg lengths.
   const keys: Keys = { bones: {}, fk, ik: {}, locks, ...(opt.footRoll ? { roll } : {}) };
@@ -183,20 +143,16 @@ export function gait(p: Project, key: string, input: Options) {
   animate(temp, key, { durations, keys, ground }, true);
   for (let i = 0; i < n; i++) {
     const pose = joints(temp, key, i);
-    let shift = 0;
-    for (const k of legs) {
-      const l = pose.limbs.get(k);
-      if (!l) throw Error("Hidden gait layer or parent: " + k);
-      const def = p.rig![k],
-        hip = l.root,
-        [x, y] = paths[k][i];
-      const dx = x - hip[0];
-      const maxFlex = ((def.flex?.[0] ?? 0) * Math.PI) / 180;
-      const r2 = def.upper ** 2 + def.lower ** 2 + 2 * def.upper * def.lower * Math.cos(maxFlex);
-      if (dx * dx > r2) throw Error("Stride too long at frame " + i + ". Reduce advanceX or lean.");
-      shift = Math.max(shift, y - hip[1] - Math.floor(Math.sqrt(r2 - dx * dx)));
-    }
-    body[i][1] += shift;
+    body[i][1] += core.hipShift(
+      i,
+      legs.map((k) => {
+        const l = pose.limbs.get(k);
+        if (!l) throw Error("Hidden gait layer or parent: " + k);
+        const def = p.rig![k],
+          [x, y] = paths[k][i];
+        return [x - l.root[0], y - l.root[1], def.upper, def.lower, def.flex?.[0] ?? 0];
+      }),
+    );
   }
   setBody();
   animate(p, key, { durations, keys, ground }, true);

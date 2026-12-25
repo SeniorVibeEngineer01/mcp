@@ -7,6 +7,7 @@ mod diagnostics;
 mod encode;
 mod extremities;
 mod frames;
+mod gait;
 mod geometry;
 mod ik;
 mod limb;
