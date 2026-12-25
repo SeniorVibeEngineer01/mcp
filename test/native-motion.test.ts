@@ -155,7 +155,7 @@ test("Rank accounting survives two active chains, locks, soft reach and excluded
   }
 });
 
-test("The portable backend remains selectable and planar tracks never require Rust", () => {
+test("Reference search stays selectable and auto uses it for planar controls", () => {
   const p = fixture(),
     r = new Renderer(() => p);
   const run = () => optimizeMotion(r, p, "jab", { maxCandidates: 12 }).data.backend;
