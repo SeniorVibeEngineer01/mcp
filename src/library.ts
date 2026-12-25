@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import {
   animate,
   clip,
@@ -235,53 +236,7 @@ export function insertPoses(
 
 // Find the fewest linear keys that reproduce a cyclic pixel path, including a
 // possible last-to-first segment. For long clips pin frame zero to bound cost.
-export function compact(path: number[][], durations: number[]) {
-  const n = path.length;
-  if (!n || durations.length !== n) throw Error("One sample per frame required");
-  const ms = [0];
-  for (let i = 0; i < 2 * n; i++) ms.push(ms[i] + durations[i % n]);
-  const memo = new Map<number, boolean>();
-  function exact(i: number, j: number) {
-    const id = (i % n) * (n + 1) + (j - i);
-    if (memo.has(id)) return memo.get(id)!;
-    const a = path[i % n],
-      b = path[j % n];
-    for (let k = i + 1; k < j; k++) {
-      const t = (ms[k] - ms[i]) / (ms[j] - ms[i]),
-        v = path[k % n];
-      for (let d = 0; d < 3; d++) {
-        const from = a[d] ?? 0,
-          delta = (b[d] ?? 0) - from;
-        const val = from + t * (d === 2 ? ((((delta + 180) % 360) + 360) % 360) - 180 : delta);
-        if ((d === 2 ? val : Math.round(val)) !== (v[d] ?? 0)) {
-          memo.set(id, false);
-          return false;
-        }
-      }
-    }
-    memo.set(id, true);
-    return true;
-  }
-  let best = path.map((_, i) => i);
-  for (let start = 0; start < (n <= 32 ? n : 1); start++) {
-    const cost = [0],
-      prev: number[] = [];
-    for (let end = 1; end <= n; end++) {
-      cost[end] = Infinity;
-      for (let from = 0; from < end; from++)
-        if (cost[from] + 1 < cost[end] && exact(start + from, start + end)) {
-          cost[end] = cost[from] + 1;
-          prev[end] = from;
-        }
-    }
-    if (cost[n] < best.length) {
-      best = [];
-      for (let i = n; i > 0; i = prev[i]) best.push((start + prev[i]) % n);
-      if (best.length === 1) break;
-    }
-  }
-  return best.sort((a, b) => a - b).map((i) => [i, ...path[i]]);
-}
+export const compact = core.compact;
 
 // Legacy tracks move in canvas space. Activating keys also activates bindings,
 // so express each bound layer relative to its moving parent before comparing.

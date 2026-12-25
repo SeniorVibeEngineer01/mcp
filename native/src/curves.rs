@@ -11,7 +11,7 @@ enum Ease {
     Handles([f64; 4]),
 }
 #[derive(Deserialize)]
-struct Segment {
+pub(crate) struct Segment {
     frame: Option<usize>,
     ease: Option<Ease>,
     via: Option<[[f64; 2]; 2]>,
@@ -51,7 +51,7 @@ fn progress(t: f64, ease: &Ease) -> f64 {
         }
     }
 }
-fn shortest(d: f64) -> f64 {
+pub(crate) fn shortest(d: f64) -> f64 {
     (((d + 180.) % 360.) + 360.) % 360. - 180.
 }
 #[napi(catch_unwind)]
@@ -63,6 +63,22 @@ pub fn sample(
     fk: bool,
     depth_angle: Option<f64>,
     curves: Option<String>,
+) -> Result<Vec<f64>> {
+    let shapes: Vec<Segment> = if let Some(s) = curves {
+        serde_json::from_str(&s).map_err(|e| Error::from_reason(e.to_string()))?
+    } else {
+        vec![]
+    };
+    channel(&durations, frame, &path, &mode, fk, depth_angle, &shapes)
+}
+pub(crate) fn channel(
+    durations: &[f64],
+    frame: f64,
+    path: &[Vec<f64>],
+    mode: &str,
+    fk: bool,
+    depth_angle: Option<f64>,
+    shapes: &[Segment],
 ) -> Result<Vec<f64>> {
     let n = durations.len();
     let valid = |f: f64| f.fract() == 0. && f >= 0. && f < n as f64;
@@ -84,13 +100,8 @@ pub fn sample(
         }
         ms
     };
-    let shapes: Vec<Segment> = if let Some(s) = curves {
-        serde_json::from_str(&s).map_err(|e| Error::from_reason(e.to_string()))?
-    } else {
-        vec![]
-    };
     let shape = shapes.iter().find(|s| s.frame == Some(start));
-    let default = Ease::Mode(mode);
+    let default = Ease::Mode(mode.to_owned());
     let ease = shape
         .and_then(|s| s.ease.as_ref())
         .or_else(|| {
@@ -197,6 +208,76 @@ pub fn plan_timing(
         max_frames: max as u32,
         durations,
     })
+}
+
+// Shortest exact cyclic representation. Only discard keys when the rounded
+// position and unrounded angle are reproduced on the original timeline.
+#[napi(catch_unwind)]
+pub fn compact(path: Vec<Vec<f64>>, durations: Vec<f64>) -> Result<Vec<Vec<f64>>> {
+    let n = path.len();
+    if n == 0 || durations.len() != n || n > 180 {
+        return Err(Error::from_reason("One sample per frame required"));
+    }
+    let mut ms = vec![0.; 2 * n + 1];
+    for i in 0..2 * n {
+        ms[i + 1] = ms[i] + durations[i % n]
+    }
+    let mut memo = vec![None; n * (n + 1)];
+    let get = |i: usize, d: usize| path[i % n].get(d).copied().unwrap_or(0.);
+    let mut exact = |i: usize, j: usize| {
+        *memo[(i % n) * (n + 1) + (j - i)].get_or_insert_with(|| {
+            for k in i + 1..j {
+                let t = (ms[k] - ms[i]) / (ms[j] - ms[i]);
+                for d in 0..3 {
+                    let a = get(i, d);
+                    let delta = get(j, d) - a;
+                    let value = if d == 2 {
+                        a + t * shortest(delta)
+                    } else {
+                        round(a + t * delta)
+                    };
+                    if value != get(k, d) {
+                        return false;
+                    }
+                }
+            }
+            true
+        })
+    };
+    let mut best: Vec<_> = (0..n).collect();
+    for start in 0..if n <= 32 { n } else { 1 } {
+        let mut cost = vec![n + 1; n + 1];
+        let mut prev = vec![0; n + 1];
+        cost[0] = 0;
+        for end in 1..=n {
+            for from in 0..end {
+                if cost[from] + 1 < cost[end] && exact(start + from, start + end) {
+                    cost[end] = cost[from] + 1;
+                    prev[end] = from;
+                }
+            }
+        }
+        if cost[n] < best.len() {
+            best.clear();
+            let mut i = n;
+            while i > 0 {
+                i = prev[i];
+                best.push((start + i) % n)
+            }
+            if best.len() == 1 {
+                break;
+            }
+        }
+    }
+    best.sort_unstable();
+    Ok(best
+        .into_iter()
+        .map(|i| {
+            let mut row = vec![i as f64];
+            row.extend_from_slice(&path[i]);
+            row
+        })
+        .collect())
 }
 
 #[cfg(test)]

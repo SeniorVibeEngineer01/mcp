@@ -1,6 +1,6 @@
 import { core } from "./core.js";
 import type { Animation, Keys, Project, Segment } from "./model.js";
-import { axes, rotate, type Basis, type Vec } from "./space.js";
+import { rotate, type Basis, type Vec } from "./space.js";
 
 export type Point = [number, number];
 export type Transform = { origin: Point; angle: number; pivot: Point; z?: number; basis?: Basis };
@@ -60,78 +60,37 @@ export function transform(t: Transform, [x, y]: Point): Point {
 }
 export const rounded = ([x, y]: Point): Point => [Math.round(x), Math.round(y)];
 
+// Share one fully evaluated hierarchy between clips that only change the
+// limb targets. Include authored channels and timing in the cache key so
+// editing a project in memory cannot leave a stale bone transform.
+const skeletons = new WeakMap<
+  NonNullable<Project["bones"]>,
+  { version: string; tracks: Record<string, BonePose[]> }
+>();
 export function skeletonPose(p: Project, a: Animation, frame: number) {
   const bones = new Map<string, BonePose>(),
     layers = new Map<string, BonePose>();
   if (!a.keys || !p.bones) return { bones, layers };
-  const memo = new Map<string, BonePose>(),
-    visiting = new Set<string>();
-  const n = a.durations.length;
-  function resolve(k: string, i: number): BonePose {
-    const id = k + "/" + i;
-    const cached = memo.get(id);
-    if (cached) return cached;
-    const def = p.bones![k];
-    if (!def || visiting.has(k)) throw Error("Invalid bone hierarchy at " + k);
-    visiting.add(k);
-    const path = a.keys?.bones?.[k];
-    const local = path
-      ? sample(a.durations, i, path, a.keys?.interpolation, false, activeCurves(a)?.bones?.[k])
-      : [0, 0, 0];
-    const pivot = def.pivot;
-    const deltaZ = depthSample(a, i, a.keys?.boneZ?.[k])?.[0];
-    const turn = boneTurn(a, i, k);
-    let parentPose: BonePose | undefined;
-    let z = def.z !== undefined || deltaZ !== undefined ? (def.z ?? 0) + (deltaZ ?? 0) : undefined;
-    let origin: Point = [pivot[0] + local[0], pivot[1] + local[1]],
-      inherited = 0,
-      sway = 0;
-    if (def.parent) {
-      const parent = resolve(def.parent, i);
-      parentPose = parent;
-      if (parent.basis) {
-        const [x, y, d] = transform3(parent, [...origin, z ?? 0]);
-        origin = [x, y];
-        z = d;
-      } else {
-        if (parent.z !== undefined) z = parent.z + (z ?? 0);
-        origin = transform(parent, origin);
-      }
-      inherited = parent.angle;
-      if (def.lag || def.drag) {
-        const prior = resolve(def.parent, (i + n - ((def.lag ?? 1) % n)) % n);
-        const old = transform(prior, [pivot[0] + local[0], pivot[1] + local[1]]);
-        // The attachment never lags. Only the free end swings behind its parent.
-        sway = shortest(prior.angle - parent.angle) + (origin[0] - old[0]) * (def.drag ?? 0);
-      }
-    }
-    const asked = local[2] + sway,
-      angle = clamp(asked, def.limit);
-    const basis =
-      turn || parentPose?.basis
-        ? axes(
-            angle,
-            turn?.[0] ?? 0,
-            turn?.[1] ?? 0,
-            parentPose?.basis ?? (parentPose ? axes(parentPose.angle, 0, 0) : undefined),
-          )
-        : undefined;
-    const pose: BonePose = {
-      origin,
-      pivot,
-      angle: inherited + angle,
-      local,
-      limited: asked !== angle,
-      ...(basis ? { basis, z: z ?? 0 } : z === undefined ? {} : { z }),
-    };
-    visiting.delete(k);
-    memo.set(id, pose);
-    return pose;
+  if (!Number.isInteger(frame) || frame < 0 || frame >= a.durations.length)
+    throw Error("Frame out of bounds");
+  const version = JSON.stringify({
+    bones: p.bones,
+    durations: a.durations,
+    mode: a.keys.interpolation ?? "linear",
+    tracks: a.keys.bones ?? {},
+    depth: a.keys.boneZ ?? {},
+    turn: a.keys.turn ?? {},
+    curves: activeCurves(a)?.bones ?? {},
+  });
+  let memo = skeletons.get(p.bones);
+  if (!memo || memo.version !== version) {
+    memo = { version, tracks: JSON.parse(core.skeleton(version)) };
+    skeletons.set(p.bones, memo);
   }
-  for (const [k, b] of Object.entries(p.bones)) {
-    const pose = resolve(k, frame);
-    bones.set(k, pose);
-    for (const layer of b.layers ?? []) layers.set(layer, pose);
+  for (const [key, def] of Object.entries(p.bones)) {
+    const pose = memo.tracks[key][frame];
+    bones.set(key, pose);
+    for (const layer of def.layers ?? []) layers.set(layer, pose);
   }
   return { bones, layers };
 }

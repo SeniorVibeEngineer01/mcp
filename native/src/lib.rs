@@ -19,6 +19,7 @@ mod planar;
 mod raster;
 mod rotation;
 mod search;
+mod skeleton;
 use napi::{Error, Result};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::sync::OnceLock;
