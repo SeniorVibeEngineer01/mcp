@@ -118,6 +118,10 @@ function run(pattern: string, modules = suites) {
 
 try {
   cpSync(join(dist, "src"), join(tmp, "src"), { recursive: true });
+  const manifest = join(dist, "native", "current.json");
+  const version = JSON.parse(readFileSync(manifest, "utf8"));
+  cpSync(manifest, join(tmp, "native", "current.json"));
+  cpSync(join(dist, "native", version), join(tmp, "native", version), { recursive: true });
   cpSync(join(dist, "test"), join(tmp, "test"), { recursive: true });
   const titles = [...new Set(faults.map((f) => f[3]))];
   const control = run("^(" + titles.join("|") + ")");

@@ -5,9 +5,7 @@ import { Renderer } from "../src/render.js";
 import { optimizeMotion } from "../src/optimize.js";
 import { motion } from "../src/motion.js";
 import { searchPaths, type SearchOptions } from "../src/motion-search.js";
-import { hasMotionAddon, motionAddon } from "../src/native-motion.js";
-
-const native = hasMotionAddon() ? test : test.skip;
+import { motionAddon } from "../src/native-motion.js";
 
 function fixture() {
   const p: Project = newProject({
@@ -85,29 +83,26 @@ function compare(p: Project, options: SearchOptions = {}) {
   return actual;
 }
 
-native(
-  "Native search reproduces ranked poses and all protected pixels with deterministic parallel trials",
-  () => {
-    const p = fixture(),
-      before = structuredClone(p);
-    const input = { protectFrames: [1, 5], maxCandidates: 220 };
-    const result = compare(p, input);
-    assert.ok(result.shortlist.length);
-    assert.deepEqual(result, compare(p, input));
-    const r = new Renderer(() => p);
-    const run = (mode: string) => withBackend(mode, () => optimizeMotion(r, p, "jab", input));
-    const js = run("typescript"),
-      native = run("auto");
-    assert.equal(native.data.backend, "rust");
-    assert.ok(native.projects.length);
-    assert.deepEqual(native.projects, js.projects);
-    assert.deepEqual(native.data.variants, js.data.variants);
-    assert.equal(native.data.variants[0].metrics.jumps, 0);
-    assert.deepEqual(p, before);
-  },
-);
+test("Native search reproduces ranked poses and all protected pixels with deterministic parallel trials", () => {
+  const p = fixture(),
+    before = structuredClone(p);
+  const input = { protectFrames: [1, 5], maxCandidates: 220 };
+  const result = compare(p, input);
+  assert.ok(result.shortlist.length);
+  assert.deepEqual(result, compare(p, input));
+  const r = new Renderer(() => p);
+  const run = (mode: string) => withBackend(mode, () => optimizeMotion(r, p, "jab", input));
+  const js = run("typescript"),
+    native = run("auto");
+  assert.equal(native.data.backend, "rust");
+  assert.ok(native.projects.length);
+  assert.deepEqual(native.projects, js.projects);
+  assert.deepEqual(native.data.variants, js.data.variants);
+  assert.equal(native.data.variants[0].metrics.jumps, 0);
+  assert.deepEqual(p, before);
+});
 
-native("Spatial search handles sparse paths, variable durations and body collisions", () => {
+test("Spatial search handles sparse paths, variable durations and body collisions", () => {
   const p = fixture();
   p.rig!.arm.width = 2;
   p.volumes = { chest: { a: [24, 16, 0], radius: 0.4 } };
@@ -126,7 +121,7 @@ native("Spatial search handles sparse paths, variable durations and body collisi
   }
 });
 
-native("Rank accounting survives two active chains, locks, soft reach and excluded volumes", () => {
+test("Rank accounting survives two active chains, locks, soft reach and excluded volumes", () => {
   const p = fixture();
   p.rig!.arm.softness = 1;
   p.volumes = { chest: { a: [21, 14, 0], b: [21, 20, 1], radius: 2, exclude: ["leg"] } };
@@ -161,7 +156,7 @@ test("The portable backend remains selectable and planar tracks never require Ru
   assert.equal(withBackend("auto", run), "typescript");
 });
 
-native("Native entry point rejects invalid input and a valid request still works afterwards", () => {
+test("Native entry point rejects invalid input and a valid request still works afterwards", () => {
   const core = motionAddon();
   assert.throws(() => core.searchMotion("not-json"));
   assert.throws(() => core.searchMotion("{}"));

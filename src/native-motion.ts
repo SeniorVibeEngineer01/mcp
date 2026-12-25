@@ -1,6 +1,4 @@
-import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { core } from "./core.js";
 import { z } from "zod";
 import { limbDefinition, jointSequence, soleOffset } from "./limbs.js";
 import { points, radiusOf } from "./collision.js";
@@ -9,21 +7,7 @@ import { articulationAt } from "./hands.js";
 import { included, type Animation, type Project } from "./model.js";
 import type { Control, Site, Trial, profiles } from "./motion-search.js";
 
-type Addon = { motionAbi(): number; searchMotion(input: string): string };
-const binary = fileURLToPath(new URL("../native/pixelart-motion.node", import.meta.url));
-let cached: Addon | undefined;
-export function motionAddon() {
-  if (!cached) {
-    const core: Addon = createRequire(import.meta.url)(binary);
-    if (core.motionAbi() !== 1 || typeof core.searchMotion !== "function")
-      throw Error("Incompatible motion core. Rebuild with npm run build:native");
-    cached = core;
-  }
-  return cached;
-}
-export function hasMotionAddon() {
-  return existsSync(binary);
-}
+export const motionAddon = () => core;
 
 const resultSchema = z
   .object({
@@ -183,7 +167,6 @@ export function nativeSearch(p: Project, key: string, states: ReturnType<typeof 
     Object.keys(tracks).some((k) => a.articulation?.[k]?.some((t) => t.shoulder))
   )
     return;
-  if (mode === "auto" && !hasMotionAddon()) return;
   try {
     const result = search(p, key, states, s);
     if (!result && mode === "rust" && s.deadline > performance.now())

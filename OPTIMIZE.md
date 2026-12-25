@@ -48,15 +48,15 @@ Die Prüfung berücksichtigt auch benachbarte Bilder, Standfüße, Griffe, neue 
 
 `maxCandidates` begrenzt die intern getesteten Bahnen auf 1 bis 2.000, standardmäßig 500. `maxMs` setzt ein weiches Zeitlimit von 100 bis 25.000 ms, standardmäßig 12.000 ms. Laufende Prüfungen und die Vorschau können länger dauern. Bis zu drei unterschiedliche Vorschläge werden ausgegeben.
 
-## Optionale Beschleunigung mit Rust
+## Rust-Kern
 
-Nach `npm ci` und `npm run build` kannst du mit installiertem Rust, Cargo und einem passenden Linker zusätzlich `npm run build:native` ausführen. Starte danach eine neue Codex-Sitzung. Der Build legt das plattformspezifische Node-API-Modul in `dist/native/` ab. Der normale Node-Build funktioniert auch ohne Rust.
+`npm run build` baut mit Cargo das Node-API-Modul in `dist/native/` und kompiliert anschließend die MCP-Anbindung. Ein neuer Server lädt die aktuelle Version. Bereits laufende Sitzungen verwenden ihre bisherige Version bis zum Neustart.
 
-Für räumliche `ik3`-Bewegungen übergibt der Server die Geometrie des Clips einmal an Rust. Der Kern berechnet Bewegungsbahnen, Gelenke und Kollisionen. Unabhängige Varianten laufen parallel. TypeScript prüft die Vorschläge vor der Auswahl erneut und rendert die Bilder. Die Bedienung in Codex bleibt gleich.
+Für räumliche `ik3`-Bewegungen übergibt der Server die Geometrie des Clips einmal an Rust. Der Kern berechnet Bewegungsbahnen, Gelenke und Kollisionen. Unabhängige Varianten laufen parallel. Der Server prüft die Vorschläge vor der Auswahl erneut und rendert die Bilder mit dem Rust-Kern. Die Bedienung in Codex bleibt gleich.
 
 - `backend` zeigt `rust` oder `typescript`. `workers` gibt die Größe des Threadpools an. `searchMs` misst die Suche einschließlich der Datenübergabe. `elapsedMs` enthält zusätzlich Ausgangsanalyse und Bildprüfung. Das Erstellen der Vorschaubilder kommt danach.
 - Ohne passendes Modul, bei abweichenden Ausgangsposen, beim Bearbeiten planarer Spuren oder bei einer vom Ziel abhängigen Schulterbewegung verwendet der Server TypeScript. Planare Gliedmaßen dürfen in der räumlichen Suche als Hindernisse mitwirken.
-- `PIXELART_MOTION=typescript` erzwingt die Referenz. `PIXELART_MOTION=rust` meldet Lade- und Referenzfehler bei unterstützten Clips. Standard ist `auto`. `PIXELART_MOTION_THREADS` setzt beim Start des Rust-Pools 1 bis 16 Threads, standardmäßig bis zu vier.
+- `PIXELART_MOTION=typescript` wählt die Referenz für die Bewegungssuche. Die Bildverarbeitung läuft weiterhin in Rust. `PIXELART_MOTION=rust` meldet Lade- und Referenzfehler bei unterstützten Clips. Standard ist `auto`. `PIXELART_MOTION_THREADS` setzt beim Start des Rust-Pools 1 bis 16 Threads, standardmäßig bis zu vier.
 
 `npm run test:native` baut das Modul und vergleicht beide Implementierungen. `npm run bench:motion -- artwork figur schlag 6` misst sechs Durchläufe pro Implementierung an einem vorhandenen räumlichen Clip. Ersetze den Speicherordner, die Projekt-ID und den Clipnamen durch deine Werte. Das Skript wechselt die Reihenfolge nach jeder Runde, prüft die Varianten und alle Vorschau-PNGs und lässt das Projekt unverändert. Ohne Argumente verwendet es die lokale Boxerin aus `runs/boxvergleich/artwork/`, sofern vorhanden.
 

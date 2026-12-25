@@ -1,13 +1,9 @@
-import type { Raster } from "./pixels.js";
+import { core } from "./core.js";
+
 import { clip, type Project } from "./model.js";
 import { Renderer } from "./render.js";
 
-export function pixelDifference(left: Raster, right: Raster) {
-  if (left.w !== right.w || left.h !== right.h) throw Error("Compare canvases of the same size");
-  let changed = 0;
-  for (let i = 0; i < left.data.length; i++) if (left.data[i] !== right.data[i]) changed++;
-  return changed;
-}
+export const pixelDifference = core.pixelDifference;
 
 // Scan frame pairs one at a time. Report timing even when all pixels are identical.
 export function compareClips(

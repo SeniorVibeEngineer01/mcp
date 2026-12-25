@@ -1,9 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Raster, paint, rgba, hex } from "../src/pixels.js";
+import { core } from "../src/core.js";
 
 const pal = { A: "#789abc", B: "aa3377" };
 const draw = (...ops: string[]) => paint(new Raster(12, 12), pal, ops);
+
+test("Native raster rejects malformed buffers and exhausted drawing budgets without poisoning the session", () => {
+  const image = new Raster(2, 2, new Uint8Array(3));
+  assert.throws(() => paint(image, pal, ["dot A 0 0"]), /dimensions/);
+  assert.throws(() => draw("rep 2 0 0 box A 0 0 2048 2048"), /too complex/);
+  const valid = draw("grid 0 0 AB/BA");
+  assert.throws(() => core.crop(valid, valid, 0, 0), /in place/);
+  const copy = valid.copy(-1, -1, 3, 3);
+  assert.deepEqual([...copy.data], [0, 0, 0, 0, rgba(pal.A), rgba(pal.B), 0, rgba(pal.B), rgba(pal.A)]);
+});
+
+test("Layer ownership survives mirrored clipping, overlapping copies and alpha erasure", () => {
+  const ids = new Uint8Array(6);
+  const result = new Raster(3, 2, ids);
+  result.owner = 7;
+  paint(result, pal, ["grid 0 0 AB", "copy 0 0 2 1 1 0", "dot - 1 0"]);
+  result.owner = 11;
+  result.blit(result.copy(0, 0, 3, 1), -1, 1, true);
+  assert.equal(result.clipped, 1);
+  assert.deepEqual([...ids], [7, 0, 7, 0, 11, 0]);
+  assert.equal(result.get(1, 1), rgba(pal.A));
+});
 
 test("rasterizes filled shapes, paths, grids, repeats and erasing", () => {
   const im = draw(

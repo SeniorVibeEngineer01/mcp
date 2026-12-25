@@ -4,7 +4,7 @@ Mit `pixelart` zeichnet und animiert Codex Sprites und Szenen. [`sfx`](EFFEKTE.m
 
 ## Schnellstart
 
-Du brauchst Node.js 20 oder neuer, npm und eine angemeldete Codex-CLI. Öffne den Projektordner im Terminal.
+Du brauchst Node.js 20 oder neuer, npm, Rust mit Cargo und Linker sowie eine angemeldete Codex-CLI. Öffne den Projektordner im Terminal.
 
 ```sh
 npm ci
@@ -24,6 +24,6 @@ Die Projekte und Exporte liegen unter `artwork/`, `sounds/` und `soundtracks/`. 
 
 `npm test` prüft alle Server lokal. `npm run test:codex -- <laufname>` startet einen Grafiktest mit Sol 6.2 Medium und verbraucht Modellkontingent. Ergänze `--atelier` für Figuren, `--music` für Musik oder `--effects` für Bild und Ton. Verwende einen neuen Laufnamen.
 
-[Figuren und Animation](ATELIER.md) · [2D-Skelette](BONES.md) · [Bewegungssuche mit optionalem Rust-Kern](OPTIMIZE.md) · [Testbericht](TESTBERICHT.md)
+[Figuren und Animation](ATELIER.md) · [2D-Skelette](BONES.md) · [Bewegungssuche und Rust-Kern](OPTIMIZE.md) · [Testbericht](TESTBERICHT.md)
 
 [Sammelabfragen](BATCH.md) · [Kamera und Parallaxe](CAMERA.md) · [Figurenphysik](PHYSICS.md) · [Speicherstände](CHECKPOINTS.md)

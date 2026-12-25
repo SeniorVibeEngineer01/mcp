@@ -13,7 +13,6 @@ import { Store } from "../src/store.js";
 import { sceneAnalysis } from "../src/scene.js";
 import { capture, transfer } from "../src/library.js";
 import { spatialReview } from "../src/spatial-review.js";
-import { hasMotionAddon } from "../src/native-motion.js";
 
 // Free-standing mechanical linkage, without a gait or a human-facing preset.
 const reach = [16, 17, 18, 19, 20, 19, 18, 17, 16];
@@ -292,7 +291,7 @@ test("Spatial and planar trials obey frame locks, the candidate budget and the c
       r = new Renderer(() => p);
     const tried = optimizeMotion(r, p, "unfold", { maxCandidates: 32 });
     assert.ok(tried.data.tested <= 32);
-    if (driver === "ik3" && hasMotionAddon() && process.env.PIXELART_MOTION !== "typescript")
+    if (driver === "ik3" && process.env.PIXELART_MOTION !== "typescript")
       assert.equal(tried.data.backend, "rust");
     assert.ok(
       tried.data.variants.some((x) => x.kneeCorrection?.technique === "softIK" && !x.metrics.kneePops),

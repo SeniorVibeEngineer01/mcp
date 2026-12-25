@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -538,88 +538,82 @@ function clearance(poses: Arm[]) {
 }
 
 for (const backend of ["typescript", "rust"]) {
-  const missing =
-    backend === "rust" && !existsSync(new URL("../native/pixelart-motion.node", import.meta.url));
-  test(
-    "MCP optimized arm clears the obstacle in physical space using " + backend,
-    { skip: missing },
-    async (t) => {
-      const { call } = await session(t, backend);
-      const actor = { project: "reach" };
-      const clip = { ...actor, animation: "grab" };
-      await call("create_project", {
-        ...actor,
-        width: 40,
-        height: 40,
-        palette,
-        layers: [
-          { name: "body", ops: ["box G 14 9 10 14"] },
-          { name: "arm", ops: [] },
-        ],
-      });
-      const volumes = { pin: { a: [24, 16, 0], radius: 0.4 } };
-      const arm = {
-        parent: "body",
-        kind: "arm",
-        root: [18, 16],
-        upper: 7,
-        lower: 6,
-        width: 2,
-        colors: "KRGB",
-        pole: [0, 1, 0],
-        bend: "right",
-      };
-      await call("rig", { ...actor, limbs: { arm }, volumes });
-      const durations = [120, 80, 70, 80, 60, 90, 120];
-      const targets = [-5, -4, -2, 0, -2, -4, -5].map((z, i) => [i, 24, 16, z]);
-      await call("animate", { ...clip, durations, keys: { ik3: { arm: targets } } });
-      async function poses() {
-        const out: Arm[] = [];
-        for (const frame of durations.keys()) {
-          const state = (await call("inspect", { ...clip, frame })).data;
-          const pose: Arm = state.timeline.joints.arm.space.points;
-          assert.deepEqual(pose[0], [18, 16, 0]);
-          assert.ok(Math.abs(distance(pose[0], pose[1]) - 7) < 1e-6, "upper arm stretched");
-          assert.ok(Math.abs(distance(pose[1], pose[2]) - 6) < 1e-6, "forearm stretched");
-          out.push(pose);
-        }
-        return out;
+  test("MCP optimized arm clears the obstacle in physical space using " + backend, async (t) => {
+    const { call } = await session(t, backend);
+    const actor = { project: "reach" };
+    const clip = { ...actor, animation: "grab" };
+    await call("create_project", {
+      ...actor,
+      width: 40,
+      height: 40,
+      palette,
+      layers: [
+        { name: "body", ops: ["box G 14 9 10 14"] },
+        { name: "arm", ops: [] },
+      ],
+    });
+    const volumes = { pin: { a: [24, 16, 0], radius: 0.4 } };
+    const arm = {
+      parent: "body",
+      kind: "arm",
+      root: [18, 16],
+      upper: 7,
+      lower: 6,
+      width: 2,
+      colors: "KRGB",
+      pole: [0, 1, 0],
+      bend: "right",
+    };
+    await call("rig", { ...actor, limbs: { arm }, volumes });
+    const durations = [120, 80, 70, 80, 60, 90, 120];
+    const targets = [-5, -4, -2, 0, -2, -4, -5].map((z, i) => [i, 24, 16, z]);
+    await call("animate", { ...clip, durations, keys: { ik3: { arm: targets } } });
+    async function poses() {
+      const out: Arm[] = [];
+      for (const frame of durations.keys()) {
+        const state = (await call("inspect", { ...clip, frame })).data;
+        const pose: Arm = state.timeline.joints.arm.space.points;
+        assert.deepEqual(pose[0], [18, 16, 0]);
+        assert.ok(Math.abs(distance(pose[0], pose[1]) - 7) < 1e-6, "upper arm stretched");
+        assert.ok(Math.abs(distance(pose[1], pose[2]) - 6) < 1e-6, "forearm stretched");
+        out.push(pose);
       }
-      async function exportedPixels() {
-        const proof = await call("review", clip);
-        assert.deepEqual(proof.data.images, ["normal", "skeleton"]);
-        const result = await call("export", { ...actor, animations: [clip.animation], protect: false });
-        const dir = join(result.data[0].path, "frames");
-        return readdirSync(dir)
-          .sort()
-          .map((file) => PNG.sync.read(readFileSync(join(dir, file))).data);
-      }
-      const before = await poses();
-      assert.deepEqual(before[3][2], [24, 16, 0]);
-      assert.ok(clearance(before) < -1.39, "the original hand intersects the obstacle");
-      const original = await exportedPixels();
-      const suggestion = (await call("optimize_motion", { ...clip, protectFrames: [1], maxCandidates: 90 }))
-        .data;
-      assert.equal(suggestion.backend, backend);
-      assert.ok(suggestion.recommended, "expected a feasible detour");
-      assert.deepEqual(await poses(), before, "preview mutated the original");
-      await call("optimize_motion", { ...clip, apply: suggestion.recommended });
-      const saved = (await call("inspect", clip)).data;
-      assert.deepEqual(saved.volumes, volumes);
-      assert.deepEqual(saved.rig.arm, arm);
-      assert.deepEqual(saved.timeline.durations, durations);
-      const after = await poses();
-      // The protected-frame contract covers visible pixels, not unrounded 3D elbow coordinates.
-      const updated = await exportedPixels();
-      for (const i of [0, 1, 6]) {
-        assert.deepEqual(after[i][2], before[i][2], "protected wrist " + i);
-        assert.ok(updated[i].equals(original[i]), "protected pixels " + i);
-      }
-      assert.ok(!updated[3].equals(original[3]), "correction must reach the rendered frame");
-      const gap = clearance(after);
-      assert.ok(gap >= -1e-5, "arm still penetrates the obstacle by " + -gap + "px");
-      await call("undo", actor);
-      assert.deepEqual(await poses(), before, "undo must restore the original path");
-    },
-  );
+      return out;
+    }
+    async function exportedPixels() {
+      const proof = await call("review", clip);
+      assert.deepEqual(proof.data.images, ["normal", "skeleton"]);
+      const result = await call("export", { ...actor, animations: [clip.animation], protect: false });
+      const dir = join(result.data[0].path, "frames");
+      return readdirSync(dir)
+        .sort()
+        .map((file) => PNG.sync.read(readFileSync(join(dir, file))).data);
+    }
+    const before = await poses();
+    assert.deepEqual(before[3][2], [24, 16, 0]);
+    assert.ok(clearance(before) < -1.39, "the original hand intersects the obstacle");
+    const original = await exportedPixels();
+    const suggestion = (await call("optimize_motion", { ...clip, protectFrames: [1], maxCandidates: 90 }))
+      .data;
+    assert.equal(suggestion.backend, backend);
+    assert.ok(suggestion.recommended, "expected a feasible detour");
+    assert.deepEqual(await poses(), before, "preview mutated the original");
+    await call("optimize_motion", { ...clip, apply: suggestion.recommended });
+    const saved = (await call("inspect", clip)).data;
+    assert.deepEqual(saved.volumes, volumes);
+    assert.deepEqual(saved.rig.arm, arm);
+    assert.deepEqual(saved.timeline.durations, durations);
+    const after = await poses();
+    // The protected-frame contract covers visible pixels, not unrounded 3D elbow coordinates.
+    const updated = await exportedPixels();
+    for (const i of [0, 1, 6]) {
+      assert.deepEqual(after[i][2], before[i][2], "protected wrist " + i);
+      assert.ok(updated[i].equals(original[i]), "protected pixels " + i);
+    }
+    assert.ok(!updated[3].equals(original[3]), "correction must reach the rendered frame");
+    const gap = clearance(after);
+    assert.ok(gap >= -1e-5, "arm still penetrates the obstacle by " + -gap + "px");
+    await call("undo", actor);
+    assert.deepEqual(await poses(), before, "undo must restore the original path");
+  });
 }

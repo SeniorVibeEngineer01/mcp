@@ -2,11 +2,18 @@ use napi_derive::napi;
 mod clip;
 mod geometry;
 mod ik;
+mod paint;
+mod raster;
 mod search;
 use napi::{Error, Result};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::sync::OnceLock;
 use std::time::Instant;
+
+#[napi]
+pub fn pixel_abi() -> u32 {
+    1
+}
 
 #[napi]
 pub fn motion_abi() -> u32 {

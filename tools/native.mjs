@@ -1,4 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -38,14 +39,25 @@ if (!test) {
       : "libpixelart_motion.so";
   const dir = join(root, "dist", "native");
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, "pixelart-motion.node");
-  const compiled = join(target, "release", lib);
-  // Windows may keep the binary of a running MCP session locked.
-  if (!existsSync(file) || !readFileSync(file).equals(readFileSync(compiled))) {
-    const temp = join(dir, process.pid + ".tmp");
-    copyFileSync(compiled, temp);
-    renameSync(temp, file);
+  // A running MCP locks its DLL on Windows. Publish immutable builds and
+  // switch the manifest only after the new binary can actually be loaded.
+  const compiled = readFileSync(join(target, "release", lib));
+  const version = createHash("sha256").update(compiled).digest("hex").slice(0, 24);
+  const folder = join(dir, version);
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, "pixelart-motion.node");
+  const temp = join(dir, process.pid + ".tmp");
+  if (!existsSync(file)) {
+    writeFileSync(temp, compiled);
+    try {
+      renameSync(temp, file);
+    } catch (error) {
+      if (!existsSync(file) || !compiled.equals(readFileSync(file))) throw error;
+    }
   }
   const core = createRequire(import.meta.url)(file);
-  console.log("Loaded pixelart-motion ABI", core.motionAbi());
+  if (core.pixelAbi() !== 1 || core.motionAbi() !== 1) throw Error("Incompatible pixelart core");
+  writeFileSync(temp, JSON.stringify(version));
+  renameSync(temp, join(dir, "current.json"));
+  console.log("Loaded pixelart core", version);
 }
