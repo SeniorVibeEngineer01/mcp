@@ -9,6 +9,7 @@ mod geometry;
 mod ik;
 mod limb;
 mod paint;
+mod physics;
 mod pixelcheck;
 mod planar;
 mod raster;
