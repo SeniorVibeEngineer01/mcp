@@ -42,6 +42,10 @@ export class ReadSession {
         break;
       }
     }
+    if (!cache && this.last) {
+      this.last.bank.release();
+      this.last.reports.clear();
+    }
     const snapshot = (this.last = cache ?? new Snapshot(id));
     snapshot.versions.set(id, rootVersion);
     const renderer = new Renderer(

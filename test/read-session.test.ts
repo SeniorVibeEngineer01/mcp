@@ -57,4 +57,7 @@ test("Frame store respects its byte limit and never exposes mutable cached data"
   assert.deepEqual(bank.load("a", f), { clipped: 2, sources: ["p/l"] });
   assert.equal(f.get(0, 0), 123);
   assert.equal(bank.load("a", new Raster(1, 4)), null);
+  bank.release();
+  bank.save("a", f, 2, ["p/l"]);
+  assert.equal(bank.load("a", f), null);
 });

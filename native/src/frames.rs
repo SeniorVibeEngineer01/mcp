@@ -32,6 +32,13 @@ impl FrameBank {
         }
     }
     #[napi(catch_unwind)]
+    pub fn release(&mut self) {
+        // A superseded snapshot can outlive the request until V8 collects its
+        // wrapper. Return native frame storage immediately on project changes.
+        self.items = HashMap::new();
+        self.bytes = 0;
+    }
+    #[napi(catch_unwind)]
     pub fn save(
         &mut self,
         key: String,

@@ -52,6 +52,10 @@ Die Prüfung berücksichtigt auch benachbarte Bilder, Standfüße, Griffe, neue 
 
 `npm run build` baut mit Cargo das Node-API-Modul in `dist/native/` und kompiliert anschließend die MCP-Anbindung. Ein neuer Server lädt die aktuelle Version. Bereits laufende Sitzungen verwenden ihre bisherige Version bis zum Neustart.
 
+Der [Rust-Kern](native/src/lib.rs) zeichnet und vergleicht Pixel, berechnet Skelett, IK, Bewegungen, Übergänge, Kamera, Kollisionen und Effekte und kodiert PNG und GIF. [Node](src/server.ts) verwaltet die MCP-Sitzung, Eingaben, Projektdateien und Exporte. Es koordiniert auch die Ebenen, die Auswahl von Korrekturen und die Auswertung der Prüfberichte. Teile der Bewegungssuche laufen weiterhin in TypeScript.
+
+`preview`, `analyze`, `review` und `export` können Bilder und Prüfberichte desselben Projektstands wiederverwenden. Vor jedem Leseauftrag prüft der Server die Inhalte des Projekts und aller zuvor verwendeten Quellen. Bei Änderungen oder Projektwechsel gibt er die gespeicherten Bilder frei. Pro Sitzung sind bis zu 8 MiB für diesen Bildcache vorgesehen. Dazu kommen bis zu acht Berichte mit zusammen höchstens 1 MB an serialisierten Daten. Diese Grenzen gelten nur für den Cache.
+
 Für räumliche `ik3`-Bewegungen übergibt der Server die Geometrie des Clips einmal an Rust. Der Kern berechnet Bewegungsbahnen, Gelenke und Kollisionen. Unabhängige Varianten laufen parallel. Der Server prüft die Vorschläge vor der Auswahl erneut und rendert die Bilder mit dem Rust-Kern. Die Bedienung in Codex bleibt gleich.
 
 - `backend` zeigt `rust` oder `typescript`. `workers` gibt die Größe des Threadpools an. `searchMs` misst die Suche einschließlich der Datenübergabe. `elapsedMs` enthält zusätzlich Ausgangsanalyse und Bildprüfung. Das Erstellen der Vorschaubilder kommt danach.
