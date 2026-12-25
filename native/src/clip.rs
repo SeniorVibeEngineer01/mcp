@@ -11,6 +11,10 @@ type State = Vec<Option<Pose>>;
 pub type Site = (usize, usize); // limb, frame
 type Event = (Site, f64);
 
+pub(crate) fn velocity_cost(a: V, b: V, old: V, speed: f64) -> f64 {
+    (a - b).len().powi(2) + speed * (a.len() - old.len()).powi(2)
+}
+
 // Match spatial-review.ts so a local straightening is scored identically
 // during native search and during TypeScript validation of the shortlist.
 fn knee_pop(a: [V; 3], b: [V; 3], pixels: f64) -> bool {
@@ -374,9 +378,7 @@ impl Clip {
                         speed(i, None),
                     ) {
                         let seam = if i == 0 || i == n - 1 { w.seam } else { 1. };
-                        sum += weight
-                            * seam
-                            * ((a - b).len().powi(2) + w.speed * (a.len() - old.len()).powi(2));
+                        sum += weight * seam * velocity_cost(a, b, old, w.speed);
                     }
                 }
             }

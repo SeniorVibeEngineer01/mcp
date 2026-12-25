@@ -364,3 +364,65 @@ pub fn spring(
         residual,
     })
 }
+#[napi_derive::napi(object)]
+pub struct Continuity {
+    pub total: f64,
+    pub rough: Vec<Vec<f64>>,
+}
+
+// Each block is a socket, a joint and an endpoint in XYZ. NaN marks a
+// hidden limb. A missing sample breaks both adjacent velocity intervals.
+#[napi_derive::napi(catch_unwind)]
+pub fn motion_cost(
+    track: napi::bindgen_prelude::Float64Array,
+    base: Option<napi::bindgen_prelude::Float64Array>,
+    times: Vec<f64>,
+    weights: Vec<f64>,
+    seam: f64,
+    speed: f64,
+) -> napi::Result<Continuity> {
+    use crate::{clip::velocity_cost, geometry::V};
+    let n = times.len();
+    if !(1..=180).contains(&n)
+        || times.iter().any(|t| !t.is_finite() || *t <= 0.)
+        || track.len() != weights.len() * n * 9
+        || base.as_ref().is_some_and(|b| b.len() != track.len())
+    {
+        return Err(napi::Error::from_reason("Invalid motion cost tracks"));
+    }
+    let mut total = 0.;
+    let mut rough = vec![];
+    for (k, &weight) in weights.iter().enumerate() {
+        for joint in [3, 6] {
+            let velocity = |a: &[f64], i: usize| {
+                let prev = (i + n - 1) % n;
+                let at = |frame: usize| {
+                    let start = (k * n + frame) * 9;
+                    if a[start].is_nan() {
+                        return None;
+                    }
+                    let point = |j: usize| V(a[j], a[j + 1], a[j + 2]);
+                    Some(point(start + joint) - point(start))
+                };
+                Some((at(i)? - at(prev)?) * (80. / times[prev]))
+            };
+            for i in 0..n {
+                if let (Some(a), Some(b), Some(old)) = (
+                    velocity(&track, i),
+                    velocity(&track, (i + 1) % n),
+                    velocity(base.as_ref().unwrap_or(&track), i),
+                ) {
+                    let cost = weight
+                        * if i == 0 || i == n - 1 { seam } else { 1. }
+                        * velocity_cost(a, b, old, speed);
+                    total += cost;
+                    if base.is_none() {
+                        rough.push(vec![k as f64, i as f64, cost]);
+                    }
+                }
+            }
+        }
+    }
+    rough.sort_by(|x, y| y[2].total_cmp(&x[2]));
+    Ok(Continuity { total, rough })
+}

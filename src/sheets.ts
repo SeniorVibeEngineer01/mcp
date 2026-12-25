@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import { z } from "zod";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -75,19 +76,7 @@ export function modelSheet(p: Project, opts: Spec, load: (id: string) => Project
       const tile = new Raster(w, h);
       tile.blit(rendered, dx, dy, v.flip);
       atlas?.blit(tile, col * w, row * h);
-      let minX = w,
-        maxX = -1,
-        minY = h,
-        maxY = -1;
-      const colors = new Set<number>();
-      for (let j = 0; j < tile.data.length; j++) {
-        if (!tile.data[j]) continue;
-        minX = Math.min(minX, j % w);
-        maxX = Math.max(maxX, j % w);
-        minY = Math.min(minY, Math.floor(j / w));
-        maxY = Math.max(maxY, Math.floor(j / w));
-        colors.add(tile.data[j]);
-      }
+      const [minX, minY, maxX, maxY, colors] = core.tileBounds(tile);
       if (opts.mode === "skeleton")
         tile.blit(
           renderer.overlay(new Raster(sprite.width, sprite.height), sprite, v.animation, frame),
@@ -97,28 +86,10 @@ export function modelSheet(p: Project, opts: Spec, load: (id: string) => Project
         );
       const ox = (w * scale + 3) * col,
         oy = (h * scale + 3) * row;
-      for (let sy = 0; sy < h; sy++) {
-        const guide = guides.includes(sy - top);
-        for (let sx = 0; sx < w; sx++) {
-          const pixel = tile.get(sx, sy);
-          const ink = pixel
-            ? opts.mode === "silhouette"
-              ? 0xffedeee8
-              : pixel
-            : guide
-              ? 0xff967459
-              : sx === left
-                ? 0xff635347
-                : 0xff43352c;
-          for (let j = 0; j < scale; j++) {
-            const idx = (oy + sy * scale + j) * view.w + ox + sx * scale;
-            view.data.fill(ink, idx, idx + scale);
-          }
-        }
-      }
+      core.sheetCell(view, tile, [ox, oy, left, top, scale], guides, opts.mode === "silhouette");
       return {
         frame,
-        colors: colors.size,
+        colors,
         bounds: maxX < 0 ? null : [minX - left, minY - top, maxX - left, maxY - top],
         clipped: rendered.clipped,
       };

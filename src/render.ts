@@ -256,7 +256,7 @@ export class Renderer {
         img.blit(project(layer), 0, 0);
       } else if (this.depthView) {
         const placed = project(layer);
-        for (let j = 0; j < placed.data.length; j++) if (placed.data[j]) placed.data[j] = 0xff40362e;
+        core.markPixels(placed, undefined, 0xff40362e);
         img.blit(placed, 0, 0);
       } else if (view && !angle && !(sources.length && p.materials))
         cameraBlit(img, deform(layer), view, x, y, false, tile);

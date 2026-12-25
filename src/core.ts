@@ -6,6 +6,23 @@ type Dot = { x: number; y: number; color: string };
 // Synchronous calls borrow typed arrays only for their duration. Never pass
 // shared buffers, getters, or overlapping source and destination views.
 interface Core {
+  motionCost(
+    track: Float64Array,
+    base: Float64Array | undefined,
+    times: number[],
+    weights: number[],
+    seam: number,
+    speed: number,
+  ): { total: number; rough: [number, number, number][] };
+  bridgeTimes(hold: number, durations: number[], linear: boolean): number[];
+  blendTrack(mode: string, weights: number[], a: number[][], b: number[][], context: number[][]): number[][];
+  accents(img: Raster): { at: [number, number]; score: number }[];
+  markPixels(out: Raster, source?: Raster, color?: number): void;
+  labelHits(img: Raster, labels: number[]): [number, number][][];
+  overlapMask(img: Raster, occupied: Uint8Array): boolean;
+  faceCoverage(mask: Raster, ids: Uint8Array, eyes: number[][]): [number, number, number][];
+  tileBounds(img: Raster): [number, number, number, number, number];
+  sheetCell(out: Raster, src: Raster, placement: number[], guides: number[], silhouette: boolean): void;
   cameraTrack(durations: number[], keys: number[][], mode: string): { x: number; y: number; zoom: number }[];
   actorPath(n: number, x: number, y: number, path: number[][]): [number, number][];
   sceneClock(
@@ -93,6 +110,7 @@ interface Core {
   ): number[];
   simulate(input: string): string;
   FrameBank: new (limit: number) => {
+    release(): void;
     save(key: string, img: Raster, clipped: number, sources: string[]): void;
     load(key: string, img: Raster): { clipped: number; sources: string[] } | null;
   };

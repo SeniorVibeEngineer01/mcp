@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import { z } from "zod";
 import { clip, included, index, name, type Animation, type Limb, type Project } from "./model.js";
 import { activeCurves, sample, shortest } from "./bones.js";
@@ -5,7 +6,7 @@ import { target3 } from "./ik3.js";
 import { jointSequence } from "./limbs.js";
 import { articulationAt, fullControl } from "./hands.js";
 import { points } from "./collision.js";
-import { length, mix, mul, sub } from "./space.js";
+import { length, mix, sub } from "./space.js";
 import { spatialReview } from "./spatial-review.js";
 import type { motion } from "./motion.js";
 import { nativeSearch } from "./native-motion.js";
@@ -257,41 +258,37 @@ function safePose(
 
 // Penalize velocity changes on the actual timeline, relative to a moving socket.
 // Keep the original speed envelope when a profile calls for sharp accents.
-function continuity(p: Project, key: string, states: States, ref: States, limbs: string[], profile: Profile) {
-  const t = p.animations[key].durations,
-    n = t.length,
+function continuity(p: Project, key: string, ref: States, limbs: string[], profile: Profile) {
+  const times = p.animations[key].durations,
     w = profiles[profile];
-  const rough: { limb: string; i: number; cost: number }[] = [];
-  let total = 0;
-  for (const limb of limbs) {
-    const factor = p.rig![limb].kind === "leg" ? w.leg : 1;
-    for (const j of [1, 2] as const) {
-      const velocity = (chain: States) =>
-        chain.map(({ limbs }, i) => {
-          const b = chain.at(i - 1)!.limbs.get(limb),
-            q = limbs.get(limb);
-          if (!q || !b) return;
-          const prev = points(b),
-            cur = points(q);
-          return mul(sub(sub(cur[j], cur[0]), sub(prev[j], prev[0])), 80 / t.at(i - 1)!);
-        });
-      const steps = velocity(states),
-        base = states === ref ? steps : velocity(ref);
-      for (let i = 0; i < n; i++) {
-        const v = steps[i],
-          next = steps[(i + 1) % n],
-          old = base[i];
-        if (!v || !next || !old) continue;
-        const cost =
-          factor *
-          (i === 0 || i === n - 1 ? w.seam : 1) *
-          (length(sub(v, next)) ** 2 + w.speed * (length(v) - length(old)) ** 2);
-        total += cost;
-        if (states === ref) rough.push({ limb, i, cost });
+  const weights = limbs.map((k) => (p.rig![k].kind === "leg" ? w.leg : 1));
+  function pack(states: States, data: Float64Array) {
+    let i = 0;
+    for (const limb of limbs)
+      for (const state of states) {
+        const pose = state.limbs.get(limb);
+        if (!pose) {
+          data[i] = NaN;
+          i += 9;
+          continue;
+        }
+        for (const point of points(pose)) {
+          data[i++] = point[0];
+          data[i++] = point[1];
+          data[i++] = point[2];
+        }
       }
-    }
+    return data;
   }
-  return { total, rough: rough.sort((x, y) => y.cost - x.cost) };
+  const base = pack(ref, new Float64Array(limbs.length * times.length * 9));
+  const scratch = new Float64Array(base.length);
+  const original = core.motionCost(base, undefined, times, weights, w.seam, w.speed);
+  return {
+    total: original.total,
+    rough: original.rough.map(([k, i, cost]) => ({ limb: limbs[k], i, cost })),
+    cost: (states: States) =>
+      core.motionCost(pack(states, scratch), base, times, weights, w.seam, w.speed).total,
+  };
 }
 
 export type Trial = {
@@ -350,7 +347,7 @@ export function searchPaths(
   const ref = jointSequence(p, key),
     initial = spatialReview(p, ref, a.durations);
   const edit = controls(p, key, a, ref, baseline, limbs, fixed);
-  const smooth = continuity(p, key, ref, ref, limbs, profile);
+  const smooth = continuity(p, key, ref, limbs, profile);
   function evaluate(animation: Animation): Trial | undefined {
     const original = animation === a;
     const states = original
@@ -368,7 +365,7 @@ export function searchPaths(
         const q = state.limbs.get(k);
         if (q) defects += Math.max(0, q.miss - 1e-6) * 8 + (q.limited ? 5 : 0);
       }
-    const roughness = original ? smooth.total : continuity(p, key, states, ref, limbs, profile).total;
+    const roughness = original ? smooth.total : smooth.cost(states);
     const cost =
       defects +
       w.weight * travel +

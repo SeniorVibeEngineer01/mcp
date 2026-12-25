@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import type { Point } from "./bones.js";
 import { clip, included, type Project } from "./model.js";
 import type { Renderer, LayerTrace } from "./render.js";
@@ -9,42 +10,6 @@ export type Target = Detail & { source: "requested" | "protect" | "contrast" };
 type Status = "visible" | "occluded" | "hidden" | "ignored" | "missing" | "clipped" | "lost" | "erased";
 export type Sample = { state: Status; at?: Point; by?: string };
 type Scope = { p: Project; key: string; actor?: number };
-
-function contrast(a: number, b: number) {
-  return (
-    ((a & 255) - (b & 255)) ** 2 +
-    (((a >>> 8) & 255) - ((b >>> 8) & 255)) ** 2 +
-    (((a >>> 16) & 255) - ((b >>> 16) & 255)) ** 2
-  );
-}
-
-// Rank rare, contrasting marks attached to opaque artwork. No semantic guesses
-// about eyes, clasps etc. Only the supplied name can identify the intended detail.
-function accents(r: Raster) {
-  const frequency = new Map<number, number>();
-  for (const c of r.data) if (c) frequency.set(c, (frequency.get(c) ?? 0) + 1);
-  const hits: { at: Point; score: number }[] = [];
-  for (let i = 0; i < r.data.length; i++) {
-    const c = r.data[i];
-    if (!c || frequency.get(c)! > 4) continue;
-    const x = i % r.w,
-      y = Math.floor(i / r.w);
-    let sum = 0,
-      n = 0,
-      same = false;
-    for (let v = -1; v <= 1; v++)
-      for (let u = -1; u <= 1; u++) {
-        if (!u && !v) continue;
-        const other = r.get(x + u, y + v);
-        if (!other) continue;
-        if (other === c) same = true;
-        n++;
-        sum += contrast(c, other);
-      }
-    if (!same && n >= 3 && sum / n > 72 ** 2) hits.push({ at: [x, y], score: sum / frequency.get(c)! });
-  }
-  return hits.sort((a, b) => b.score - a.score).slice(0, 2);
-}
 
 export function detailTargets(
   r: Renderer,
@@ -115,7 +80,8 @@ export function detailTargets(
         if (first < 0) continue;
         // Inspect the composed source, including linked drawings and the current cel.
         r.frame(s.p, s.key, first, l.name, false, undefined, undefined, (_, image) => {
-          for (const { at, score } of accents(image)) extra.push({ target: atPoint(at, "contrast"), score });
+          for (const { at, score } of core.accents(image))
+            extra.push({ target: atPoint(at, "contrast"), score });
         });
       }
     }
@@ -153,16 +119,17 @@ function traceLayer(targets: Target[], points: Trace["points"]): LayerTrace {
     }
     if (!requested.size) return;
     const output = projectLabels(source, project);
-    for (let i = 0; i < output.data.length; i++) {
-      const list = requested.get(output.data[i]);
-      if (list) list.push([i % w, Math.floor(i / w)]);
+    const groups = core.labelHits(output, [...requested.keys()]);
+    let j = 0;
+    for (const hits of requested.values()) {
+      for (const point of groups[j++]) hits.push(point);
     }
   };
 }
 
 export function projectLabels(source: Raster, project: (mask: Raster) => Raster) {
   const mask = new Raster(source.w, source.h);
-  for (let i = 0; i < mask.data.length; i++) if (source.data[i]) mask.data[i] = i + 1;
+  core.markPixels(mask, source);
   return project(mask);
 }
 

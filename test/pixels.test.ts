@@ -16,6 +16,25 @@ test("Native raster rejects malformed buffers and exhausted drawing budgets with
   assert.deepEqual([...copy.data], [0, 0, 0, 0, rgba(pal.A), rgba(pal.B), 0, rgba(pal.B), rgba(pal.A)]);
 });
 
+test("A label follows its source through reflection and occlusion by two separate owners", () => {
+  const layer = new Raster(4, 2);
+  paint(layer, pal, ["grid 0 0 A.B./.B.A"]);
+  const labels = new Raster(4, 2);
+  core.markPixels(labels, layer);
+  const mirror = new Raster(4, 2);
+  mirror.blit(labels, 0, 0, true);
+  assert.deepEqual(core.labelHits(mirror, [1, 8, 2]), [[[3, 0]], [[0, 1]], []]);
+  const owners = Uint8Array.from([0, 7, 0, 9, 7, 0, 9, 0]);
+  assert.deepEqual(core.faceCoverage(mirror, owners, [[0, 0]]), [
+    [7, 2, 0],
+    [9, 2, 1],
+  ]);
+  assert.throws(() => core.faceCoverage(mirror, owners.subarray(1), []), /face mask/);
+  assert.throws(() => core.overlapMask(layer, owners.subarray(1)), /occupancy/);
+  assert.throws(() => core.sheetCell(mirror, layer, [0, 0, 0, 0, 2], [], false), /outside/);
+  assert.deepEqual(core.tileBounds(layer), [0, 0, 3, 1, 2]);
+});
+
 test("Layer ownership survives mirrored clipping, overlapping copies and alpha erasure", () => {
   const ids = new Uint8Array(6);
   const result = new Raster(3, 2, ids);

@@ -6,6 +6,23 @@ import { optimizeMotion } from "../src/optimize.js";
 import { motion } from "../src/motion.js";
 import { searchPaths, type SearchOptions } from "../src/motion-search.js";
 import { motionAddon } from "../src/native-motion.js";
+import { core } from "../src/core.js";
+
+test("Velocity cost ignores socket travel, respects variable time and breaks at hidden frames", () => {
+  const samples = new Float64Array(
+    [0, 1, 1].flatMap((step, i) => {
+      const root = 11 * i;
+      return [root, 0, 0, root, 2, 0, root + step, 4, 0];
+    }),
+  );
+  const score = () => core.motionCost(samples, undefined, [40, 80, 80], [1], 1, 0);
+  // Relative horizontal velocities are -1, 2 and 0 per 80 ms.
+  assert.equal(score().total, 9 + 4 + 1);
+  assert.deepEqual(score().rough[0], [0, 0, 9]);
+  samples[9] = NaN;
+  assert.equal(score().total, 0);
+  assert.throws(() => core.motionCost(samples.subarray(1), undefined, [40, 80, 80], [1], 1, 0), /tracks/);
+});
 
 function fixture() {
   const p: Project = newProject({

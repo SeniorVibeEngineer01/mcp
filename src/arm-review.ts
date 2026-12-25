@@ -98,29 +98,18 @@ export function armReview(
           placed.angle || placed.x || placed.y || p.animations[key].action ? project(source) : source;
         row.clipped = layer.clipped;
         if (!occupied || crossing) return;
-        for (let j = 0; j < layer.data.length; j++)
-          if (layer.data[j]) {
-            if (occupied[j]) {
-              crossing = true;
-              break;
-            }
-            occupied[j] = 1;
-          }
+        crossing = core.overlapMask(layer, occupied);
       },
       anchors,
     );
     if (crossing) overlap.push(i);
     for (const { mask, eyes } of masks) {
-      for (let j = 0; j < ids.length; j++) {
-        const src = mask.data[j] - 1;
-        if (src < 0) continue;
-        const row = samples.get(p.layers[ids[j] - 1]?.name)?.[i];
-        if (!row) continue;
-        const x = src % p.width,
-          y = Math.floor(src / p.width);
-        if (eyes.some(([u, v]) => x === u && y === v)) row.eye++;
-        // Without eye markers report the overlap with the whole head.
-        if (!eyes.length || eyes.some(([u, v]) => Math.abs(x - u) <= 3 && Math.abs(y - v) <= 3)) row.face++;
+      for (const [owner, face, eye] of core.faceCoverage(mask, ids, eyes)) {
+        const row = samples.get(p.layers[owner - 1]?.name)?.[i];
+        if (row) {
+          row.eye += eye;
+          row.face += face;
+        }
       }
     }
     return playback ? empty : ids;

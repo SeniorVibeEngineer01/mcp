@@ -1,9 +1,10 @@
+import { core } from "./core.js";
 import { z } from "zod";
 import { joinSubpixel } from "./subpixel.js";
 import { rolledFoot } from "./feet.js";
 import { animate, clip, index, name, type Animation, type Project, type Keys } from "./model.js";
 import { joints, soleOffset, track } from "./limbs.js";
-import { activeCurves, boneTurn, depthSample, sample, shortest } from "./bones.js";
+import { activeCurves, boneTurn, depthSample, sample } from "./bones.js";
 import { spatialEndpoint } from "./library.js";
 import { limbDepth } from "./depth.js";
 import { times, timing } from "./timing.js";
@@ -29,38 +30,6 @@ function pose(p: Project, key: string, i: number) {
 }
 type Pose = ReturnType<typeof pose>;
 type Moment = { left: Pose; right: Pose; t: number; ms: number };
-
-const mix = (x: number, y: number, t: number, angle = false) =>
-  Math.round(x + t * (angle ? shortest(y - x) : y - x));
-function interpolate(a: number[], b: number[], t: number, fk = false) {
-  return [mix(a[0], b[0], t, fk), mix(a[1], b[1], t), mix(a[2] ?? 0, b[2] ?? 0, t, true)];
-}
-
-// An IK hand crossing its shoulder on a straight path would collapse the elbow.
-// Only detour for these crossings. Work relative to the moving shoulder.
-function wrist(left: Pose, right: Pose, k: string, t: number, reach: number) {
-  const a = left.state.limbs.get(k)!,
-    b = right.state.limbs.get(k)!;
-  const x = a.end[0] - a.root[0],
-    y = a.end[1] - a.root[1];
-  const dx = b.end[0] - b.root[0] - x,
-    dy = b.end[1] - b.root[1] - y;
-  const closest = -(x * dx + y * dy) / (dx * dx + dy * dy);
-  if (!(closest > 0 && closest < 1) || Math.hypot(x + dx * closest, y + dy * closest) >= reach * 0.25) return;
-  const start = Math.atan2(y, x);
-  let turn = Math.atan2(x * dy - y * dx, x * (x + dx) + y * (y + dy));
-  // For antipodal poses take the lower arc in both directions.
-  if (Math.abs(turn) === Math.PI) turn = x < 0 ? -Math.PI : Math.PI;
-  const radius = Math.min(
-    Math.max(0, reach - Math.SQRT1_2),
-    (1 - t) * Math.hypot(x, y) + t * Math.hypot(x + dx, y + dy),
-  );
-  return [
-    mix(a.root[0], b.root[0], t) + Math.round(radius * Math.cos(start + t * turn)),
-    mix(a.root[1], b.root[1], t) + Math.round(radius * Math.sin(start + t * turn)),
-    mix(a.angle, b.angle, t, true),
-  ];
-}
 
 // Bake controls, not raster images. Local bones follow their parents and IK endpoints
 // are resolved in sprite space. Source clips and shared project artwork stay intact.
@@ -90,14 +59,8 @@ export function transition(p: Project, key: string, options: Options) {
     for (const v of poses) timeline.push({ left: v, right: v, t: 0, ms: v.a.durations[v.i] });
     if (!next) return;
     const last = poses.at(-1)!;
-    let time = last.a.durations[last.i];
-    const total = bridge.reduce((s, n) => s + n, time);
-    for (const ms of bridge) {
-      const u = time / total,
-        t = opts.easing === "linear" ? u : u * u * (3 - 2 * u);
-      timeline.push({ left: last, right: next, t, ms });
-      time += ms;
-    }
+    const times = core.bridgeTimes(last.a.durations[last.i], bridge, opts.easing === "linear");
+    bridge.forEach((ms, i) => timeline.push({ left: last, right: next, t: times[i], ms }));
   }
   append(a, b[0]);
   append(b, loop ? a[0] : undefined);
@@ -108,12 +71,16 @@ export function transition(p: Project, key: string, options: Options) {
   const keyed = !!(from.keys || to.keys);
   const keys: Keys = {};
   if (keyed) out.keys = keys;
-  const blendDepth = (get: (v: Pose) => number[]) =>
-    timeline.map(({ left, right, t }, frame) => {
-      const a = get(left),
-        b = get(right);
-      return [frame, ...a.map((z, i) => z + t * (b[i] - z))];
-    });
+  const weights = timeline.map((m) => m.t);
+  const blend = (mode: string, get: (v: Pose) => number[] | false, extra: number[][] = []) =>
+    core.blendTrack(
+      mode,
+      weights,
+      timeline.map((m) => get(m.left) || []),
+      timeline.map((m) => get(m.right) || []),
+      extra,
+    );
+  const channel = (mode: string, get: (v: Pose) => number[]) => blend(mode, get).map((v, i) => [i, ...v]);
   const nearest = ({ left, right, t }: Moment) => (t < 0.5 ? left : right);
   if (p.placements?.length)
     out.drawingFrames = timeline.map((m) => {
@@ -127,11 +94,7 @@ export function transition(p: Project, key: string, options: Options) {
     });
   const trackNames = new Set([...Object.keys(from.tracks), ...Object.keys(to.tracks)]);
   for (const k of trackNames) {
-    out.tracks[k] = timeline.map(({ left, right, t }) => {
-      const x = track(left.a, k, left.i),
-        y = track(right.a, k, right.i);
-      return x && y ? interpolate(x, y, t) : t < 0.5 ? x : y;
-    });
+    out.tracks[k] = blend("position", (v) => track(v.a, k, v.i)).map((v) => (v.length ? v : false));
   }
   // Hand-authored cels are discrete events, never smear them over an entire blend.
   for (const [i, m] of timeline.entries()) {
@@ -144,19 +107,12 @@ export function transition(p: Project, key: string, options: Options) {
   if (keyed)
     for (const k of Object.keys(p.bones ?? {})) {
       if (from.keys?.turn?.[k] || to.keys?.turn?.[k]) {
-        (keys.turn ??= {})[k] = timeline.map(({ left, right, t }, i) => {
-          const x = boneTurn(left.a, left.i, k) ?? [0, 0],
-            y = boneTurn(right.a, right.i, k) ?? [0, 0];
-          return [i, ...x.map((v, j) => (t ? shortest(v + t * shortest(y[j] - v)) : v))];
-        });
+        (keys.turn ??= {})[k] = channel("turn", (v) => boneTurn(v.a, v.i, k) ?? [0, 0]);
       }
       if (from.keys?.boneZ?.[k] || to.keys?.boneZ?.[k])
-        (keys.boneZ ??= {})[k] = blendDepth((v) => depthSample(v.a, v.i, v.a.keys?.boneZ?.[k]) ?? [0]);
+        (keys.boneZ ??= {})[k] = channel("depth", (v) => depthSample(v.a, v.i, v.a.keys?.boneZ?.[k]) ?? [0]);
       const control = (v: Pose) => v.state.bones.get(k)?.local ?? [0, 0, 0];
-      (keys.bones ??= {})[k] = timeline.map(({ left, right, t }, i) => [
-        i,
-        ...interpolate(control(left), control(right), t),
-      ]);
+      (keys.bones ??= {})[k] = channel("position", control);
     }
   if (from.ground && to.ground && from.ground.y === to.ground.y) {
     out.ground = { y: from.ground.y };
@@ -168,7 +124,7 @@ export function transition(p: Project, key: string, options: Options) {
     const def = p.rig![k];
     const spatial = from.keys?.ik3?.[k] || to.keys?.ik3?.[k];
     if (!spatial && (from.keys?.depth?.[k] || to.keys?.depth?.[k]))
-      (keys.depth ??= {})[k] = blendDepth((v) => limbDepth(v.a, k, v.i, def) ?? [0, 0, 0]);
+      (keys.depth ??= {})[k] = channel("depth", (v) => limbDepth(v.a, k, v.i, def) ?? [0, 0, 0]);
     if (from.articulation?.[k] || to.articulation?.[k]) {
       const state = (v: Pose) => fullControl(def, articulationAt(v.a, k, v.i));
       (out.articulation ??= {})[k] = timeline.map(({ left, right, t }, frame) => ({
@@ -178,7 +134,7 @@ export function transition(p: Project, key: string, options: Options) {
     }
     if (from.keys?.roll?.[k] || to.keys?.roll?.[k]) {
       const angle = (v: Pose) => v.a.keys?.roll?.[k]?.[v.i] ?? 0;
-      (keys.roll ??= {})[k] = timeline.map(({ left, right, t }) => mix(angle(left), angle(right), t));
+      (keys.roll ??= {})[k] = blend("roll", (v) => [angle(v)]).map((v) => v[0]);
     }
     if (spatial) {
       const target = (v: Pose) => {
@@ -186,11 +142,7 @@ export function transition(p: Project, key: string, options: Options) {
         if (!joint) throw Error("Both clips need a visible matching limb: " + k);
         return spatialEndpoint(joint);
       };
-      (keys.ik3 ??= {})[k] = timeline.map(({ left, right, t }, i) => {
-        const x = target(left),
-          y = target(right);
-        return [i, ...x.map((v, j) => (j === 3 ? v + t * shortest(y[j] - v) : v + t * (y[j] - v)))];
-      });
+      (keys.ik3 ??= {})[k] = channel("spatial", target);
       continue;
     }
     const fk = [...a, ...b].every((v) => v.state.limbs.get(k)?.fk && v.a.keys?.fk?.[k]);
@@ -208,39 +160,24 @@ export function transition(p: Project, key: string, options: Options) {
           )
         : [...(joint.requested ?? joint.end), joint.angle];
     };
-    const path = timeline.map(({ left, right, t }, i) => {
-      const x = control(left),
-        y = control(right);
-      if (t && !fk && def.kind === "arm") {
+    const mode = fk ? "fk" : def.kind;
+    const context = timeline.map(({ left, right, t }, i) => {
+      if (!t || fk) return [];
+      if (def.kind === "arm") {
+        const a = left.state.limbs.get(k),
+          b = right.state.limbs.get(k);
+        if (!a || !b) throw Error("Both clips need a visible matching limb: " + k);
         const mark = out.articulation?.[k]?.[i];
         const reach = def.upper * (mark?.upper ?? 1) + def.lower * (mark?.lower ?? 1);
-        const arc = wrist(left, right, k, t, reach);
-        if (arc) return arc;
+        return [...a.root, ...a.end, a.angle, ...b.root, ...b.end, b.angle, reach];
       }
-      // A grounded foot changes stance by lifting and stepping. Stagger the legs.
-      if (
-        t &&
-        !fk &&
-        out.ground &&
-        def.kind === "leg" &&
-        x[0] !== y[0] &&
-        x[1] === y[1] &&
-        x[1] + soleOffset(def) === out.ground.y
-      ) {
-        const stride =
-          legs.length > 1 && bridge.length > 1 ? Math.max(0, Math.min(1, 2 * t - (legs.indexOf(k) % 2))) : t;
-        const step = interpolate(x, y, stride);
-        if (stride > 0 && stride < 1)
-          step[1] -= Math.max(
-            1,
-            Math.round(
-              Math.sin(Math.PI * stride) * Math.min(Math.abs(x[0] - y[0]), (def.upper + def.lower) * 0.3),
-            ),
-          );
-        return step;
+      if (def.kind === "leg" && out.ground) {
+        const stagger = legs.length > 1 && bridge.length > 1 ? legs.indexOf(k) % 2 : -1;
+        return [out.ground.y - soleOffset(def), def.upper + def.lower, stagger];
       }
-      return interpolate(x, y, t, fk);
+      return [];
     });
+    const path = blend(mode, control, context);
     const roll = keys.roll?.[k];
     if (roll && out.ground && !fk) {
       // Reorienting a shoe can lower the toe even when the ankle moves up.
