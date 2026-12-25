@@ -4,6 +4,7 @@ mod clip;
 mod composite;
 mod encode;
 mod extremities;
+mod frames;
 mod geometry;
 mod ik;
 mod limb;

@@ -6,6 +6,10 @@ type Dot = { x: number; y: number; color: string };
 // Synchronous calls borrow typed arrays only for their duration. Never pass
 // shared buffers, getters, or overlapping source and destination views.
 interface Core {
+  FrameBank: new (limit: number) => {
+    save(key: string, img: Raster, clipped: number, sources: string[]): void;
+    load(key: string, img: Raster): { clipped: number; sources: string[] } | null;
+  };
   planar(
     values: number[],
     fk: boolean,

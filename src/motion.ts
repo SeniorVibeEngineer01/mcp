@@ -21,9 +21,15 @@ import { spatialReview } from "./spatial-review.js";
 import { contacts } from "./collision.js";
 import { worldProject } from "./camera.js";
 
-export function skeleton(img: Raster, p: Project, key: string, i: number, anchors?: Anchors) {
-  const a = clip(p, key),
-    state = joints(p, key, i, anchors);
+export function skeleton(
+  img: Raster,
+  p: Project,
+  key: string,
+  i: number,
+  anchors?: Anchors,
+  state = joints(p, key, i, anchors),
+) {
+  const a = clip(p, key);
   const bone = rgba("b69aff"),
     white = rgba("ffffff"),
     red = rgba("ff3030");

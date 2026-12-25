@@ -1,3 +1,4 @@
+import { ReadSession } from "./read-session.js";
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
@@ -96,6 +97,7 @@ function selected(a: { animation?: string; animations?: string[] }) {
 
 function createServer() {
   const reviews = new Reviews();
+  const reads = new ReadSession(store.load);
   const server = new McpServer({ name: "pixelart", version: "0.1.0" });
   function tool<S extends z.ZodRawShape>(
     key: string,
@@ -774,9 +776,8 @@ function createServer() {
       region: area.optional(),
     },
     (a) => {
-      const p = store.load(a.project),
-        renderer = new Renderer(store.load, a.depth),
-        images: Buffer[] = [];
+      const { p, renderer, inspect } = reads.open(a.project, a.depth);
+      const images: Buffer[] = [];
       const checked: ReturnType<typeof inspectClip>[] = [];
       const data = selected(a).map((key) => {
         const n = clip(p, key).durations.length;
@@ -790,7 +791,7 @@ function createServer() {
           selection.frames.includes(0) &&
           selection.frames.includes(n - 1)
         )
-          checked.push(inspectClip(renderer, p, key, false));
+          checked.push(inspect(key, false));
         images.push(image);
         return { animation: key, ...selection, ...layout };
       });
@@ -813,9 +814,8 @@ function createServer() {
     "Check scene actors for foot slips, missed locks and loop resets. Report empty, clipped, duplicate frames, jumps and flicker. Review unreachable, detached, grip, contacts, below, slip, airborne, limited, boneLimits, lockMiss, abrupt (>90 degrees), folded, occluded (<25% of glove/shoe visible). motion.spatial identifies collisions, jumps and kneePops near extension. visibilityPops flags sudden reveals. Review intended impacts and occlusions visually. Use optimize_motion to compare corrections. Up to four clips.",
     { project: id, ...selection },
     (a) => {
-      const p = store.load(a.project),
-        renderer = new Renderer(store.load);
-      const results = selected(a).map((key) => [key, inspectClip(renderer, p, key)] as const);
+      const { inspect } = reads.open(a.project);
+      const results = selected(a).map((key) => [key, inspect(key)] as const);
       for (const [, item] of results) reviews.record(item, "analysis");
       return {
         data: a.animations
@@ -831,11 +831,10 @@ function createServer() {
     "Final check before export. Returns analysis, normal contact sheet and, when available, a skeleton sheet per clip including scene actors. Look at images and loop, fix issues, repeat review after edits. Up to four clips.",
     { project: id, ...selection, scale: z.int().min(1).max(16).optional() },
     (a) => {
-      const p = store.load(a.project),
-        r = new Renderer(store.load),
-        images: Buffer[] = [];
+      const { p, renderer: r, inspect } = reads.open(a.project);
+      const images: Buffer[] = [];
       const checked = selected(a).map((key) => {
-        const inspection = inspectClip(r, p, key);
+        const inspection = inspect(key);
         const timeline = clip(p, key);
         const arms = inspection.data?.motion?.arms;
         const hidden = Object.values(arms?.handCoveredBy ?? {}).flatMap((by) =>
@@ -909,12 +908,10 @@ function createServer() {
       protect: z.boolean().optional(),
     },
     (a) => {
-      const p = store.load(a.project);
+      const { p, renderer: r, inspect } = reads.open(a.project);
       const keys = a.animations ?? Object.keys(p.animations);
-      // Cache the same dependency snapshots for preflight and rendering.
-      const r = new Renderer(store.load);
       const checks = keys.map((key) => {
-        const inspected = inspectClip(r, p, key);
+        const inspected = inspect(key);
         return { key, missing: reviews.missing(inspected), integrity: inspected.integrity };
       });
       const pending = checks.filter((c) => c.missing.length);

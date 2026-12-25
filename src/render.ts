@@ -24,8 +24,10 @@ export type LayerTrace = (
   placed: { pivot: [number, number]; x: number; y: number; angle: number; view?: CameraFrame },
 ) => void;
 
-// Caches only live for one request so external sprite edits appear on the next preview.
+// Layer and drawing caches live for one request. Only ReadSession can
+// opt into cross-request reuse after validating the external dependencies.
 export class Renderer {
+  private readonly poses = new Map<string, ReturnType<typeof joints>>();
   private layers = new Map<Layer, Raster>();
   private sprites = new Map<string, Project>();
   private plays = new WeakMap<Actor, { scene: Animation; play: ReturnType<typeof playback> }>();
@@ -36,8 +38,19 @@ export class Renderer {
   constructor(
     private load: (key: string) => Project,
     private readonly depthView = false,
+    private readonly snapshot?: { root: Project; bank: InstanceType<typeof core.FrameBank> },
   ) {
     this.drawings = new DrawingCache(load);
+  }
+
+  private pose(p: Project, key: string, i: number, anchors?: Anchors) {
+    if (p !== this.snapshot?.root || anchors) return joints(p, key, i, anchors);
+    const id = key + "/" + i;
+    const cached = this.poses.get(id);
+    if (cached) return cached;
+    const resolved = joints(p, key, i);
+    if (this.poses.size < 180) this.poses.set(id, resolved);
+    return resolved;
   }
 
   // Sample rotations in clip order even for single-frame/random-access previews.
@@ -47,7 +60,7 @@ export class Renderer {
     if (!plans) {
       const angles = new Map(p.layers.filter((v) => v.rotation === "stable").map((v) => [v, [] as number[]]));
       for (let i = 0; i < a.durations.length; i++) {
-        const rig = joints(p, key, i);
+        const rig = this.pose(p, key, i);
         for (const [layer, values] of angles) {
           const k = layer.name,
             pose = track(a, k, i);
@@ -90,8 +103,9 @@ export class Renderer {
   overlay(img: Raster, p: Project, key: string, i: number) {
     const a = clip(p, key);
     const camera = cameraFrame(a, i);
-    if (camera) cameraBlit(img, skeleton(new Raster(p.width, p.height), p, key, i), camera);
-    else skeleton(img, p, key, i);
+    const pose = this.pose(p, key, i);
+    if (camera) cameraBlit(img, skeleton(new Raster(p.width, p.height), p, key, i, undefined, pose), camera);
+    else skeleton(img, p, key, i, undefined, pose);
     for (const [index, actor] of (a.actors ?? []).entries()) {
       const { sprite, samples } = this.playback(a, actor);
       const { frame, x, y, anchors } = samples[i];
@@ -133,8 +147,26 @@ export class Renderer {
     const camera = nested ? undefined : cameraFrame(a, i);
     if (solo && !p.layers.some((l) => l.name === solo)) throw Error("Unknown layer " + solo);
     const img = new Raster(p.width, p.height, owners);
+    const bank =
+      p === this.snapshot?.root &&
+      !this.depthView &&
+      !solo &&
+      !nested &&
+      !owners &&
+      !anchors &&
+      !trace &&
+      !sceneLights
+        ? this.snapshot.bank
+        : undefined;
+    const cacheKey = key + "/" + i;
+    const cached = bank?.load(cacheKey, img);
+    if (cached) {
+      img.clipped = cached.clipped;
+      for (const source of cached.sources) img.clippedSources.add(source);
+      return img;
+    }
     if (trace && owners) img.owner = 81;
-    const rig = joints(p, key, i, anchors);
+    const rig = this.pose(p, key, i, anchors);
     const depth = solo && !this.depthView ? undefined : depthBuffer(p, rig, this.depthView);
     const sources =
       a.lights && !this.depthView ? emitters(a, i, (e) => effectPosition(this, p, key, i, e, rig)) : [];
@@ -289,6 +321,7 @@ export class Renderer {
     // Final cels are edits to the displayed frame (titles or HUD).
     paint(img, p.palette, a.cels[i] ?? []);
     if (img.clipped > before) img.clippedSources.add(p.id + "/@overlay");
+    bank?.save(cacheKey, img, img.clipped, [...img.clippedSources]);
     return img;
   }
 
