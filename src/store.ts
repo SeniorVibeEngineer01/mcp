@@ -21,10 +21,22 @@ export function directory(root: string, child: string) {
   return path;
 }
 
-function read(path: string) {
+function readBytes(path: string) {
   const stat = lstatSync(path);
   if (!stat.isFile() || stat.size > 2_000_000) throw Error("Expected a local project file under 2 MB");
-  return projectSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  const bytes = readFileSync(path);
+  if (bytes.length > 2_000_000) throw Error("Expected a local project file under 2 MB");
+  return bytes;
+}
+
+function decode(bytes: Buffer) {
+  return projectSchema.parse(JSON.parse(bytes.toString("utf8")));
+}
+
+export function parseProject(bytes: Buffer, key: string): Project {
+  const p = decode(bytes);
+  if (p.id !== key) throw Error("Inconsistent project id");
+  return p;
 }
 
 export class Store {
@@ -44,13 +56,12 @@ export class Store {
   private file(key: string) {
     return join(this.root, id.parse(key) + ".json");
   }
-  load = (key: string): Project => {
+  readSource = (key: string): Buffer => {
     const f = this.file(key);
     if (!existsSync(f)) throw Error("Project not found: " + key);
-    const p = read(f);
-    if (p.id !== key) throw Error("Inconsistent project id");
-    return p;
+    return readBytes(f);
   };
+  load = (key: string): Project => parseProject(this.readSource(key), key);
   private history(key: string) {
     const dir = directory(directory(this.root, ".undo"), id.parse(key));
     const files = readdirSync(dir)
@@ -63,7 +74,7 @@ export class Store {
     if (!Number.isInteger(steps) || steps < 1 || steps > 20) throw Error("Choose 1 to 20 revisions back");
     const f = this.history(key).files.at(-steps);
     if (!f) throw Error("No earlier revision at offset " + steps);
-    const previous = read(f);
+    const previous = decode(readBytes(f));
     if (previous.id !== key) throw Error("Invalid revision");
     return previous;
   }
@@ -163,7 +174,7 @@ export class Store {
   undo(key: string) {
     const f = this.history(key).files.at(-1);
     if (!f) throw Error("No earlier revision");
-    const previous = read(f);
+    const previous = decode(readBytes(f));
     if (previous.id !== key) throw Error("Invalid revision");
     this.commit([previous], true);
     unlinkSync(f);

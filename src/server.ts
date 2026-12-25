@@ -97,7 +97,7 @@ function selected(a: { animation?: string; animations?: string[] }) {
 
 function createServer() {
   const reviews = new Reviews();
-  const reads = new ReadSession(store.load);
+  const reads = new ReadSession(store.readSource);
   const server = new McpServer({ name: "pixelart", version: "0.1.0" });
   function tool<S extends z.ZodRawShape>(
     key: string,
