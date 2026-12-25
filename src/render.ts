@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import { clip, included, type Project, type Actor, type Animation, type Layer } from "./model.js";
 import { hex, paint, Raster, type Rect } from "./pixels.js";
 import { drawLimb, joints, track, type Anchors } from "./limbs.js";
@@ -315,76 +316,16 @@ export function pixels(img: Raster, area: Rect) {
 }
 
 export function analyze(frames: Raster[]) {
-  const colors = new Map<number, number>(); // First frame index, or -1 if present in several frames.
-  const empty: number[] = [],
-    clipped: number[] = [],
-    duplicates: number[] = [],
-    jumps: number[] = [];
-  const centers = frames.map((f) => {
-    let x = 0,
-      y = 0,
-      n = 0;
-    for (let j = 0; j < f.data.length; j++)
-      if (f.data[j]) {
-        x += j % f.w;
-        y += Math.floor(j / f.w);
-        n++;
-      }
-    return n ? [x / n, y / n] : [0, 0];
-  });
-  const changes = frames.map((f, i) => {
-    const prev = frames[(i + frames.length - 1) % frames.length];
-    let changed = 0,
-      union = 0,
-      filled = 0;
-    for (let j = 0; j < f.data.length; j++) {
-      const c = f.data[j];
-      if (c) {
-        const first = colors.get(c);
-        if (first === undefined) colors.set(c, i);
-        else if (first !== i && first >= 0) colors.set(c, -1);
-        filled++;
-      }
-      if (c || prev.data[j]) union++;
-      if (c !== prev.data[j]) changed++;
-    }
-    if (!filled) empty.push(i);
-    if (f.clipped) clipped.push(i);
-    if (!changed && frames.length > 1) duplicates.push(i);
-    // A translated sprite may change every screen pixel while retaining its pose.
-    // Align the centroids before treating a large difference as a discontinuity.
-    if (union && changed / union > 0.75) {
-      const before = centers[(i + frames.length - 1) % frames.length];
-      const dx = Math.round(centers[i][0] - before[0]),
-        dy = Math.round(centers[i][1] - before[1]);
-      let alignedChanges = 0,
-        alignedUnion = 0;
-      for (let j = 0; j < f.data.length; j++) {
-        const c = f.data[j],
-          b = prev.get((j % f.w) - dx, Math.floor(j / f.w) - dy);
-        if (c || b) alignedUnion++;
-        if (c !== b) alignedChanges++;
-      }
-      if (
-        !filled ||
-        Math.abs(dx) > f.w * 0.3 ||
-        Math.abs(dy) > f.h * 0.3 ||
-        alignedChanges > 0.75 * alignedUnion
-      )
-        jumps.push(i);
-    }
-    return changed;
-  });
-  const rareColors = [...colors].filter(([, first]) => frames.length > 2 && first >= 0).map(([c]) => c);
+  const { colors, empty, duplicates, jumps, rare, changes } = core.analyze(frames);
   return {
     frames: frames.length,
-    colors: colors.size,
+    colors,
     empty,
-    clipped,
+    clipped: frames.flatMap((f, i) => (f.clipped ? [i] : [])),
     clippedSources: [...new Set(frames.flatMap((f) => [...f.clippedSources]))],
     duplicates,
     jumps,
-    oneFrameColors: rareColors.map(hex),
+    oneFrameColors: rare.map(hex),
     changedPixels: changes,
   };
 }

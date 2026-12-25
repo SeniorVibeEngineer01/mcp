@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import {
   limbDefinition,
   joints,
@@ -85,34 +86,7 @@ function touches(img: Raster, [x, y]: number[]) {
 
 // Test the actual painted chain, including erasures from per-frame layer edits.
 function connected(img: Raster, { root, joint, end }: JointPose, hand?: Set<number>) {
-  if (!img.get(...root) || !img.get(...joint) || !img.get(...end)) return false;
-  const idx = ([x, y]: number[]) => y * img.w + x;
-  const queue = [idx(root)],
-    seen = new Set(queue);
-  const middle = idx(joint),
-    tip = idx(end);
-  let attached = !hand;
-  for (let i = 0; i < queue.length; i++) {
-    if (hand?.has(queue[i])) attached = true;
-    if (attached && seen.has(middle) && seen.has(tip)) return true;
-    const x = queue[i] % img.w,
-      y = Math.floor(queue[i] / img.w);
-    for (let b = y - 1; b <= y + 1; b++)
-      for (let a = x - 1; a <= x + 1; a++) {
-        const n = b * img.w + a;
-        if (!seen.has(n) && img.get(a, b)) {
-          seen.add(n);
-          queue.push(n);
-        }
-      }
-  }
-  return false;
-}
-
-function lastPixel(layer: Raster) {
-  let j = layer.data.length - 1;
-  while (j >= 0 && !layer.data[j]) j--;
-  return j;
+  return core.connected(img, [...root, ...joint, ...end], hand ? [...hand] : undefined);
 }
 export function footContact(
   layer: Raster,
@@ -121,18 +95,14 @@ export function footContact(
   reachSide: number,
   reachDown: number,
 ) {
-  const [x, y] = pose.end;
-  const sole = Math.floor(lastPixel(layer) / layer.w);
-  if (pose.foot)
-    return {
-      sole,
-      contact:
-        sole === groundY && y + pose.foot.down === groundY && !!layer.get(x + pose.foot.pivotX, groundY),
-    };
-  let contact = false;
-  if (sole === groundY && sole >= y && sole <= y + reachDown)
-    for (let dx = -reachSide; dx <= reachSide; dx++) if (layer.get(x + dx, sole)) contact = true;
-  return { sole, contact };
+  return core.footContact(
+    layer,
+    ...pose.end,
+    groundY,
+    reachSide,
+    pose.foot?.down ?? reachDown,
+    pose.foot?.pivotX,
+  );
 }
 
 // Check each segment in its own moving coordinate system. A torso translation

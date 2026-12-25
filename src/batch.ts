@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import { z } from "zod";
 import type { Point } from "./bones.js";
 import { screenPoint, viewFor } from "./camera.js";
@@ -139,30 +140,7 @@ function detailSummary(samples: Sample[], frames: number[], summary: boolean) {
 
 // Each region is scanned once per selected frame, regardless of the number of requested colors.
 function areas(raster: Raster, [x, y, w, h]: Rect, colors: Map<number, number>) {
-  const bins = Array.from({ length: colors.size || 1 }, () => ({
-    n: 0,
-    sx: 0,
-    sy: 0,
-    left: Infinity,
-    top: Infinity,
-    right: 0,
-    bottom: 0,
-  }));
-  for (let v = y; v < y + h; v++)
-    for (let u = x; u < x + w; u++) {
-      const pixel = raster.data[v * raster.w + u];
-      if (!pixel) continue;
-      const bin = colors.size ? colors.get(pixel) : 0;
-      if (bin === undefined) continue;
-      const b = bins[bin];
-      b.n++;
-      b.sx += u;
-      b.sy += v;
-      b.left = Math.min(b.left, u);
-      b.top = Math.min(b.top, v);
-      b.right = Math.max(b.right, u);
-      b.bottom = Math.max(b.bottom, v);
-    }
+  const bins = core.areas(raster, x, y, w, h, [...colors.keys()]);
   return bins.map(({ n, sx, sy, left, top, right, bottom }): PixelRow =>
     n ? [n, precise(sx / n), precise(sy / n), left, top, right - left + 1, bottom - top + 1] : null,
   );

@@ -1,10 +1,12 @@
 use napi_derive::napi;
+mod analysis;
 mod clip;
 mod composite;
 mod encode;
 mod geometry;
 mod ik;
 mod paint;
+mod pixelcheck;
 mod raster;
 mod search;
 use napi::{Error, Result};

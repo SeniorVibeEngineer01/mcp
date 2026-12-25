@@ -1,40 +1,17 @@
+import { core } from "./core.js";
+import type { Raster } from "./pixels.js";
 import { rad, type Point } from "./bones.js";
 import { jointAngles } from "./correctives.js";
 import { projectLabels } from "./detail-track.js";
 import type { Anchors, JointPose } from "./limbs.js";
 import type { Project } from "./model.js";
-import type { Raster } from "./pixels.js";
+
 import type { Renderer } from "./render.js";
 import { worldProject } from "./camera.js";
 
 // A dark enclosed dot is only a candidate, never a semantic identification.
 // Use an explicit layer.eyes for a face drawn into another layer or larger eyes.
-function candidates(source: Raster): Point[] {
-  const luma = (v: number) => (v & 255) * 0.299 + ((v >>> 8) & 255) * 0.587 + ((v >>> 16) & 255) * 0.114;
-  const found: { point: Point; contrast: number }[] = [];
-  for (let i = 0; i < source.data.length; i++) {
-    const value = source.data[i];
-    if (!value || luma(value) > 110) continue;
-    const x = i % source.w,
-      y = Math.floor(i / source.w);
-    let brighter = 0,
-      sum = 0;
-    for (let v = -1; v <= 1; v++)
-      for (let u = -1; u <= 1; u++) {
-        if (!u && !v) continue;
-        const c = source.get(x + u, y + v);
-        if (!c) continue;
-        const diff = luma(c) - luma(value);
-        if (diff > 15) brighter++;
-        sum += diff;
-      }
-    if (brighter === 8 && sum > 8 * 65) found.push({ point: [x, y], contrast: sum });
-  }
-  return found
-    .sort((a, b) => b.contrast - a.contrast)
-    .slice(0, 2)
-    .map((h) => h.point);
-}
+const candidates = core.eyeCandidates;
 
 type Marks = { points: Point[]; estimated: boolean };
 type Sample = { high: number; flex: number; face: number; eye: number; clipped: number };

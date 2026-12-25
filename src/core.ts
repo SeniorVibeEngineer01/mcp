@@ -4,6 +4,37 @@ import type { Raster } from "./pixels.js";
 // Synchronous calls borrow typed arrays only for their duration. Never pass
 // shared buffers, getters, or overlapping source and destination views.
 interface Core {
+  analyze(frames: Raster[]): {
+    colors: number;
+    empty: number[];
+    duplicates: number[];
+    jumps: number[];
+    rare: number[];
+    changes: number[];
+  };
+  areas(
+    image: Raster,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    colors: number[],
+  ): { n: number; sx: number; sy: number; left: number; top: number; right: number; bottom: number }[];
+  connected(img: Raster, chain: number[], hand?: number[]): boolean;
+  footContact(
+    img: Raster,
+    x: number,
+    y: number,
+    floor: number,
+    side: number,
+    down: number,
+    pivot?: number,
+  ): { sole: number; contact: boolean };
+  eyeCandidates(img: Raster): [number, number][];
+  scanPixels(
+    frames: Raster[],
+    limit: number,
+  ): { counts: number[]; findings: [number, number, number, number][] };
   previewCell(
     out: Raster,
     img: Raster,
