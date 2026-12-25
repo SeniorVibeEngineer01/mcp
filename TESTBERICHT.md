@@ -613,3 +613,38 @@ Der Gliedmaßentest, der erste Skeletttest und beide Effekttests liefen während
 - Beide Waldsee-Szenen haben 50 Bilder in fünf Sekunden. Der Spritzer liegt bei 2,90 bzw. 2,80 s, die Spitzenpegel bei −1,3 bzw. −4,8 dBFS. `sfx.review` und WAV-Messwerte belegen das Timing und den Pegel. Eine Hörprobe fand nicht statt.
 - Der Boxauftrag **verfehlte die Grenze von weniger als 15 Aufrufen**. Der frühere Erstversuch hatte 12 Aufrufe gebraucht. Diesmal verwendete Sol `optimize_motion` fünfmal, davon drei Rust-Suchen. Sechs Bilder änderten sich. Zeichnungen, vier geschützte Posen, zwölf Bildzeiten und 860 ms Gesamtdauer blieben erhalten. Die Endfassung bestand die Prüfungen auf Kollisionen, Gelenksprünge, Bodenkontakt und Verdeckungswechsel.
 - Die unabhängige Wiederholung mit unverändertem Auftrag und frischer Ausgangskopie verfehlte die Grenze ebenfalls. Bei `analyze` und `preview` fehlte anfangs der Clipname. Sol korrigierte die Aufrufe, bearbeitete die Bewegung über `animate` und nutzte zwei Rust-Suchen. Alle Qualitätskriterien der Boxaufgabe bestanden erneut. Beide Versuche bleiben als fehlgeschlagene Effizienztests erfasst.
+
+## Weitere Optimierungen am 25. Dezember 2026
+
+Verglichen wurden `96e9dd9` und `c9e3532` unter Windows mit Node.js 21.6.2. Pro Runde durchliefen dieselben drei lokalen Projektkopien mit neun Clips und 240 Bildern jeweils `preview`, `analyze`, `review` und `export` über MCP. Jeder Serverprozess absolvierte eine Aufwärmrunde und sechs Messrunden. Auf die Reihenfolge alt, neu, neu, alt folgte die umgekehrte Reihenfolge. Die Tabelle zeigt die Mediane aus 24 Messrunden je Version. Die einzelnen Mediane lassen sich nicht zur Gesamtzeit addieren.
+
+| Messgröße je Runde | Bisher | Neu |
+|---|---:|---:|
+| Serverlaufzeit für zwölf Aufrufe | 1.459 ms | 1.212 ms |
+| CPU-Zeit im Serverprozess | 1.695 ms | 1.359 ms |
+| Vorschau | 341 ms | 333 ms |
+| Analyse | 385 ms | 286 ms |
+| Abschlussprüfung | 164 ms | 133 ms |
+| Export | 629 ms | 462 ms |
+| Höchste RSS-Stichprobe nach einem Aufruf | 147,5 MiB | 151,6 MiB |
+
+Die Laufzeit sank in der ersten Reihe um 23 % und in der zweiten um 17 %. Über alle Runden waren es rund 17 % weniger Laufzeit und 20 % weniger CPU-Zeit. Der Speicherbedarf stieg bei dieser Messung um rund 4 MiB. Bei der Maschine mit 48 Bildern sank die Zahl separat gezeichneter Ebenen in `analyze` von 384 auf 72. Die Prüfung verwendet bereits gezeichnete Ebenen desselben Bildes erneut.
+
+### Vergleich der Ergebnisse
+
+- Bei 33 vorhandenen Projektständen mit 86 Clips stimmten 1.253 Bilder, 663 Skelettbilder, Bildzeiten, Beschnitt und Analyseberichte überein. Das galt auch für die beiden neuen Sol-Projekte mit fünf Clips einschließlich der Grundposen.
+- Über alle vier Vergleichspaare einschließlich der Aufwärmrunden waren 6.972 PNG-Dateien, je 252 GIF-, HTML- und JSON-Dateien sowie 76 Vorschau-PNGs bytegleich. Die Vorschau-PNGs wurden jeweils in der ersten Runde gespeichert.
+- Alle 260 Tests aus `npm test` und 14 Rust-Tests bestanden. `npm run test:mutations` erkannte alle 20 eingebauten Fehler bei erfolgreicher unveränderter Kontrolle. Clippy mit `-D warnings`, rustfmt und Prettier bestanden.
+
+### Eigenständiger Skeletttest
+
+`npm run test:codex -- perf-bones-2512 --bones` lief mit `gpt-6.2-sol` auf `medium` und verfügbarer `AGENTS.md`. Erster Versuch mit technischen Vorgaben, leerem Projektspeicher und ohne Hilfestellung. Sol erstellte die Pilotin und übertrug im Folgeauftrag ihren Gang auf einen Späher.
+
+| Lauf | Dauer | Server | CLI-Aufrufe | Fehler | Eingabe | Davon im Cache | Ausgabe |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `kern-final-bones-2512` | 231,8 s | 2,80 s | 71 | 0 | 1.265.492 | 1.204.544 | 9.101 |
+| `perf-bones-2512` | 233,2 s | 5,08 s | 41 | 2 | 1.197.431 | 1.141.831 | 8.808 |
+
+Sol korrigierte die Länge der `taper`-Listen und gebrochene IK-Koordinaten selbst. 39 Aufrufe erreichten die Verarbeitung im Server. Die erneute Prüfung mit `pixelart.preview`, Skelettansicht, `analyze` und `review` ergab in allen drei Clips vollständige Standkontakte ohne Rutschen, abgetrennte Gliedmaßen oder Beschnitt. Die Brille bleibt beim Winken sichtbar. In jedem Clip ist die hintere Hand in sieben von zwölf Bildern verdeckt. Die beiden abrupten Sichtbarkeitswechsel beim Gang der früheren Pilotin treten in der neuen Zeichnung nicht auf.
+
+Die eigenständigen Aufträge unterscheiden sich in Zeichnungen und Werkzeugwahl. Im neuen Lauf entfielen 3,01 s auf einen Aufruf von `optimize_motion`. Eine separate Messung mit Standardeinstellungen auf einer Kopie der damaligen Winkbewegung ergab bei sechs aufgewärmten Aufrufen je Version im Median 533 bzw. 444 ms. Vorschläge, Bewertungen und Vorschau-PNGs stimmten überein. Die genauen Suchoptionen des ursprünglichen Aufrufs sind im Serverprotokoll nicht erfasst.

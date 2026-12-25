@@ -54,7 +54,9 @@ Die Prüfung berücksichtigt auch benachbarte Bilder, Standfüße, Griffe, neue 
 
 Der [Rust-Kern](native/src/lib.rs) zeichnet und vergleicht Pixel, berechnet Skelett, IK, Bewegungen, Übergänge, Kamera, Kollisionen und Effekte und kodiert PNG und GIF. [Node](src/server.ts) verwaltet die MCP-Sitzung, Eingaben, Projektdateien und Exporte. Es koordiniert auch die Ebenen, die Auswahl von Korrekturen und die Auswertung der Prüfberichte. Teile der Bewegungssuche laufen weiterhin in TypeScript.
 
-`preview`, `analyze`, `review` und `export` können Bilder und Prüfberichte desselben Projektstands wiederverwenden. Vor jedem Leseauftrag prüft der Server die Inhalte des Projekts und aller zuvor verwendeten Quellen. Bei Änderungen oder Projektwechsel gibt er die gespeicherten Bilder frei. Pro Sitzung sind bis zu 8 MiB für diesen Bildcache vorgesehen. Dazu kommen bis zu acht Berichte mit zusammen höchstens 1 MB an serialisierten Daten. Diese Grenzen gelten nur für den Cache.
+`preview`, `analyze`, `review` und `export` können geprüfte Projektdaten, Bilder und Prüfberichte desselben Stands wiederverwenden. Vor der Wiederverwendung prüft der Server den vollständigen Dateiinhalt des Projekts und aller zuvor verwendeten Quellen. Auch bei gleicher Dateigröße und gleichem Zeitstempel erkennt er Änderungen. Bei Änderungen und beim Projektwechsel verwirft er den Cache. Eine Vorschau allein gilt weiterhin nicht als Analyse.
+
+Pro Sitzung sind bis zu 8 MiB für Bilder und 2 MB für serialisierte Projektdaten vorgesehen. Jeder Aufruf erhält eine eigene Kopie der Projektdaten. Hinzu kommen Vorschauprüfsummen für bis zu acht Clips und bis zu acht Berichte mit zusammen höchstens 1 MB an serialisierten Daten. Was nicht in den Cache passt, liest oder berechnet der Server bei Bedarf erneut. Die Obergrenze von 2 MB pro Projektdatei bleibt bestehen.
 
 Für räumliche `ik3`-Bewegungen übergibt der Server die Geometrie des Clips einmal an Rust. Der Kern berechnet Bewegungsbahnen, Gelenke und Kollisionen. Unabhängige Varianten laufen parallel. Der Server prüft die Vorschläge vor der Auswahl erneut und rendert die Bilder mit dem Rust-Kern. Die Bedienung in Codex bleibt gleich.
 
