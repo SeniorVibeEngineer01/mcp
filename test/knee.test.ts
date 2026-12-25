@@ -156,8 +156,8 @@ test("The ankle curve check uses frame durations across the seam and the scene's
   p.animations.unfold.durations = [120, 80, 80, 80, 40];
   const event = report(p).spatial!.kneePops!.worst.find((j) => j.frame === 0)!;
   assert.equal(event.from, 4);
-  assert.equal(event.ms, 40);
   assert.equal(event.knee!.curveError, 1.25, "time-weighted ankle deviation");
+  assert.equal(event.ms, 40);
   const scene = newProject({ id: "stage", width: 64, height: 64, palette: {} });
   animate(scene, "tilt", {
     durations: [120, 80, 80, 80, 40],
