@@ -11,6 +11,7 @@ mod ik;
 mod limb;
 mod materials;
 mod paint;
+mod particles;
 mod physics;
 mod pixelcheck;
 mod planar;

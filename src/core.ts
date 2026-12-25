@@ -6,6 +6,21 @@ type Dot = { x: number; y: number; color: string };
 // Synchronous calls borrow typed arrays only for their duration. Never pass
 // shared buffers, getters, or overlapping source and destination views.
 interface Core {
+  particles(
+    img: Raster,
+    ramp: number[],
+    options: import("./model.js").Effect & {
+      period: number;
+      density: number;
+      x: number;
+      y: number;
+      zoom: number;
+      elapsed: number;
+      span: number;
+      frames: number;
+      local: boolean;
+    },
+  ): void;
   illuminate(
     img: Raster,
     materials: {
