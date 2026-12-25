@@ -33,6 +33,43 @@ test("GIF survives LZW resets at the palette limit, including a transparent fina
   assert.throws(() => core.gif(frames), /255 opaque/);
 });
 
+test("PNG filters match an independent encoder across shrinking, empty and repeated ink spans", () => {
+  for (const width of [1, 2, 7, 64, 257]) {
+    const image = new Raster(width, 10);
+    for (const y of [0, 1, 3, 5, 6, 8]) {
+      const start = y < 2 ? 0 : y === 3 ? width - 1 : Math.floor(width / 2);
+      const end = y === 8 ? width : start + 1;
+      for (let x = start; x < end; x++) image.set(x, y, (0xff102080 + x) >>> 0);
+    }
+    image.data.fill(0xff1099ff, 7 * width, 8 * width);
+    const data = Buffer.alloc(image.data.byteLength);
+    image.data.forEach((value, i) => data.writeUInt32LE(value, 4 * i));
+    const encoded = png(image);
+    assert.deepEqual(encoded, PNG.sync.write({ width, height: image.h, data } as PNG));
+    assert.deepEqual(PNG.sync.read(encoded).data, data);
+  }
+});
+
+test("GIF dictionary reuse keeps long runs, palette collisions and erasure independent between frames", () => {
+  const art = new Raster(181, 113);
+  const other = new Raster(181, 113);
+  for (let i = 0; i < art.data.length; i++) {
+    const color = ((i * 43) ^ (i >>> 4)) % 31;
+    art.data[i] = color ? 0xff000000 + color * 65536 : 0;
+  }
+  other.data.fill(0xff000000, 80, 9000);
+  const frames = [other, art, new Raster(181, 113), art, other];
+  const reader = new GifReader(
+    core.gif(frames.map((image, i) => ({ image, delay: (i + 2) * 10, dispose: 2 }))),
+  );
+  for (const [i, image] of frames.entries()) {
+    const bytes = Buffer.alloc(image.data.byteLength);
+    reader.decodeAndBlitFrameRGBA(i, bytes);
+    assert.equal(reader.frameInfo(i).delay, i + 2);
+    for (let j = 0; j < image.data.length; j++) assert.equal(bytes.readUInt32LE(j * 4), image.data[j]);
+  }
+});
+
 test("Fast preview PNGs preserve every RGBA pixel and leave export encoding unchanged", () => {
   const image = new Raster(80, 60);
   for (let i = 0; i < image.data.length; i++)

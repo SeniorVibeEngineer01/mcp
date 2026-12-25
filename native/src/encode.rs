@@ -27,20 +27,47 @@ fn paeth(a: i32, b: i32, c: i32) -> i32 {
 fn rows(img: &Surface, quick: bool) -> Vec<u8> {
     let stride = img.w as usize * 4;
     let mut raw = Vec::with_capacity((stride + 1) * img.h as usize);
+    if quick {
+        for pixels in img.data.chunks_exact(img.w as usize) {
+            raw.push(0);
+            for c in pixels {
+                raw.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        return raw;
+    }
     let mut prev = vec![0; stride];
     let mut row = vec![0; stride];
     let mut candidates = vec![0; stride * 4];
+    let mut previous = stride..0;
     for pixels in img.data.chunks_exact(img.w as usize) {
+        // A transparent row always selects filter 0, even after an opaque
+        // row. A nonempty copy of its predecessor always selects Up.
+        let Some(first) = pixels.iter().position(|&p| p != 0) else {
+            raw.resize(raw.len() + 1 + stride, 0);
+            if !previous.is_empty() {
+                prev.fill(0)
+            }
+            previous = stride..0;
+            continue;
+        };
+        let last = pixels.iter().rposition(|&p| p != 0).unwrap();
+        let active = first * 4..(last + 1) * 4;
         for (c, b) in pixels.iter().zip(row.as_chunks_mut::<4>().0) {
             b.copy_from_slice(&c.to_le_bytes());
         }
-        if quick {
-            raw.push(0);
-            raw.extend_from_slice(&row);
+        if row == prev {
+            raw.push(2);
+            raw.resize(raw.len() + stride, 0);
             continue;
         }
+        // All predictors are zero outside the union of the two ink spans
+        // plus one pixel on the right for the left and upper-left taps.
+        let start = active.start.min(previous.start);
+        let end = (active.end.max(previous.end) + 4).min(stride);
+        previous = active;
         let mut sums = [0u32; 5];
-        for i in 0..stride {
+        for i in start..end {
             let x = row[i] as i32;
             let (left, up, corner) = (
                 if i >= 4 { row[i - 4] as i32 } else { 0 },
@@ -59,11 +86,14 @@ fn rows(img: &Surface, quick: bool) -> Vec<u8> {
         }
         let filter = (0..5).min_by_key(|&j| sums[j]).unwrap();
         raw.push(filter as u8);
-        raw.extend_from_slice(if filter == 0 {
-            &row
+        if filter == 0 {
+            raw.extend_from_slice(&row);
         } else {
-            &candidates[(filter - 1) * stride..filter * stride]
-        });
+            let offset = (filter - 1) * stride;
+            raw.resize(raw.len() + start, 0);
+            raw.extend_from_slice(&candidates[offset + start..offset + end]);
+            raw.resize(raw.len() + stride - end, 0);
+        }
         std::mem::swap(&mut row, &mut prev);
     }
     raw
@@ -106,8 +136,9 @@ pub struct GifFrame {
 
 // GIF uses LSB-first codes. Increase the code width one entry behind the
 // writer's dictionary, exactly when the decoder has consumed the prefix.
-fn lzw(indexes: &[u8], out: &mut Vec<u8>) {
-    let mut bytes = Vec::new();
+fn lzw(indexes: &[u8], out: &mut Vec<u8>, dict: &mut [u32; 8192], bytes: &mut Vec<u8>) {
+    bytes.clear();
+    dict.fill(0);
     let (mut value, mut bits) = (0u32, 0);
     let mut emit = |code: u16, width: u32| {
         value |= (code as u32) << bits;
@@ -118,26 +149,32 @@ fn lzw(indexes: &[u8], out: &mut Vec<u8>) {
             bits -= 8;
         }
     };
-    let mut dict = HashMap::<(u16, u8), u16>::with_capacity(4096);
-    let (mut width, mut next) = (9, 258);
+    let (mut width, mut next) = (9, 258u16);
     let mut prefix = indexes[0] as u16;
     emit(256, width);
     for &v in &indexes[1..] {
-        if let Some(&k) = dict.get(&(prefix, v)) {
-            prefix = k;
+        // A GIF dictionary has at most 3838 entries. Pack the 20-bit
+        // prefix/suffix pair and its nonzero 12-bit code in one slot.
+        let key = (u32::from(prefix) << 8) | u32::from(v);
+        let mut slot = (key.wrapping_mul(0x9e37_79b9) >> 19) as usize;
+        while dict[slot] != 0 && dict[slot] >> 12 != key {
+            slot = (slot + 1) & 8191;
+        }
+        if dict[slot] != 0 {
+            prefix = (dict[slot] & 4095) as u16;
             continue;
         }
         emit(prefix, width);
         if next == 4096 {
             emit(256, width);
-            dict.clear();
+            dict.fill(0);
             width = 9;
             next = 258;
         } else {
             if next == 1 << width {
                 width += 1
             }
-            dict.insert((prefix, v), next);
+            dict[slot] = (key << 12) | u32::from(next);
             next += 1;
         }
         prefix = v as u16;
@@ -165,9 +202,14 @@ pub fn gif(frames: Vec<GifFrame>) -> Result<Buffer> {
         .image;
     let mut table = HashMap::from([(0, 0u8)]);
     let mut colors = vec![0u8; 3];
+    let mut last = 0;
     for f in &frames {
         f.image.matching(first)?;
         for &c in f.image.data.iter() {
+            if c == 0 || c == last {
+                continue;
+            }
+            last = c;
             let index = table.len();
             if let std::collections::hash_map::Entry::Vacant(slot) = table.entry(c) {
                 if index >= 256 {
@@ -193,16 +235,26 @@ pub fn gif(frames: Vec<GifFrame>) -> Result<Buffer> {
     out.extend_from_slice(&colors);
     out.extend_from_slice(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0");
     let mut indices = vec![0; first.data.len()];
+    let mut dict = Box::new([0u32; 8192]);
+    let mut bytes = Vec::new();
+    let mut cached = (0, 0);
     for frame in frames {
         out.extend_from_slice(&[0x21, 0xf9, 4, 1 | (frame.dispose as u8) << 2]);
         out.extend_from_slice(&((frame.delay.saturating_add(5) / 10) as u16).to_le_bytes());
         out.extend_from_slice(&[0, 0, 0x2c, 0, 0, 0, 0]);
         out.extend_from_slice(&size);
         out.push(0);
-        for (v, c) in indices.iter_mut().zip(frame.image.data.iter()) {
-            *v = table[c]
+        for (v, &c) in indices.iter_mut().zip(frame.image.data.iter()) {
+            if c == 0 {
+                *v = 0;
+                continue;
+            }
+            if cached.0 != c {
+                cached = (c, table[&c])
+            }
+            *v = cached.1;
         }
-        lzw(&indices, &mut out);
+        lzw(&indices, &mut out, &mut dict, &mut bytes);
     }
     out.push(0x3b);
     Ok(out.into())
