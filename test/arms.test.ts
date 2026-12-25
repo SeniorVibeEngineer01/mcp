@@ -5,6 +5,7 @@ import { joints } from "../src/limbs.js";
 import { capture, insertArticulation, insertPoses, transfer } from "../src/library.js";
 import { transition } from "../src/transition.js";
 import { balanceArms } from "../src/arms.js";
+import { armReview } from "../src/arm-review.js";
 import { motion } from "../src/motion.js";
 import { Renderer } from "../src/render.js";
 import { inspectClip, reviewFrames, Reviews } from "../src/review.js";
@@ -54,6 +55,43 @@ function puppet() {
 }
 const check = (p: Project) => validate(projectSchema.parse(p), () => p);
 const pose = (p: Project, i = 0, key = "lift") => joints(p, key, i).limbs.get("arm")!;
+
+test("Frame-local limb checks match isolated layers and never reuse a cel in the next pose", () => {
+  const p = puppet();
+  const clip = p.animations.lift;
+  clip.layerCels = { arm: { "1": ["dot - 21 24"] } };
+  clip.tracks.coat = [
+    [0, 0],
+    [1, 1, 7],
+    [0, 0],
+  ];
+  const reference = new Renderer(() => p);
+  const seen: string[] = [];
+  class CountingRenderer extends Renderer {
+    override frame(...args: Parameters<Renderer["frame"]>) {
+      if (args[3]) seen.push(args[3]);
+      return super.frame(...args);
+    }
+  }
+  const poses = clip.durations.map((_, i) => joints(p, "lift", i).limbs);
+  const visited: number[] = [];
+  const r = new CountingRenderer(() => p);
+  armReview(r, p, "lift", poses, undefined, (i, owners, solo) => {
+    visited.push(i);
+    assert.deepEqual(
+      owners,
+      reference.layerIds(p, "lift", i, () => {}),
+    );
+    for (const name of ["arm", "coat", "lamp"]) {
+      const layer = solo(name);
+      assert.equal(solo(name), layer);
+      assert.deepEqual(layer.data, reference.frame(p, "lift", i, name).data);
+    }
+  });
+  assert.deepEqual(visited, [0, 1, 2]);
+  assert.ok(!seen.includes("arm"));
+  assert.equal(seen.filter((x) => x === "coat").length, 1);
+});
 
 test("A reachable grip can still hide the eye. Compare every frame and keep the original and other clips untouched", () => {
   const p = puppet(),

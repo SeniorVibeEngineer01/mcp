@@ -16,6 +16,7 @@ const candidates = core.eyeCandidates;
 type Marks = { points: Point[]; estimated: boolean };
 type Sample = { high: number; flex: number; face: number; eye: number; clipped: number };
 type Poses = Map<string, JointPose | null>[];
+type InspectFrame = (frame: number, owners: Uint8Array, layer: (name: string) => Raster) => void;
 const spans = (indices: number[]) => {
   const ranges: Point[] = [];
   for (const i of indices) {
@@ -34,10 +35,34 @@ export function armReview(
   key: string,
   poses: Poses,
   playback?: { frame: number; anchors?: Anchors }[],
+  inspect?: InspectFrame,
 ) {
   p = worldProject(p, key);
   const names = [...poses[0].keys()].filter((k) => p.rig![k].kind === "arm");
-  if (!names.length) return { owners: poses.map((_, i) => r.layerIds(p, key, i)) };
+  const needed = new Set<string>();
+  if (inspect)
+    for (const k of poses[0].keys()) {
+      const def = p.rig![k];
+      needed.add(k);
+      needed.add(def.parent);
+      if (def.held) needed.add(def.held);
+    }
+  const empty = new Uint8Array();
+  // Keep the masks and any isolated rasters only for the current frame.
+  // Transformed or excluded layers can always use the full solo renderer.
+  function visit(i: number, ids: Uint8Array, painted = new Map<string, Raster>()) {
+    if (!inspect) return ids;
+    inspect(i, ids, (name) => {
+      let layer = painted.get(name);
+      if (!layer) {
+        layer = r.frame(p, key, i, name);
+        painted.set(name, layer);
+      }
+      return layer;
+    });
+    return empty;
+  }
+  if (!names.length) return { owners: poses.map((_, i) => visit(i, r.layerIds(p, key, i))) };
   const faces = new Set(
     p.layers
       .filter((l) =>
@@ -49,7 +74,6 @@ export function armReview(
   const samples = new Map(names.map((k) => [k, [] as Sample[]]));
   const overlap: number[] = [];
   const seen = new Map<number, number>();
-  const empty = new Uint8Array();
   const owners = poses.map((limbs, i) => {
     const frame = playback?.[i].frame ?? i,
       anchors = playback?.[i].anchors;
@@ -82,11 +106,14 @@ export function armReview(
       const bend = pose.depth?.flex ?? flex;
       if (bend > 160) entry.flex = bend;
     }
+    const painted = inspect ? new Map<string, Raster>() : undefined;
     const ids = r.layerIds(
       p,
       key,
       frame,
       (l, source, project, placed) => {
+        const moved = placed.angle || placed.x || placed.y || p.animations[key].action;
+        if (painted && needed.has(l.name) && !moved && !l.plane && !placed.view) painted.set(l.name, source);
         if (faces.has(l.name) && !limbs.has(l.name)) {
           if (!marks.has(l.name))
             marks.set(l.name, { points: l.eyes ?? candidates(source), estimated: !l.eyes });
@@ -94,8 +121,8 @@ export function armReview(
         }
         const row = samples.get(l.name)?.[i];
         if (!row || !limbs.get(l.name)) return;
-        const layer =
-          placed.angle || placed.x || placed.y || p.animations[key].action ? project(source) : source;
+        const layer = moved ? project(source) : source;
+        if (!l.plane && !placed.view) painted?.set(l.name, layer);
         row.clipped = layer.clipped;
         if (!occupied || crossing) return;
         crossing = core.overlapMask(layer, occupied);
@@ -112,7 +139,7 @@ export function armReview(
         }
       }
     }
-    return playback ? empty : ids;
+    return playback ? empty : visit(i, ids, painted);
   });
   const severity = new Map<number, number>();
   const byArm = Object.fromEntries(

@@ -204,12 +204,11 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
   states.forEach((s, i) => {
     for (const [k, b] of s.bones) if (b.limited) (boneLimits[k] ??= []).push(i);
   });
-  const { owners, report: arms } = armReview(renderer, p, key, poses);
   const handCoveredBy: Record<string, Record<string, number[]>> = {};
   const supported = new Set<number>();
   const suggestions: { limb: string; frame: number; target: number[] }[] = [];
   const names = [...poses[0].keys()].filter((k) => !armsOnly || p.rig![k].kind === "arm");
-  const result = names.map((k) => {
+  const checks = names.map((k) => {
     const targets = a.targets?.[k];
     const def = p.rig![k];
     const prop = p.layers.find((l) => l.name === def.held);
@@ -233,13 +232,14 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
       below: number[] = [],
       slip: number[] = [],
       hidden: number[] = [];
-    for (const [i, map] of poses.entries()) {
-      const pose = map.get(k);
+    let coveredBy: Record<string, number[]> | undefined;
+    const sample = (i: number, owners: Uint8Array, solo: (name: string) => Raster) => {
+      const pose = poses[i].get(k);
       if (!pose) {
         hidden.push(i);
-        continue;
+        return;
       }
-      const layer = renderer.frame(p, key, i, k);
+      const layer = solo(k);
       const [x, y] = pose.end;
       if (pose.limited) limited.push(i);
       if (pose.projection?.adjusted) projectionAdjusted.push(i);
@@ -256,7 +256,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
         if (!layer.get(tx, ty)) continue;
         drawn++;
         hand?.add(ty * p.width + tx);
-        const owner = owners[i][ty * p.width + tx];
+        const owner = owners[ty * p.width + tx];
         if (owner === id) visible++;
         else covering.add(owner);
       }
@@ -264,7 +264,7 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
       if (visible * 4 < (hand ? tip.length : drawn)) {
         occluded.push(i);
         if (def.kind === "arm") {
-          const by = (handCoveredBy[k] ??= {});
+          const by = (coveredBy ??= {});
           if (hand && drawn < tip.length) covering.add(0);
           for (const owner of covering) {
             const name =
@@ -294,10 +294,9 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
       )
         folded.push(i);
       if (pose.miss > 1e-6) unreachable.push(i);
-      if (!connected(layer, pose, hand) || !touches(renderer.frame(p, key, i, def.parent), pose.root))
-        detached.push(i);
+      if (!connected(layer, pose, hand) || !touches(solo(def.parent), pose.root)) detached.push(i);
       if (prop && included(prop, key, a, i)) {
-        const item = prop.visible === false ? undefined : renderer.frame(p, key, i, prop.name);
+        const item = prop.visible === false ? undefined : solo(prop.name);
         if (
           !item ||
           !touches(item, pose.end) ||
@@ -315,76 +314,88 @@ export function motion(renderer: Renderer, p: Project, key: string, armsOnly = f
         if (sole > a.ground.y) below.push(i);
         if (pose.locked && (!contact || pose.locked[0] !== x || pose.locked[1] !== y)) lockMiss.push(i);
       }
-    }
-    const advance = a.ground?.advanceX;
-    const footprint = (pose: JointPose) => pose.end[0] - (pose.foot?.shift ?? 0);
-    if (advance !== undefined)
-      for (const i of contacts) {
-        const prev = (i + poses.length - 1) % poses.length;
-        const step = travel(advance, prev, prev + 1, poses.length);
-        if (contacts.includes(prev) && footprint(poses[i].get(k)!) + step !== footprint(poses[prev].get(k)!))
-          slip.push(i);
+    };
+    const finish = () => {
+      if (coveredBy) handCoveredBy[k] = coveredBy;
+      const advance = a.ground?.advanceX;
+      const footprint = (pose: JointPose) => pose.end[0] - (pose.foot?.shift ?? 0);
+      if (advance !== undefined)
+        for (const i of contacts) {
+          const prev = (i + poses.length - 1) % poses.length;
+          const step = travel(advance, prev, prev + 1, poses.length);
+          if (
+            contacts.includes(prev) &&
+            footprint(poses[i].get(k)!) + step !== footprint(poses[prev].get(k)!)
+          )
+            slip.push(i);
+        }
+      const path = poses.map((map) => map.get(k));
+      const depth = depthRanges(path);
+      const floor = def.kind === "leg" && a.ground ? a.ground.y : p.height;
+      for (const i of new Set([...unreachable, ...folded, ...abrupt])) {
+        if (armsOnly || suggestions.length >= 8 || a.keys?.ik3?.[k]) break;
+        const current = path[i];
+        if (!current || current.fk || current.locked) continue;
+        const target = targets?.[i % targets.length] ?? [
+          ...(current.requested ?? current.end),
+          Math.round(current.angle),
+        ];
+        const palm = current.hand ? handPixels(def, current.hand) : [];
+        const down =
+          current.foot?.down ?? (palm.length ? Math.max(tipRadius(def), ...palm.map((c) => c.y)) : reachDown);
+        const side =
+          current.foot?.side ??
+          (palm.length ? Math.max(tipRadius(def), ...palm.map((c) => Math.abs(c.x))) : reachSide);
+        if (contacts.includes(i) || (floor < p.height && target[1] + down >= floor)) continue;
+        const prev = path[(i + path.length - 1) % path.length],
+          next = path[(i + 1) % path.length];
+        if (!current.miss && !folded.includes(i) && prev && turn(prev, current) <= Math.PI / 2) continue;
+        const neighbors = [prev, next].filter((v): v is JointPose => !!v && v !== current);
+        const chain = limbDefinition(def, articulationAt(a, k, i));
+        const best = nearby(p, chain, current, neighbors, floor, side, down);
+        if (!best) continue;
+        path[i] = best;
+        suggestions.push({
+          limb: k,
+          frame: i,
+          target: [...(best.requested ?? best.end), ...target.slice(2)],
+        });
       }
-    const path = poses.map((map) => map.get(k));
-    const depth = depthRanges(path);
-    const floor = def.kind === "leg" && a.ground ? a.ground.y : p.height;
-    for (const i of new Set([...unreachable, ...folded, ...abrupt])) {
-      if (armsOnly || suggestions.length >= 8 || a.keys?.ik3?.[k]) break;
-      const current = path[i];
-      if (!current || current.fk || current.locked) continue;
-      const target = targets?.[i % targets.length] ?? [
-        ...(current.requested ?? current.end),
-        Math.round(current.angle),
-      ];
-      const palm = current.hand ? handPixels(def, current.hand) : [];
-      const down =
-        current.foot?.down ?? (palm.length ? Math.max(tipRadius(def), ...palm.map((c) => c.y)) : reachDown);
-      const side =
-        current.foot?.side ??
-        (palm.length ? Math.max(tipRadius(def), ...palm.map((c) => Math.abs(c.x))) : reachSide);
-      if (contacts.includes(i) || (floor < p.height && target[1] + down >= floor)) continue;
-      const prev = path[(i + path.length - 1) % path.length],
-        next = path[(i + 1) % path.length];
-      if (!current.miss && !folded.includes(i) && prev && turn(prev, current) <= Math.PI / 2) continue;
-      const neighbors = [prev, next].filter((v): v is JointPose => !!v && v !== current);
-      const chain = limbDefinition(def, articulationAt(a, k, i));
-      const best = nearby(p, chain, current, neighbors, floor, side, down);
-      if (!best) continue;
-      path[i] = best;
-      suggestions.push({
-        limb: k,
-        frame: i,
-        target: [...(best.requested ?? best.end), ...target.slice(2)],
+      const pops = visibility.flatMap((v, i) => {
+        const before = visibility.at(i - 1);
+        return v !== undefined && before !== undefined && Math.abs(v - before) >= 0.7 ? [i] : [];
       });
-    }
-    const pops = visibility.flatMap((v, i) => {
-      const before = visibility.at(i - 1);
-      return v !== undefined && before !== undefined && Math.abs(v - before) >= 0.7 ? [i] : [];
-    });
-    return [
-      k,
-      {
-        ...spatial.forLimb(k),
-        ...(pops.length ? { visibilityPops: pops } : {}),
-        unreachable,
-        detached,
-        grip,
-        contacts,
-        below,
-        slip,
-        hidden,
-        abrupt,
-        folded,
-        occluded,
-        limited,
-        lockMiss,
-        ...(projectionAdjusted.length ? { projectionAdjusted } : {}),
-        ...(depthClamped.length ? { depthClamped } : {}),
-        ...(depthConflict.length ? { depthConflict } : {}),
-        ...(depth ? { depth } : {}),
-      },
-    ] as const;
+      return [
+        k,
+        {
+          ...spatial.forLimb(k),
+          ...(pops.length ? { visibilityPops: pops } : {}),
+          unreachable,
+          detached,
+          grip,
+          contacts,
+          below,
+          slip,
+          hidden,
+          abrupt,
+          folded,
+          occluded,
+          limited,
+          lockMiss,
+          ...(projectionAdjusted.length ? { projectionAdjusted } : {}),
+          ...(depthClamped.length ? { depthClamped } : {}),
+          ...(depthConflict.length ? { depthConflict } : {}),
+          ...(depth ? { depth } : {}),
+        },
+      ] as const;
+    };
+    return { sample, finish };
   });
+  const { report: arms } = armReview(renderer, p, key, poses, undefined, (i, owners, solo) => {
+    for (const check of checks) check.sample(i, owners, solo);
+  });
+  // Preserve the authored limb order for reports and correction suggestions.
+  const result = checks.map((check) => check.finish());
   const optimize = result.flatMap(([k, row]) =>
     (a.keys?.ik3?.[k] || a.keys?.ik?.[k] || a.targets?.[k] || a.keys?.fk?.[k]) &&
     (row.jumps?.length ||
