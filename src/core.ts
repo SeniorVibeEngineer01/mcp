@@ -6,6 +6,18 @@ type Dot = { x: number; y: number; color: string };
 // Synchronous calls borrow typed arrays only for their duration. Never pass
 // shared buffers, getters, or overlapping source and destination views.
 interface Core {
+  illuminate(
+    img: Raster,
+    materials: {
+      base: number[];
+      lit: number[];
+      lights: import("./lighting.js").Emitter[];
+      rim: number;
+      response: number;
+    }[],
+  ): void;
+  deform(out: Raster, layer: Raster, pose: number[], anchor: number[] | undefined, pins: number[]): number;
+  smear(img: Raster, path: number[], colors: number[], width: number): number;
   planTiming(
     width: number,
     height: number,

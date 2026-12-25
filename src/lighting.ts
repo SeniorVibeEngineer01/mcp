@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import { z } from "zod";
 import { index, name, point } from "./fields.js";
 import { rgba, type Raster } from "./pixels.js";
@@ -59,7 +60,6 @@ export const lightingOptions = z.strictObject({
   animation: name.optional().describe("Clip receiving the lights. Defaults to base."),
   lights: lights.optional().describe("Replace all lights in that clip. [] turns them off."),
 });
-type Material = z.infer<typeof materials>[string];
 export type Emitter = { x: number; y: number; radius: number; amount: number; only?: string[] };
 
 export function setLighting(p: Project, input: z.infer<typeof lightingOptions>) {
@@ -132,44 +132,21 @@ export function emitters(a: Animation, i: number, locate: (effect: Effect) => Po
 // Shift the original index once, after accumulating all lights. Preserve alpha,
 // ink outside a material mask and exact authored colors, even at grazing angles.
 export function illuminate(image: Raster, p: Project, layer: string, sources: Emitter[]) {
-  const masks = new Map<
-    number,
-    { material: Material; base: number[]; lit: number[]; index: number; lights: Emitter[] }
-  >();
+  const ramps = [];
   const colors = (s: string) => Array.from(s, (c) => rgba(p.palette[c]));
-  for (const [id, material] of Object.entries(p.materials ?? {})) {
-    if (material.layers && !material.layers.includes(layer)) continue;
+  for (const [id, m] of Object.entries(p.materials ?? {})) {
+    if (m.layers && !m.layers.includes(layer)) continue;
     const lights = sources.filter((l) => !l.only || l.only.includes(id));
     if (!lights.length) continue;
-    const base = colors(material.ramp),
-      lit = material.lit ? colors(material.lit) : base;
-    base.forEach((value, index) => masks.set(value, { material, base, lit, index, lights }));
+    const base = colors(m.ramp);
+    ramps.push({
+      base,
+      lit: m.lit ? colors(m.lit) : base,
+      lights,
+      rim: m.rim ?? 0,
+      response: m.response ?? 1,
+    });
   }
-  if (!masks.size) return image;
-  for (let i = 0; i < image.data.length; i++) {
-    const entry = masks.get(image.data[i]);
-    if (!entry) continue;
-    const { index, base, lit, material, lights } = entry;
-    const x = i % image.w,
-      y = Math.floor(i / image.w),
-      rim = material.rim ?? 0;
-    let shift = 0;
-    for (const l of lights) {
-      const dx = l.x - x,
-        dy = l.y - y,
-        distance = Math.hypot(dx, dy);
-      if (distance >= l.radius) continue;
-      let contribution = l.amount * (1 - distance / l.radius);
-      if (rim) {
-        const edgeX = image.get(x + Math.sign(dx), y) ? 0 : Math.abs(dx);
-        const edgeY = image.get(x, y + Math.sign(dy)) ? 0 : Math.abs(dy);
-        contribution *= 1 - rim + rim * (distance ? Math.hypot(edgeX, edgeY) / distance : 0);
-      }
-      shift += contribution;
-    }
-    const change = Math.sign(shift) * Math.round(Math.abs(shift) * (material.response ?? 1));
-    if (change)
-      image.data[i] = (change > 0 ? lit : base)[Math.max(0, Math.min(base.length - 1, index + change))];
-  }
+  if (ramps.length) core.illuminate(image, ramps);
   return image;
 }

@@ -9,6 +9,7 @@ mod frames;
 mod geometry;
 mod ik;
 mod limb;
+mod materials;
 mod paint;
 mod physics;
 mod pixelcheck;

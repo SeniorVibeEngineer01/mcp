@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import { z } from "zod";
 import type { Animation, Project } from "./model.js";
 import { commands, index as frame, name } from "./fields.js";
@@ -253,52 +254,11 @@ export function deformLayer(layer: Raster, p: Project, key: string, i: number, l
   const { sx, sy, dx, dy } = shape(d, s, a.durations, i);
   if (sx === 1 && sy === 1 && !dx && !dy) return layer;
   const def = p.layers.find((l) => l.name === layerName)!;
-  let left = layer.w,
-    top = layer.h,
-    right = -1,
-    bottom = -1;
-  for (let k = 0; k < layer.data.length; k++)
-    if (layer.data[k]) {
-      const x = k % layer.w,
-        y = Math.floor(k / layer.w);
-      left = Math.min(left, x);
-      right = Math.max(right, x);
-      top = Math.min(top, y);
-      bottom = Math.max(bottom, y);
-    }
-  if (right < left) return layer;
-  const [ax, ay] = d.anchor ?? def.pivot ?? [Math.floor((left + right) / 2), bottom];
-  const X = (x: number) => ax + dx + Math.round((x - ax) * sx);
-  const Y = (y: number) => ay + dy + Math.round((y - ay) * sy);
   const out = new Raster(layer.w, layer.h);
-  out.clipped = layer.clipped;
-  // Inverse mapping fills expansion. A forward pass recovers one-pixel lines
-  // skipped on compression. User-protected details win color collisions.
-  for (let y = Y(top); y <= Y(bottom); y++) {
-    const row = ay + Math.round((y - ay - dy) / sy);
-    for (let x = X(left); x <= X(right); x++) {
-      const c = layer.get(ax + Math.round((x - ax - dx) / sx), row);
-      if (c) out.set(x, y, c);
-    }
-  }
-  for (let y = top; y <= bottom; y++)
-    for (let x = left; x <= right; x++) {
-      const c = layer.get(x, y);
-      if (c && !out.get(X(x), Y(y))) out.set(X(x), Y(y), c);
-    }
-  for (const [x, y] of def.protect ?? []) {
-    const c = layer.get(x, y);
-    if (c) out.set(X(x), Y(y), c);
-  }
+  out.clipped =
+    layer.clipped +
+    core.deform(out, layer, [sx, sy, dx, dy], d.anchor ?? def.pivot, def.protect?.flat() ?? []);
   return out;
-}
-
-function bezier(path: Point[], t: number) {
-  const points = path.map((p) => [...p]);
-  for (let n = points.length - 1; n > 0; n--)
-    for (let i = 0; i < n; i++)
-      for (let j = 0; j < 2; j++) points[i][j] += (points[i + 1][j] - points[i][j]) * t;
-  return points[0];
 }
 
 export function drawSmear(img: Raster, p: Project, key: string, i: number) {
@@ -307,32 +267,7 @@ export function drawSmear(img: Raster, p: Project, key: string, i: number) {
     const layer = new Raster(img.w, img.h);
     if (s.path) {
       const palette = [...s.colors!].map((c) => rgba(p.palette[c]));
-      // Overlapping brush stamps keep the brightest core along the entire arc.
-      const coverage = new Uint8Array(layer.data.length);
-      const distance = s.path
-        .slice(1)
-        .reduce((sum, [x, y], j) => sum + Math.hypot(x - s.path![j][0], y - s.path![j][1]), 0);
-      const samples = Math.max(1, Math.ceil(2 * distance));
-      for (let step = 0; step <= samples; step++) {
-        const t = step / samples,
-          [x, y] = bezier(s.path, t);
-        const radius = (((s.width ?? 3) - 1) * Math.sqrt(t)) / 2;
-        for (let v = Math.round(y - radius); v <= Math.round(y + radius); v++)
-          for (let u = Math.round(x - radius); u <= Math.round(x + radius); u++) {
-            const r = Math.hypot(u - x, v - y);
-            if (r > radius + 0.5 && (u !== Math.round(x) || v !== Math.round(y))) continue;
-            const level = Math.min(
-              palette.length,
-              Math.max(1, Math.floor((1 - r / (radius + 0.5)) * palette.length) + 1),
-            );
-            if (u >= 0 && u < layer.w && v >= 0 && v < layer.h) {
-              const pos = v * layer.w + u;
-              if (level <= coverage[pos]) continue;
-              coverage[pos] = level;
-            }
-            layer.set(u, v, palette[level - 1]);
-          }
-      }
+      layer.clipped += core.smear(layer, s.path.flat(), palette, s.width ?? 3);
     }
     if (s.ops) paint(layer, p.palette, s.ops);
     img.blit(layer, 0, 0);
