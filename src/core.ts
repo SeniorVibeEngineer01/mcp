@@ -6,6 +6,18 @@ type Dot = { x: number; y: number; color: string };
 // Synchronous calls borrow typed arrays only for their duration. Never pass
 // shared buffers, getters, or overlapping source and destination views.
 interface Core {
+  cameraTrack(durations: number[], keys: number[][], mode: string): { x: number; y: number; zoom: number }[];
+  actorPath(n: number, x: number, y: number, path: number[][]): [number, number][];
+  sceneClock(
+    scene: number[],
+    source: number[],
+    offset: number,
+    cycles?: number,
+  ): { frames: number[]; continued: number; fit: number; cycles?: number };
+  footSlip(
+    rows: number[][],
+    ground: number,
+  ): { contacts: number; slip: number[]; maxSlip: number; vertical: number[]; lockMiss: number[] };
   gait(input: string): string;
   hipShift(frame: number, legs: number[][]): number;
   skeleton(input: string): string;

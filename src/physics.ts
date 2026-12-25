@@ -80,20 +80,8 @@ type Body = State & {
 };
 
 // Keep the same authored, pixel-snapped path for regular sprites and kinematic drivers.
-export function position(actor: Actor, i: number): [number, number] {
-  let prev = 0,
-    x = actor.x,
-    y = actor.y;
-  for (const [t, u, v] of actor.path ?? []) {
-    if (i < t) {
-      const f = (i - prev) / (t - prev);
-      return [Math.round(x + f * (u - x)), Math.round(y + f * (v - y))];
-    }
-    prev = t;
-    x = u;
-    y = v;
-  }
-  return [x, y];
+export function actorPath(actor: Actor, n: number) {
+  return core.actorPath(n, actor.x, actor.y, actor.path ?? []);
 }
 
 function bodies(scene: Animation, load: Load) {
@@ -113,7 +101,7 @@ function bodies(scene: Animation, load: Load) {
     const [left, top, w, h] = b.box ?? [0, 0, sprite.width, sprite.height];
     if (left + w > sprite.width || top + h > sprite.height) throw Error("Body box outside sprite canvas");
     const box: Box = [actor.flip ? sprite.width - left - w : left, top, w, h];
-    const [x, y] = position(actor, 0);
+    const [x, y] = actorPath(actor, 1)[0];
     const [vx, vy] = b.velocity ?? [0, 0];
     const ox = box[0] + w / 2,
       oy = top + h / 2;
@@ -162,10 +150,7 @@ export function simulate(scene: Animation, load: Load) {
       origin: [b.ox, b.oy],
       size: b.track.box.slice(2),
       impulses: b.actor.body?.impulses ?? [],
-      path:
-        b.track.type === "kinematic"
-          ? Array.from({ length: scene.durations.length + 1 }, (_, i) => position(b.actor, i))
-          : undefined,
+      path: b.track.type === "kinematic" ? actorPath(b.actor, scene.durations.length + 1) : undefined,
     })),
   };
   const tracks: Omit<Track, "box" | "type">[] = JSON.parse(core.simulate(JSON.stringify(request)));

@@ -1,21 +1,12 @@
+import { core } from "./core.js";
 import { clip, type Actor, type Animation, type Project } from "./model.js";
 import { activeLimbs, joints, soleOffset, solve, tipPixels, type Anchors, type JointPose } from "./limbs.js";
 import { footContact } from "./motion.js";
 import { armReview } from "./arm-review.js";
 import { spatialReview } from "./spatial-review.js";
 import type { Renderer } from "./render.js";
-import { position, simulate, physicsSummary } from "./physics.js";
+import { actorPath, simulate, physicsSummary } from "./physics.js";
 
-function atTime(ms: number, timings: number[]) {
-  ms %= timings.reduce((a, b) => a + b, 0);
-  for (const [i, t] of timings.entries()) {
-    if (ms < t) return i;
-    ms -= t;
-  }
-  return 0;
-}
-
-const duration = (a: Animation) => a.durations.reduce((sum, t) => sum + t, 0);
 const mirror = (x: number, sprite: Project, actor: Actor) => (actor.flip ? sprite.width - 1 - x : x);
 type Placement = { frame: number; x: number; y: number; anchors?: Anchors };
 
@@ -62,27 +53,22 @@ function grounding(sprite: Project, source: Animation, actor: Actor, scene: Anim
 export function playback(renderer: Renderer, scene: Animation, actor: Actor, sprite: Project) {
   const source = clip(sprite, actor.animation);
   if (source.actors?.length) throw Error("Nested scenes are not supported");
-  const period = duration(source),
-    length = duration(scene);
-  const fit = Math.max(1, Math.min(scene.durations.length, Math.round(length / period)));
-  const cycles = actor.cycles === "fit" ? fit : actor.cycles;
-  const frameAt = (ms: number) =>
-    atTime(
-      (cycles ? Math.floor((ms * cycles * period) / length) : ms) + (actor.offsetMs ?? 0),
-      source.durations,
-    );
+  const { frames, continued, fit, cycles } = core.sceneClock(
+    scene.durations,
+    source.durations,
+    actor.offsetMs ?? 0,
+    actor.cycles === "fit" ? 0 : actor.cycles,
+  );
   const physics = actor.body ? physicsTracks(renderer, scene).get(actor) : undefined;
-  let time = 0;
-  const samples: Placement[] = scene.durations.map((ms, i) => {
+  const path = physics ? undefined : actorPath(actor, frames.length);
+  const samples: Placement[] = frames.map((frame, i) => {
     const sample = physics?.samples[i];
-    const [x, y] = sample ? [Math.round(sample.x + 1e-9), Math.round(sample.y + 1e-9)] : position(actor, i),
-      frame = frameAt(time);
-    time += ms;
+    const [x, y] = sample ? [Math.round(sample.x + 1e-9), Math.round(sample.y + 1e-9)] : path![i];
     return { frame, x, y };
   });
   const ground = grounding(sprite, source, actor, scene);
   const legs = [...activeLimbs(sprite, source)].filter((k) => sprite.rig?.[k]?.kind === "leg");
-  const result = { sprite, samples, ground, legs, continued: frameAt(length), fit, cycles, physics };
+  const result = { sprite, samples, ground, legs, continued, fit, cycles, physics };
   if (actor.plantFeet) {
     if (!ground || !legs.length)
       throw Error("plantFeet requires active rigged legs and a known ground. Set groundY.");
@@ -214,8 +200,7 @@ export function sceneAnalysis(renderer: Renderer, p: Project, key: string) {
       last = samples.at(-1)!;
     const expected = renderer.frame(sprite, actor.animation, continued, undefined, true),
       reset = renderer.frame(sprite, actor.animation, first.frame, undefined, true);
-    let differingPixels = 0;
-    for (let i = 0; i < reset.data.length; i++) if (expected.data[i] !== reset.data[i]) differingPixels++;
+    const differingPixels = core.pixelDifference(expected, reset);
     const seamDistance = Math.hypot(first.x - last.x, first.y - last.y);
     const maxStep = Math.max(
       0,
@@ -224,23 +209,13 @@ export function sceneAnalysis(renderer: Renderer, p: Project, key: string) {
     const feet = Object.fromEntries(
       (ground ? legs : []).map((limb) => {
         const points = footPositions(renderer, play, actor, limb);
-        const slip: number[] = [],
-          vertical: number[] = [],
-          lockMiss: number[] = [];
-        let contacts = 0,
-          maxSlip = 0;
-        for (const [i, foot] of points.entries()) {
-          if (foot?.miss) lockMiss.push(i);
-          if (!foot?.contact) continue;
-          contacts++;
-          if (foot.sole !== ground!.y) vertical.push(i);
-          const prev = points[(i + points.length - 1) % points.length];
-          if (prev?.contact && prev.x !== foot.x) {
-            slip.push(i);
-            maxSlip = Math.max(maxSlip, Math.abs(foot.x - prev.x));
-          }
-        }
-        return [limb, { contacts, slip, maxSlip, vertical, lockMiss }];
+        return [
+          limb,
+          core.footSlip(
+            points.map((foot) => (foot ? [+foot.contact, foot.x, foot.sole, +foot.miss] : [])),
+            ground!.y,
+          ),
+        ];
       }),
     );
     return {

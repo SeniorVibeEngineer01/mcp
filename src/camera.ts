@@ -72,34 +72,23 @@ export function validateCamera(p: Project, a: Animation) {
 }
 
 export type CameraFrame = { x: number; y: number; zoom: number };
+const tracks = new WeakMap<Animation, { signature: string; frames: CameraFrame[] }>();
 export function cameraFrame(a: Animation, i: number): CameraFrame | undefined {
   const view = a.camera;
   if (!view) return;
   if (!Number.isInteger(i) || i < 0 || i >= a.durations.length) throw Error("Frame outside camera timeline");
-  let left = view.keys[0];
-  let zoom = left.zoom ?? 1;
-  for (let k = 1; k < view.keys.length; k++) {
-    const key = view.keys[k];
-    if (i < key.frame) {
-      if (i <= left.frame || view.interpolation === "step") break;
-      let total = 0,
-        elapsed = 0;
-      for (let j = left.frame; j < key.frame; j++) {
-        total += a.durations[j];
-        if (j < i) elapsed += a.durations[j];
-      }
-      const t = elapsed / total;
-      const f = view.interpolation === "smooth" ? t * t * (3 - 2 * t) : t;
-      return {
-        x: left.x + f * (key.x - left.x),
-        y: left.y + f * (key.y - left.y),
-        zoom: Math.round(zoom + f * ((key.zoom ?? zoom) - zoom)),
-      };
-    }
-    left = key;
-    zoom = key.zoom ?? zoom;
+  const signature = JSON.stringify([a.durations, view.keys, view.interpolation]);
+  let cached = tracks.get(a);
+  if (cached?.signature !== signature) {
+    const frames = core.cameraTrack(
+      a.durations,
+      view.keys.map((k) => [k.frame, k.x, k.y, k.zoom ?? 0]),
+      view.interpolation ?? "linear",
+    );
+    cached = { signature, frames };
+    tracks.set(a, cached);
   }
-  return { x: left.x, y: left.y, zoom };
+  return { ...cached.frames[i] };
 }
 
 export function viewFor(a: Animation, i: number, layerOrActor?: string | number, frame = cameraFrame(a, i)) {

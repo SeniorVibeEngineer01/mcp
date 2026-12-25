@@ -22,6 +22,7 @@ pub mod raster;
 pub mod rotation;
 mod search;
 pub mod skeleton;
+pub mod timeline;
 use napi::{Error, Result};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::sync::OnceLock;
