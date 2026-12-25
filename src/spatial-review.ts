@@ -1,57 +1,13 @@
+import { core } from "./core.js";
 import type { Project } from "./model.js";
 import { contacts, points, type BodyState, type Contact } from "./collision.js";
-import { dot, length, mix, perpendicular, sub, unit } from "./space.js";
-
-type Chain = ReturnType<typeof points>;
-const round = (n: number) => Math.round(n * 100) / 100;
-const ankle = (c: Chain) => sub(c[2], c[0]);
-const height = (c: Chain) => length(perpendicular(unit(ankle(c)), sub(c[1], c[0])));
-
-// At full extension a nearly linear ankle path can produce a large lateral
-// knee excursion. Measure the height above the hip-ankle line so translations,
-// rotations and changes in the apparent length alone do not count.
-function kneePop(
-  coords: (Chain | undefined)[],
-  durations: number[],
-  frame: number,
-  limb: string,
-  states: BodyState[],
-  pixels: number,
-) {
-  const n = coords.length,
-    from = (frame + n - 1) % n;
-  const a = coords[from]!,
-    b = coords[frame]!;
-  const travel = length(sub(ankle(a), ankle(b)));
-  if (pixels < 2.4 * travel) return;
-  const ha = height(a),
-    hb = height(b),
-    sideways = Math.abs(hb - ha);
-  if (sideways < 2.5 || Math.min(ha, hb) > Math.max(0.75, sideways * 0.25)) return;
-  const at = ha < hb ? from : frame,
-    peak = coords[at]!;
-  const span = length(ankle(peak));
-  if (!span || span < 0.97 * (length(sub(peak[1], peak[0])) + length(sub(peak[2], peak[1])))) return;
-  const prev = (at + n - 1) % n,
-    next = (at + 1) % n;
-  const left = coords[prev],
-    right = coords[next];
-  const pose = states[at].limbs.get(limb)!;
-  // The error to the time-weighted chord distinguishes a target corner from
-  // amplification by the IK solver. Use the actual clock, including the seam.
-  const t = durations[prev] / (durations[prev] + durations[at]);
-  const curveError =
-    left && right && n > 2 ? length(sub(ankle(peak), mix(ankle(left), ankle(right), t))) : undefined;
-  return {
-    at,
-    anklePixels: round(travel),
-    sidewaysPixels: round(sideways),
-    curveError: curveError === undefined ? undefined : round(curveError),
-    softIK:
-      pose.ikExact || pose.locked ? ("pinned" as const) : pose.fk ? ("fk" as const) : (pose.softness ?? 0),
-  };
-}
-
+type Knee = {
+  at: number;
+  anklePixels: number;
+  sidewaysPixels: number;
+  curveError?: number;
+  softIK: "pinned" | "fk" | number;
+};
 type Jump = {
   frame: number;
   from: number;
@@ -60,7 +16,7 @@ type Jump = {
   pixels: number;
   ms: number;
   kind: "step" | "spike" | "reversal" | "extension";
-  knee?: ReturnType<typeof kneePop>;
+  knee?: Knee;
 };
 type Hit = Contact & { frame: number };
 export function spatialReview(p: Project, states: BodyState[], durations: number[]) {
@@ -90,51 +46,15 @@ export function spatialReview(p: Project, states: BodyState[], durations: number
       const pose = s.limbs.get(k);
       return pose ? points(pose) : undefined;
     });
-    for (const j of [1, 2] as const) {
-      const reach = def.upper + (j === 2 ? def.lower : 0);
-      const steps = coords.map((now, i) => {
-        const prev = coords.at(i - 1);
-        if (!prev || !now) return;
-        const delta = sub(sub(now[j], now[0]), sub(prev[j], prev[0]));
-        const pixels = length(delta),
-          ms = durations.at(i - 1)!;
-        return { delta, pixels, ms, speed: pixels / ms };
-      });
-      for (const [frame, step] of steps.entries()) {
-        if (!step) continue;
-        const { delta, pixels, ms, speed } = step;
-        if (pixels < 2.5) continue;
-        const before = steps.at(frame - 1),
-          after = steps[(frame + 1) % n];
-        const knee =
-          j === 1 && def.kind === "leg" ? kneePop(coords, durations, frame, k, states, pixels) : undefined;
-        if (!knee && pixels < reach * 0.4) continue;
-        const neighbors = ((before?.speed ?? speed) + (after?.speed ?? speed)) / 2;
-        const reverses = (other: typeof step | undefined) =>
-          other &&
-          other.pixels >= Math.max(2, reach * 0.33) &&
-          dot(delta, other.delta) < -0.8 * pixels * other.pixels;
-        const kind = knee
-          ? "extension"
-          : pixels >= reach * 0.78
-            ? "step"
-            : n > 2 && speed > neighbors * 2.15 && pixels > 3
-              ? "spike"
-              : n > 2 && (reverses(before) || reverses(after))
-                ? "reversal"
-                : undefined;
-        if (kind)
-          jumps.push({
-            limb: k,
-            from: (frame + n - 1) % n,
-            frame,
-            point: j === 1 ? "joint" : "end",
-            pixels: round(pixels),
-            ms,
-            kind,
-            ...(knee ? { knee } : {}),
-          });
+    const detected: Omit<Jump, "limb">[] = JSON.parse(
+      core.jumps(JSON.stringify(coords), durations, def.upper, def.lower, def.kind === "leg", 2.4),
+    );
+    for (const jump of detected) {
+      if (jump.knee) {
+        const pose = states[jump.knee.at].limbs.get(k)!;
+        jump.knee.softIK = pose.ikExact || pose.locked ? "pinned" : pose.fk ? "fk" : (pose.softness ?? 0);
       }
+      jumps.push({ limb: k, ...jump });
     }
   }
   for (const [frame, state] of states.entries()) {

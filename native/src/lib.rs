@@ -3,6 +3,7 @@ mod analysis;
 mod clip;
 mod composite;
 mod curves;
+mod diagnostics;
 mod encode;
 mod extremities;
 mod frames;

@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import { z } from "zod";
 import type { Animation, Project } from "./model.js";
 import { name } from "./fields.js";
@@ -67,26 +68,6 @@ type Settings = z.infer<typeof springOptions>;
 type Bone = NonNullable<Project["bones"]>[string];
 type Guide = { origin: Point; angle: number; local: number; offset: number };
 
-// Exact solution of x'' + 2*zeta*omega*x' + omega²*x = 0. No substep size
-// depends on frame count, so a held frame cannot make the integrator explode.
-function oscillator(dt: number, omega: number, damping: number) {
-  const decay = omega * damping;
-  const rate = omega * Math.sqrt(Math.abs(1 - damping * damping));
-  const e = Math.exp(-decay * dt);
-  let c = e,
-    s = e * dt;
-  if (damping < 1) {
-    c = e * Math.cos(rate * dt);
-    s = (e * Math.sin(rate * dt)) / rate;
-  } else if (damping > 1) {
-    const slow = Math.exp((rate - decay) * dt),
-      fast = Math.exp(-(rate + decay) * dt);
-    c = (slow + fast) / 2;
-    s = (slow - fast) / (2 * rate);
-  }
-  return { xx: c + decay * s, xv: s, vx: -omega * omega * s, vv: c - decay * s };
-}
-
 function simulate(
   guide: Guide[],
   durations: number[],
@@ -95,63 +76,20 @@ function simulate(
   direction: number,
   o: Settings,
 ) {
-  const omega = 2 * Math.PI * (o.frequencyHz ?? 2.2),
-    damping = o.damping ?? 0.48,
-    max = o.maxSwing ?? 45;
-  const n = guide.length,
-    loop = o.loop ?? true;
-  // Parent translation and rotation have constant velocity between samples.
-  // Changes in velocity give the free end a tangential impulse at each key.
-  const velocities = guide.map((g, i) => {
-    const next = guide[(i + 1) % n],
-      dt = durations[i] / 1000;
-    return {
-      x: (next.origin[0] - g.origin[0]) / dt,
-      y: (next.origin[1] - g.origin[1]) / dt,
-      turn: shortest(next.angle - g.angle) / dt,
-    };
-  });
-  const steps = guide.map((g, i) => {
-    const v = velocities[i],
-      prev = !loop && i === 0 ? { x: 0, y: 0, turn: 0 } : velocities[(i + n - 1) % n];
-    const theta = (direction + g.angle) * rad;
-    const kick =
-      ((v.x - prev.x) * Math.cos(theta) + (v.y - prev.y) * Math.sin(theta)) / (length * rad) -
-      (v.turn - prev.turn);
-    const target = guide[(i + 1) % n].local;
-    const lo = limit ? Math.max(-max, limit[0] - target) : -max;
-    const hi = limit ? Math.min(max, limit[1] - target) : max;
-    return { ...oscillator(durations[i] / 1000, omega, damping), impulse: kick * (o.inertia ?? 1), lo, hi };
-  });
-  const angles = new Array<number>(n);
-  let x = 0,
-    v = 0,
-    stops = 0,
-    residual = 0;
-  // At a loop boundary match both angular position and velocity. Iterate
-  // whole cycles because hard stops make this a nonlinear boundary condition.
-  for (let round = 0; round < 4096; round++) {
-    const x0 = x,
-      v0 = v;
-    stops = 0;
-    for (const [i, s] of steps.entries()) {
-      angles[i] = x;
-      if (!loop && i === n - 1) break;
-      v += s.impulse;
-      const nextX = s.xx * x + s.xv * v;
-      v = s.vx * x + s.vv * v;
-      x = Math.min(s.hi, Math.max(s.lo, nextX));
-      if (x !== nextX) {
-        stops++;
-        if ((nextX - x) * v > 0) v = 0;
-      }
-    }
-    if (!loop) break;
-    residual = Math.max(Math.abs(x - x0), Math.abs(v - v0) / omega);
-    if (residual < 1e-7) break;
-  }
-  if (residual > 0.01) throw Error("Spring loop did not settle. Increase damping or reduce inertia.");
-  return { angles, stops, residual };
+  return core.spring(
+    guide.map((g) => [...g.origin, g.angle, g.local]),
+    durations,
+    [
+      length,
+      direction,
+      o.frequencyHz ?? 2.2,
+      o.damping ?? 0.48,
+      o.maxSwing ?? 45,
+      o.inertia ?? 1,
+      ...(limit ?? [-Infinity, Infinity]),
+    ],
+    o.loop ?? true,
+  );
 }
 
 // Existing lag and drag stay in the shared skeleton. Subtract their effect

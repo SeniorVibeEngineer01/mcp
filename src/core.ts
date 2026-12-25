@@ -6,6 +6,23 @@ type Dot = { x: number; y: number; color: string };
 // Synchronous calls borrow typed arrays only for their duration. Never pass
 // shared buffers, getters, or overlapping source and destination views.
 interface Core {
+  closestPair(data: number[]): [[number, number, number], [number, number, number]];
+  penetration(input: string, upper: boolean): number;
+  contacts(input: string): string;
+  jumps(
+    input: string,
+    durations: number[],
+    upper: number,
+    lower: number,
+    leg: boolean,
+    ratio: number,
+  ): string;
+  spring(
+    guide: number[][],
+    durations: number[],
+    options: number[],
+    repeat: boolean,
+  ): { angles: number[]; stops: number; residual: number };
   particles(
     img: Raster,
     ramp: number[],
