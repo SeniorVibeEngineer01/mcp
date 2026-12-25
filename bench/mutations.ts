@@ -77,7 +77,7 @@ const faults = [
   [
     "ik3",
     "points: [root, best, end]",
-    "points: [root, best, add(end, [1, 0, 0])]",
+    "points: [root, best, [end[0]+1,end[1],end[2]]]",
     "MCP optimized arm",
     "forearm stretched",
   ],

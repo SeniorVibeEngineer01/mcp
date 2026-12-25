@@ -11,8 +11,6 @@ export { soleOffset, tipPixels } from "./feet.js";
 
 import {
   activeCurves,
-  clamp,
-  rad,
   rounded,
   sample,
   skeletonPose,
@@ -50,80 +48,49 @@ export function track(a: Animation, name: string, frame: number) {
   return values?.[frame % values.length] ?? [0, 0];
 }
 
-export function forward(root: Point, [swing, flex, angle = 0]: number[], def: Chain, parent = 0): JointPose {
-  const upper = clamp(swing, def.swing),
-    bend = clamp(flex, def.flex ?? [0, 180]);
-  const a = (parent + upper) * rad,
-    b = a + (def.bend === "right" ? 1 : -1) * bend * rad;
-  const j: Point = [root[0] - def.upper * Math.sin(a), root[1] + def.upper * Math.cos(a)];
-  const end = rounded([j[0] - def.lower * Math.sin(b), j[1] + def.lower * Math.cos(b)]);
+function planar(
+  root: Point,
+  [x, y, angle = 0]: number[],
+  def: Chain,
+  parent: number,
+  exact: boolean,
+  fk: boolean,
+): JointPose {
+  const result = core.planar(
+    [
+      ...root,
+      x,
+      y,
+      def.upper,
+      def.lower,
+      parent,
+      def.bend === "right" ? 1 : -1,
+      exact ? 0 : (def.softness ?? 0),
+      ...(def.swing ?? [-Infinity, Infinity]),
+      ...(def.flex ?? [0, 180]),
+    ],
+    fk,
+    def.humanFacing === "left",
+    !!def.spatial?.conflict,
+    !!def.spatial,
+  );
+  const { joint, end, miss, bend, limited, eased } = result;
   return {
     root,
-    joint: rounded(j),
+    joint,
     end,
     angle,
-    miss: 0,
+    miss,
     ...(def.spatial ? { depth: { ...def.spatial, flex: spatialFlex(def.spatial.tilt, bend) } } : {}),
-    limited: !!def.spatial?.conflict || Math.abs(upper - swing) > 1e-6 || Math.abs(bend - flex) > 1e-6,
-    fk: true,
+    ...(fk || limited ? { limited, fk } : {}),
+    ...(eased ? { requested: [x, y] as Point } : {}),
   };
 }
-
-// Solve in continuous space first, including bend limits. Only then snap to pixel centers.
+export function forward(root: Point, angles: number[], def: Chain, parent = 0): JointPose {
+  return planar(root, angles, def, parent, false, true);
+}
 export function solve(root: Point, target: number[], def: Chain, parent = 0, exact = false): JointPose {
-  const [x, y] = root,
-    [tx, ty, angle = 0] = target;
-  const { upper: u, lower: v } = def;
-  const distance = Math.hypot(tx - x, ty - y);
-  const ax = distance ? (tx - x) / distance : 0,
-    ay = distance ? (ty - y) / distance : 1;
-  const maximum = u + v,
-    minimum = Math.abs(u - v);
-  const hard = Math.min(maximum, Math.max(minimum, distance));
-  const soft = exact ? 0 : Math.min(def.softness ?? 0, maximum - minimum);
-  // Quadratic ease with unit slope at max-soft and zero slope at max+soft.
-  // Only actual reach violations count as misses, not intentional easing.
-  const reach =
-    soft && distance > maximum - soft
-      ? maximum - Math.max(0, maximum + soft - distance) ** 2 / (4 * soft)
-      : hard;
-  // Keep the control even beyond the ease zone. Saving an already fully
-  // extended pose as a target at the reach limit would apply softness twice.
-  const original = soft && distance > maximum - soft ? { requested: [tx, ty] as Point } : {};
-  const along = reach ? (u * u - v * v + reach * reach) / (2 * reach) : 0;
-  const offset = Math.sqrt(Math.max(0, u * u - along * along)) * (def.bend === "right" ? 1 : -1);
-  const jx = ax * along + ay * offset,
-    jy = ay * along - ax * offset,
-    miss = Math.abs(hard - distance);
-  let depth: JointPose["depth"];
-  if (def.swing || def.flex || def.spatial) {
-    // A segment exactly facing the camera can project to one point.
-    // Its planar bend is then arbitrary. Keep the visible segment on target.
-    const flex =
-      u * v > 1e-10
-        ? Math.acos(Math.max(-1, Math.min(1, (reach * reach - u * u - v * v) / (2 * u * v)))) / rad
-        : (def.flex?.[0] ?? 0);
-    const raw =
-      u > 1e-10
-        ? Math.atan2(-jx, jy) / rad - parent
-        : v > 1e-10
-          ? Math.atan2(-ax, ay) / rad - parent - (def.bend === "right" ? flex : -flex)
-          : clamp(0, def.swing);
-    const wrapped = ((((raw + 180) % 360) + 360) % 360) - 180;
-    const swing = wrapped === -180 && def.humanFacing === "left" && def.swing?.[1] === 180 ? 180 : wrapped;
-    const result = forward(root, [swing, flex, angle], def, parent);
-    if (result.limited) return { ...result, fk: false, miss, ...original };
-    depth = result.depth;
-  }
-  return {
-    root,
-    joint: rounded([x + jx, y + jy]),
-    end: rounded([x + ax * reach, y + ay * reach]),
-    angle,
-    miss,
-    ...(depth ? { depth } : {}),
-    ...original,
-  };
+  return planar(root, target, def, parent, exact, false);
 }
 
 export function lockedTarget(a: Animation, k: string, frame: number, def: Limb): Point | undefined {
@@ -175,20 +142,7 @@ export function limbDefinition(def: Limb, control?: ReturnType<typeof articulati
 // Elevate when reaching up and protract only near the outside of the reach.
 // Evaluate in the torso's frame so a lean is not mistaken for a shrug.
 function shoulderRoot(root: Point, goal: number[], angle: number, reach: number, amount: number): Point {
-  const c = Math.cos(angle * rad),
-    s = Math.sin(angle * rad);
-  const dx = (goal[0] - root[0]) / reach,
-    dy = (goal[1] - root[1]) / reach;
-  const side = c * dx + s * dy,
-    up = s * dx - c * dy;
-  const ramp = (v: number) => {
-    const t = Math.min(1, Math.max(0, v));
-    return t * t * (3 - 2 * t);
-  };
-  const max = Math.min(amount, reach / 6);
-  const x = max * Math.sign(side) * ramp((Math.abs(side) - 0.55) / 0.45);
-  const y = -max * ramp((up + 0.1) / 0.85);
-  return rounded([root[0] + c * x - s * y, root[1] + s * x + c * y]);
+  return core.shoulder(...root, goal[0], goal[1], angle, reach, amount);
 }
 
 // An artist may shorten both segments on screen, but the support point of

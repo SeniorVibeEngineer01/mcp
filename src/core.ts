@@ -6,6 +6,42 @@ type Dot = { x: number; y: number; color: string };
 // Synchronous calls borrow typed arrays only for their duration. Never pass
 // shared buffers, getters, or overlapping source and destination views.
 interface Core {
+  planar(
+    values: number[],
+    fk: boolean,
+    left: boolean,
+    conflict: boolean,
+    projected: boolean,
+  ): {
+    joint: [number, number];
+    end: [number, number];
+    miss: number;
+    bend: number;
+    limited: boolean;
+    eased: boolean;
+  };
+  shoulder(
+    x: number,
+    y: number,
+    tx: number,
+    ty: number,
+    angle: number,
+    reach: number,
+    amount: number,
+  ): [number, number];
+  spatial(input: string): {
+    joint: [number, number, number];
+    end: [number, number, number];
+    miss: number;
+    limited: boolean;
+    conflict: boolean;
+    avoided: number[];
+    adjusted: boolean;
+    constrained: boolean;
+    tilt: [number, number];
+    bend: number;
+    projection: [number, number];
+  };
   RotationPlan: new (angles: number[]) => {
     rotate(out: Raster, src: Raster, frame: number, placement: number[], protect: number[]): number;
   };

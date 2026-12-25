@@ -1,5 +1,4 @@
-//! Inverse kinematics for the spatial search. TS supplies the animated socket
-//! and the pole in world space. Only the wrist path changes between trials.
+//! Shared spatial solver for the renderer and motion search.
 use crate::geometry::{pair, Capsule, V};
 use serde::Deserialize;
 use std::f64::consts::PI;
@@ -152,13 +151,28 @@ impl Setup {
 
     pub fn solve(
         &self,
-        mut target: V,
+        target: V,
         path: Option<[V; 2]>,
         nominal: Range,
         radius: f64,
         prior: Option<Pose>,
         obstacles: &[Capsule],
     ) -> Pose {
+        self.evaluate(target, path, nominal, radius, prior, obstacles)
+            .pose
+    }
+
+    fn evaluate(
+        &self,
+        mut target: V,
+        path: Option<[V; 2]>,
+        nominal: Range,
+        radius: f64,
+        prior: Option<Pose>,
+        obstacles: &[Capsule],
+    ) -> Solution {
+        let mut avoided = Vec::new();
+        let mut adjusted = false;
         let root = self.root;
         if let Some([x, y]) = self.lock {
             target.0 = x;
@@ -170,8 +184,12 @@ impl Setup {
             .pole
             .unwrap_or_else(|| V(ray.1, -ray.0, 0.).unit(Y) * self.sign);
         if let Some(path) = path.filter(|_| !exact && radius > 0.) {
-            for &o in obstacles {
-                target = detour(target, path, o, radius, pole, root);
+            for (index, &o) in obstacles.iter().enumerate() {
+                let next = detour(target, path, o, radius, pole, root);
+                if target != next {
+                    avoided.push(index as u32)
+                }
+                target = next;
             }
         }
         let flex = self.depth_limits.flex.unwrap_or([0., 180.]);
@@ -191,6 +209,7 @@ impl Setup {
             let h = |d: f64| (d * d - xy * xy).max(0.).sqrt();
             let amount = dz.abs().max(h(min)).min(h(max));
             if (dz.abs() - amount).abs() > 1e-6 {
+                adjusted = true;
                 target.2 = root.2 + if dz < 0. { -amount } else { amount };
             }
         }
@@ -304,32 +323,112 @@ impl Setup {
         }
         let constrained = violation > 1e-5;
         let mut conflict = false;
+        let (mut a, mut b) = (best - root, end - best);
+        let mut angles = [tilt(a), tilt(b)];
+        let mut bend = shortest(az(b) - az(a));
         if constrained {
-            let (a, b) = (best - root, end - best);
             let (ua, va) = (clamp(tilt(a), limits.upper), clamp(tilt(b), limits.lower));
             let range = self.planar(ua, va);
             conflict = range.is_none();
             let swing = self.parent + clamp(shortest(az(a) - self.parent), self.swing);
-            let bend = shortest(az(b) - az(a));
-            let bend = (if bend == 0. { self.sign } else { bend.signum() })
+            angles = [ua, va];
+            bend = (if bend == 0. { self.sign } else { bend.signum() })
                 * clamp(bend.abs(), range.or(self.flex));
-            best = root + vector(swing, ua, u);
-            end = best + vector(swing + bend, va, v);
+            a = vector(swing, ua, u);
+            b = vector(swing + bend, va, v);
+            best = root + a;
+            end = best + b;
         }
-        Pose {
-            points: [root, best, end],
-            limited: constrained
-                || ((hard - distance).abs() > 1e-6
-                    && distance <= u + v
-                    && distance >= (u - v).abs()),
-            miss: if constrained {
-                (end - target).len()
-            } else {
-                (hard - distance).abs()
+        Solution {
+            avoided,
+            adjusted,
+            constrained,
+            angles,
+            bend,
+            projection: [V(a.0, a.1, 0.).len(), V(b.0, b.1, 0.).len()],
+            pose: Pose {
+                points: [root, best, end],
+                limited: constrained
+                    || ((hard - distance).abs() > 1e-6
+                        && distance <= u + v
+                        && distance >= (u - v).abs()),
+                miss: if constrained {
+                    (end - target).len()
+                } else {
+                    (hard - distance).abs()
+                },
+                conflict,
             },
-            conflict,
         }
     }
+}
+
+struct Solution {
+    pose: Pose,
+    avoided: Vec<u32>,
+    adjusted: bool,
+    constrained: bool,
+    angles: Range,
+    bend: f64,
+    projection: Range,
+}
+#[derive(Deserialize)]
+struct Request {
+    setup: Setup,
+    target: V,
+    path: Option<[V; 2]>,
+    nominal: Range,
+    radius: f64,
+    prior: Option<[V; 3]>,
+    obstacles: Vec<Capsule>,
+}
+#[napi_derive::napi(object)]
+pub struct SpatialSolution {
+    pub joint: Vec<f64>,
+    pub end: Vec<f64>,
+    pub miss: f64,
+    pub limited: bool,
+    pub conflict: bool,
+    pub avoided: Vec<u32>,
+    pub adjusted: bool,
+    pub constrained: bool,
+    pub tilt: Vec<f64>,
+    pub bend: f64,
+    pub projection: Vec<f64>,
+}
+
+#[napi_derive::napi(catch_unwind)]
+pub fn spatial(input: String) -> napi::Result<SpatialSolution> {
+    let req: Request =
+        serde_json::from_str(&input).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let prior = req.prior.map(|points| Pose {
+        points,
+        miss: 0.,
+        limited: false,
+        conflict: false,
+    });
+    let s = req.setup.evaluate(
+        req.target,
+        req.path,
+        req.nominal,
+        req.radius,
+        prior,
+        &req.obstacles,
+    );
+    let vec = |v: V| vec![v.0, v.1, v.2];
+    Ok(SpatialSolution {
+        joint: vec(s.pose.points[1]),
+        end: vec(s.pose.points[2]),
+        miss: s.pose.miss,
+        limited: s.pose.limited,
+        conflict: s.pose.conflict,
+        avoided: s.avoided,
+        adjusted: s.adjusted,
+        constrained: s.constrained,
+        tilt: s.angles.into(),
+        bend: s.bend,
+        projection: s.projection.into(),
+    })
 }
 
 #[cfg(test)]
