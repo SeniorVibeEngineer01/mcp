@@ -56,7 +56,7 @@ struct Gait {
 pub fn gait(input: String) -> Result<String> {
     let o: Options = serde_json::from_str(&input).map_err(|e| Error::from_reason(e.to_string()))?;
     let n = o.frames;
-    if !(6..=60).contains(&n) || n % 2 != 0 || o.legs.len() > 4 {
+    if !(6..=60).contains(&n) || !n.is_multiple_of(2) || o.legs.len() > 4 {
         return Err(Error::from_reason("Invalid gait"));
     }
     let running = o.action == "run";

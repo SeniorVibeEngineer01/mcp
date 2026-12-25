@@ -137,7 +137,7 @@ pub fn deform(
             }
         }
     }
-    for p in pins.chunks_exact(2) {
+    for p in pins.as_chunks::<2>().0 {
         let c = src.get(p[0], p[1]);
         if c != 0 {
             clipped += out.set(fx(p[0]), fy(p[1]), c)
@@ -158,7 +158,12 @@ pub fn smear(mut img: Surface, path: Vec<f64>, palette: Vec<u32>, width: f64) ->
     {
         return Err(Error::from_reason("Invalid smear path"));
     }
-    let controls: Vec<_> = path.chunks_exact(2).map(|p| V(p[0], p[1], 0.)).collect();
+    let controls: Vec<_> = path
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| V(p[0], p[1], 0.))
+        .collect();
     let mut points = controls.clone();
     let mut coverage = vec![0; img.data.len()];
     let distance: f64 = controls.windows(2).map(|p| (p[1] - p[0]).len()).sum();

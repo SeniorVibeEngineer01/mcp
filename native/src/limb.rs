@@ -24,7 +24,7 @@ pub fn draw_limb(
         || chain[..6].iter().any(|v| v.unsigned_abs() > 1 << 22)
         || chain[6..].iter().any(|&v| !(1..=64).contains(&v))
         || colors.len() != 4
-        || dots.len() % 3 != 0
+        || !dots.len().is_multiple_of(3)
         || depths.as_ref().is_some_and(|d| d.len() != img.data.len())
         || z.as_ref().is_some_and(|v| v.len() != 3)
     {
@@ -126,7 +126,7 @@ pub fn draw_limb(
         };
         clipped += img.set(x, y, colors[shade]);
     }
-    for dot in dots.chunks_exact(3) {
+    for dot in dots.as_chunks::<3>().0 {
         let x = chain[4].saturating_add(dot[0]);
         let y = chain[5].saturating_add(dot[1]);
         clipped += img.set(x, y, dot[2] as u32);

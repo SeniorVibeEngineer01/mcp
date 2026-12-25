@@ -56,11 +56,10 @@ fn interior(d: &[u32], w: usize, i: usize) -> Option<Kind> {
     }
     let (mut b, mut n) = (0, 0);
     for j in [i - w, i, i + w] {
-        for k in j - 1..=j + 1 {
-            if k == i {
+        for (offset, &v) in d[j - 1..=j + 1].iter().enumerate() {
+            if j - 1 + offset == i {
                 continue;
             }
-            let v = d[k];
             if v == 0 || v == c {
                 return None;
             }

@@ -60,7 +60,7 @@ impl Pen {
                 }
             }
             hits.sort_unstable_by(f64::total_cmp);
-            for pair in hits.chunks_exact(2) {
+            for pair in hits.as_chunks::<2>().0 {
                 for x in pair[0].ceil() as i32..=pair[1].floor() as i32 {
                     self.set(x, y, c)
                 }
@@ -180,7 +180,9 @@ impl Pen {
                     return Err(invalid());
                 }
                 let pts: Vec<_> = nums
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|p| (p[0] + ox, p[1] + oy))
                     .collect();
                 match op {

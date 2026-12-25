@@ -31,7 +31,7 @@ fn rows(img: &Surface, quick: bool) -> Vec<u8> {
     let mut row = vec![0; stride];
     let mut candidates = vec![0; stride * 4];
     for pixels in img.data.chunks_exact(img.w as usize) {
-        for (c, b) in pixels.iter().zip(row.chunks_exact_mut(4)) {
+        for (c, b) in pixels.iter().zip(row.as_chunks_mut::<4>().0) {
             b.copy_from_slice(&c.to_le_bytes());
         }
         if quick {

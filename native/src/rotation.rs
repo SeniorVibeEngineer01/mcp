@@ -175,7 +175,7 @@ impl RotationPlan {
         }
         // Swap displaced ink into the freed slot. Earlier pins take priority.
         let mut pinned = vec![false; n];
-        for p in protect.chunks_exact(2) {
+        for p in protect.as_chunks::<2>().0 {
             let (x, y) = (p[0], p[1]);
             let Some(i) = src.index(x, y) else { continue };
             if src.data[i] == 0 {
