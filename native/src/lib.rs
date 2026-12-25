@@ -3,6 +3,7 @@ pub mod analysis;
 mod clip;
 pub mod composite;
 pub mod curves;
+pub mod depth;
 pub mod diagnostics;
 pub mod encode;
 pub mod extremities;

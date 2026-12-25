@@ -84,6 +84,28 @@ interface Core {
     save(key: string, img: Raster, clipped: number, sources: string[]): void;
     load(key: string, img: Raster): { clipped: number; sources: string[] } | null;
   };
+  projectChain(
+    values: number[],
+    fk: boolean,
+    left: boolean,
+    exact: boolean,
+    upper: number,
+    lower: number,
+    spatial?: number[],
+  ): {
+    pose: ReturnType<Core["planar"]>;
+    projection?: { upper: number; lower: number; adjusted?: boolean };
+    depth?: import("./depth.js").DepthState & { flex: number };
+  };
+  spatialFlex(u: number, v: number, angle: number): number;
+  planarRange(
+    u: number,
+    v: number,
+    lo: number,
+    hi: number,
+    min: number,
+    max: number,
+  ): [number, number] | null;
   planar(
     values: number[],
     fk: boolean,

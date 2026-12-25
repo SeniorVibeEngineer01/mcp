@@ -4,7 +4,7 @@ import { Raster, rgba, type Palette } from "./pixels.js";
 import { travel } from "./timing.js";
 import { footPixels, rolledFoot, soleOffset, tipPixels, type FootPose } from "./feet.js";
 import { articulationAt, handPixels, handPose } from "./hands.js";
-import { limbDepth, solveDepth, spatialFlex, type DepthState } from "./depth.js";
+import { limbDepth, spatialFlex, type DepthState, type Depths } from "./depth.js";
 import { bodyVolumes, segments, type BodyState } from "./collision.js";
 import { solve3, target3, type SpatialPose } from "./ik3.js";
 export { soleOffset, tipPixels } from "./feet.js";
@@ -48,42 +48,64 @@ export function track(a: Animation, name: string, frame: number) {
   return values?.[frame % values.length] ?? [0, 0];
 }
 
-function planar(
+export function planar(
   root: Point,
   [x, y, angle = 0]: number[],
   def: Chain,
   parent: number,
   exact: boolean,
   fk: boolean,
+  constraint?: { def: Limb; local?: Depths; origin: number; spatial: boolean },
 ): JointPose {
-  const result = core.planar(
-    [
-      ...root,
-      x,
-      y,
-      def.upper,
-      def.lower,
-      parent,
-      def.bend === "right" ? 1 : -1,
-      exact ? 0 : (def.softness ?? 0),
-      ...(def.swing ?? [-Infinity, Infinity]),
-      ...(def.flex ?? [0, 180]),
-    ],
-    fk,
-    def.humanFacing === "left",
-    !!def.spatial?.conflict,
-    !!def.spatial,
-  );
-  const { joint, end, miss, bend, limited, eased } = result;
+  const values = [
+    ...root,
+    x,
+    y,
+    def.upper,
+    def.lower,
+    parent,
+    def.bend === "right" ? 1 : -1,
+    exact ? 0 : (def.softness ?? 0),
+    ...(def.swing ?? [-Infinity, Infinity]),
+    ...(def.flex ?? [0, 180]),
+  ];
+  const left = def.humanFacing === "left";
+  const limits = constraint?.def.depthLimits;
+  const result = constraint
+    ? core.projectChain(
+        values,
+        fk,
+        left,
+        exact,
+        constraint.def.upper,
+        constraint.def.lower,
+        constraint.spatial
+          ? [
+              ...(constraint.local ?? [0, 0, 0]),
+              constraint.origin,
+              ...(limits?.upper ?? [-90, 90]),
+              ...(limits?.lower ?? [-90, 90]),
+              ...(limits?.flex ?? [-Infinity, Infinity]),
+            ]
+          : undefined,
+      )
+    : undefined;
+  const { joint, end, miss, bend, limited, eased } =
+    result?.pose ?? core.planar(values, fk, left, !!def.spatial?.conflict, !!def.spatial);
   return {
     root,
     joint,
     end,
     angle,
     miss,
-    ...(def.spatial ? { depth: { ...def.spatial, flex: spatialFlex(def.spatial.tilt, bend) } } : {}),
+    ...(result?.depth
+      ? { depth: result.depth }
+      : def.spatial
+        ? { depth: { ...def.spatial, flex: spatialFlex(def.spatial.tilt, bend) } }
+        : {}),
     ...(fk || limited ? { limited, fk } : {}),
     ...(eased ? { requested: [x, y] as Point } : {}),
+    ...(result?.projection ? { projection: result.projection } : {}),
   };
 }
 export function forward(root: Point, angles: number[], def: Chain, parent = 0): JointPose {
@@ -145,39 +167,6 @@ function shoulderRoot(root: Point, goal: number[], angle: number, reach: number,
   return core.shoulder(...root, goal[0], goal[1], angle, reach, amount);
 }
 
-// An artist may shorten both segments on screen, but the support point of
-// a planted shoe or a grip takes priority. Restore only the missing reach.
-function protectTarget(
-  root: Point,
-  goal: number[],
-  def: Limb,
-  projected: Chain,
-  parent: number,
-  current: JointPose,
-) {
-  let { upper, lower } = projected;
-  if (current.miss > 1e-6) {
-    const d = Math.hypot(goal[0] - root[0], goal[1] - root[1]);
-    if (d > upper + lower) {
-      const t = Math.min(1, (d - upper - lower) / (def.upper - upper + (def.lower - lower)));
-      upper += (def.upper - upper) * t;
-      lower += (def.lower - lower) * t;
-    } else if (upper > lower) lower = Math.min(def.lower, upper - d);
-    else upper = Math.min(def.upper, lower - d);
-  }
-  let pose = solve(root, goal, { ...def, upper, lower }, parent, true);
-  if (pose.limited) {
-    const full = solve(root, goal, def, parent, true);
-    if (!full.limited && full.miss <= 1e-6) {
-      pose = full;
-      upper = def.upper;
-      lower = def.lower;
-    }
-  }
-  pose.projection = { upper, lower, adjusted: upper !== projected.upper || lower !== projected.lower };
-  return pose;
-}
-
 function resolveJoints(
   p: Project,
   animation: string,
@@ -235,10 +224,18 @@ function resolveJoints(
         lower = def.lower * (control?.lower ?? 1);
       const chain = upper !== def.upper || lower !== def.lower ? { ...def, upper, lower } : def;
       const spatial = local !== undefined || t.z !== undefined || !!def.depthLimits;
-      const project = (exact: boolean, run: (chain: Chain) => JointPose) =>
-        spatial
-          ? solveDepth(def, local ?? [0, 0, 0], rz - (local?.[0] ?? 0), [upper, lower], exact, run)
-          : run(chain);
+      const project = (goal: number[], exact: boolean, forward: boolean) =>
+        planar(
+          root,
+          goal,
+          chain,
+          t.angle,
+          exact,
+          forward,
+          spatial || (exact && chain !== def)
+            ? { def, local, origin: rz - (local?.[0] ?? 0), spatial }
+            : undefined,
+        );
       const fk = a.keys?.fk?.[key],
         ik = a.keys?.ik?.[key],
         targets = a.targets?.[key];
@@ -289,7 +286,7 @@ function resolveJoints(
           true,
           activeCurves(a)?.fk?.[key],
         );
-        joint = project(false, (projected) => forward(root, angles, projected, t.angle));
+        joint = project(angles, false, true);
       } else {
         const rest = p.animations.base.targets?.[key]?.[0];
         const target = ik
@@ -301,9 +298,7 @@ function resolveJoints(
         if (control?.shoulder && !lock && def.kind === "arm")
           root = shoulderRoot(socketRoot, goal, t.angle, def.upper + def.lower, control.shoulder);
         const exact = pinned(goal[1]);
-        joint = project(exact, (projected) => solve(root, goal, projected, t.angle, exact));
-        if (!spatial && exact && chain !== def && (joint.miss > 1e-6 || joint.limited))
-          joint = protectTarget(root, goal, def, chain, t.angle, joint);
+        joint = project(goal, exact, false);
         if (exact) joint.ikExact = true;
         if (lock) joint.locked = lock;
       }

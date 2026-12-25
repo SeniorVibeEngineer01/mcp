@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { animate, newProject, projectSchema, validate, type Project, type Keys } from "../src/model.js";
-import { forward, joints } from "../src/limbs.js";
-import { solveDepth } from "../src/depth.js";
+import { planar as projectChain, joints } from "../src/limbs.js";
 import { sceneAnalysis } from "../src/scene.js";
 import { motion } from "../src/motion.js";
 import { Renderer } from "../src/render.js";
@@ -361,9 +360,12 @@ test("Depth projection preserves length and spatial angles through both directio
   for (let u = -10; u <= 10; u++)
     for (let v = -10; v <= 10; v++)
       for (const turn of [0, 30, 75, 90, 120, 165, 180]) {
-        const pose = solveDepth(def, [0, u, u + v], 3, [10, 10], false, (chain) =>
-          forward([10, 10], [-45, turn], chain),
-        );
+        const pose = projectChain([10, 10], [-45, turn], { ...def, upper: 10, lower: 10 }, 0, false, true, {
+          def,
+          local: [0, u, u + v],
+          origin: 3,
+          spatial: true,
+        });
         const { upper, lower } = pose.projection!,
           { z, flex } = pose.depth!;
         close(Math.hypot(upper, z[1] - z[0]), 10);

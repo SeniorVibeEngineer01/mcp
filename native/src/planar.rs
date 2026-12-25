@@ -21,11 +21,20 @@ pub fn planar(
     conflict: bool,
     projected: bool,
 ) -> Result<PlanarPose> {
-    let &[x, y, tx, ty, u, v, parent, sign, softness, lo, hi, min_flex, max_flex] =
-        values.as_slice()
-    else {
-        return Err(Error::from_reason("Invalid planar pose"));
-    };
+    let args = values
+        .try_into()
+        .map_err(|_| Error::from_reason("Invalid planar pose"))?;
+    Ok(evaluate(args, fk, left, conflict, projected))
+}
+
+pub(crate) fn evaluate(
+    values: [f64; 13],
+    fk: bool,
+    left: bool,
+    conflict: bool,
+    projected: bool,
+) -> PlanarPose {
+    let [x, y, tx, ty, u, v, parent, sign, softness, lo, hi, min_flex, max_flex] = values;
     let swing = |a: f64| a.max(lo).min(hi);
     let forward = |asked: f64, flex: f64, miss: f64, eased: bool| {
         let upper = swing(asked);
@@ -44,7 +53,7 @@ pub fn planar(
         }
     };
     if fk {
-        return Ok(forward(tx, ty, 0., false));
+        return forward(tx, ty, 0., false);
     }
     let distance = V(tx - x, ty - y, 0.).len();
     let (ax, ay) = if distance > 0. {
@@ -94,18 +103,18 @@ pub fn planar(
         };
         let result = forward(s, flex, miss, eased);
         if result.limited {
-            return Ok(result);
+            return result;
         }
         bend = result.bend;
     }
-    Ok(PlanarPose {
+    PlanarPose {
         joint: vec![round(x + jx), round(y + jy)],
         end: vec![round(x + ax * reach), round(y + ay * reach)],
         miss,
         bend,
         limited: false,
         eased,
-    })
+    }
 }
 
 #[napi]
