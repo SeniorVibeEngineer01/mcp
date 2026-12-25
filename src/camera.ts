@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import { z } from "zod";
 import type { Animation, Project } from "./model.js";
 import type { Point } from "./bones.js";
@@ -137,25 +138,20 @@ export function cameraBlit(
   depth?: { src: Float64Array; out: Float64Array },
 ) {
   const [dx, dy] = screenPoint(view, [x, y]);
-  const z = view.zoom;
-  const tileX = tile === "x" || tile === "both",
-    tileY = tile === "y" || tile === "both";
-  const left = tileX ? 0 : Math.max(0, dx),
-    right = tileX ? out.w : Math.min(out.w, dx + src.w * z);
-  const top = tileY ? 0 : Math.max(0, dy),
-    bottom = tileY ? out.h : Math.min(out.h, dy + src.h * z);
-  for (let j = top; j < bottom; j++) {
-    const row = Math.floor((j - dy) / z);
-    const v = (tileY ? ((row % src.h) + src.h) % src.h : row) * src.w;
-    for (let i = left; i < right; i++) {
-      const col = Math.floor((i - dx) / z);
-      const u = tileX ? ((col % src.w) + src.w) % src.w : col;
-      const k = v + (flip ? src.w - 1 - u : u);
-      if (!src.data[k]) continue;
-      out.set(i, j, src.data[k]);
-      if (depth) depth.out[j * out.w + i] = depth.src[k];
-    }
-  }
+  core.cameraBlit(
+    out,
+    src,
+    {
+      dx,
+      dy,
+      zoom: view.zoom,
+      flip,
+      tileX: tile === "x" || tile === "both",
+      tileY: tile === "y" || tile === "both",
+    },
+    depth?.src,
+    depth?.out,
+  );
   out.clipped += src.clipped;
 }
 

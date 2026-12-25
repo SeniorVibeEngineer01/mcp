@@ -4,6 +4,42 @@ import type { Raster } from "./pixels.js";
 // Synchronous calls borrow typed arrays only for their duration. Never pass
 // shared buffers, getters, or overlapping source and destination views.
 interface Core {
+  previewCell(
+    out: Raster,
+    img: Raster,
+    cell: {
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      dx: number;
+      dy: number;
+      scale: number;
+      border: number;
+    },
+    prev?: Raster,
+    next?: Raster,
+  ): void;
+  cameraBlit(
+    out: Raster,
+    src: Raster,
+    view: { dx: number; dy: number; flip: boolean; zoom: number; tileX: boolean; tileY: boolean },
+    srcDepth?: Float64Array,
+    depth?: Float64Array,
+  ): void;
+  depthColor(z: number): number;
+  depthBlit(
+    out: Raster,
+    src: Raster,
+    z: Float64Array,
+    base: number,
+    diagnostic: boolean,
+    values?: Float64Array,
+    labels?: Raster,
+  ): void;
+  projectPlane(out: Raster, src: Raster, z: Float64Array, transform: number[]): number;
+  png(img: Raster, preview: boolean): Buffer;
+  gif(frames: { image: Raster; delay: number; dispose: number }[]): Buffer;
   pixelAbi(): number;
   motionAbi(): number;
   searchMotion(input: string): string;

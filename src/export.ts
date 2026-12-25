@@ -1,7 +1,6 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PNG } from "pngjs";
-import gif from "gifenc";
+import { core } from "./core.js";
 import { Raster, rgba, type Rect } from "./pixels.js";
 import { clip, name, type Project } from "./model.js";
 import { Renderer } from "./render.js";
@@ -9,35 +8,11 @@ import { directory, type Store } from "./store.js";
 import { player } from "./player.js";
 
 export function png(img: Raster, mode: "export" | "preview" = "export") {
-  const data = Buffer.alloc(img.data.length * 4);
-  for (let i = 0; i < img.data.length; i++) data.writeUInt32LE(img.data[i], i * 4);
-  // Enlarged pixels repeat across rows. Avoid trying five filters per row
-  // on transient previews. Leave existing on-disk export bytes unchanged.
-  return PNG.sync.write(
-    { width: img.w, height: img.h, data } as PNG,
-    mode === "preview" ? { filterType: 0, deflateLevel: 6, deflateStrategy: 0 } : undefined,
-  );
+  return core.png(img, mode === "preview");
 }
 
 function gifBytes(frames: Raster[], durations: number[]) {
-  const encoder = gif.GIFEncoder();
-  const colors = new Map<number, number>([[0, 0]]);
-  for (const f of frames) for (const c of f.data) if (!colors.has(c)) colors.set(c, colors.size);
-  if (colors.size > 256) throw Error("GIF supports 255 opaque colors. Reduce the scene palette.");
-  const palette = Array.from(colors.keys(), (c) => [c & 255, (c >>> 8) & 255, (c >>> 16) & 255]);
-  if (palette.length === 1) palette.push([0, 0, 0]);
-  frames.forEach((f, i) => {
-    const data = Uint8Array.from(f.data, (c) => colors.get(c)!);
-    encoder.writeFrame(data, f.w, f.h, {
-      palette: i === 0 ? palette : undefined,
-      delay: durations[i],
-      transparent: true,
-      transparentIndex: 0,
-      dispose: 2,
-    });
-  });
-  encoder.finish();
-  return encoder.bytes();
+  return core.gif(frames.map((image, i) => ({ image, delay: durations[i], dispose: 2 })));
 }
 
 export function preview(
@@ -67,8 +42,6 @@ export function preview(
     (h * scale + gap) * rows - gap + 2 * border,
   );
   out.data.fill(rgba("181b25"));
-  const checker = [rgba("494e60"), rgba("404556")];
-  const ghosts = [rgba("c05977"), rgba("49aab3")];
   indices.forEach((index, k) => {
     const image = renderer.frame(p, key, index, options.layer);
     if (options.skeleton) renderer.overlay(image, p, key, index);
@@ -76,23 +49,13 @@ export function preview(
     const next = options.onion && renderer.frame(p, key, (index + 1) % total, options.layer);
     const dx = (k % cols) * (w * scale + gap) + border,
       dy = Math.floor(k / cols) * (h * scale + gap) + border;
-    if (options.highlight?.includes(index)) {
-      const marker = rgba("ffc061");
-      for (let y = dy - border; y < dy + h * scale + border; y++)
-        out.data.fill(marker, y * out.w + dx - border, y * out.w + dx + w * scale + border);
-    }
-    for (let j = 0; j < h; j++)
-      for (let i = 0; i < w; i++) {
-        const col =
-          image.get(x + i, y + j) ||
-          (prev && prev.get(x + i, y + j) && ghosts[0]) ||
-          (next && next.get(x + i, y + j) && ghosts[1]) ||
-          checker[((i >> 2) + (j >> 2)) % 2];
-        for (let sy = 0; sy < scale; sy++) {
-          const start = (dy + j * scale + sy) * out.w + dx + i * scale;
-          out.data.fill(col, start, start + scale);
-        }
-      }
+    core.previewCell(
+      out,
+      image,
+      { x, y, w, h, dx, dy, scale, border: options.highlight?.includes(index) ? border : 0 },
+      prev || undefined,
+      next || undefined,
+    );
   });
   return { image: png(out, "preview"), scale, cols };
 }

@@ -1,5 +1,7 @@
 use napi_derive::napi;
 mod clip;
+mod composite;
+mod encode;
 mod geometry;
 mod ik;
 mod paint;

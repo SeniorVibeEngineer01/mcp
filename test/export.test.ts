@@ -10,6 +10,28 @@ import { animate, newProject } from "../src/model.js";
 import { Renderer } from "../src/render.js";
 import { exportClip, preview, png } from "../src/export.js";
 import { Raster } from "../src/pixels.js";
+import { core } from "../src/core.js";
+
+test("GIF survives LZW resets at the palette limit, including a transparent final frame", () => {
+  const image = new Raster(256, 128);
+  let state = 17;
+  for (let i = 0; i < image.data.length; i++) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const r = state >>> 24;
+    image.data[i] = r ? 0xff000000 | r : 0;
+  }
+  const blank = new Raster(256, 128);
+  const frames = [image, blank].map((image, i) => ({ image, delay: i ? 130 : 70, dispose: 2 }));
+  const gif = new GifReader(core.gif(frames));
+  for (const [i, f] of frames.entries()) {
+    const actual = Buffer.alloc(f.image.data.byteLength);
+    gif.decodeAndBlitFrameRGBA(i, actual);
+    for (let k = 0; k < f.image.data.length; k++) assert.equal(actual.readUInt32LE(4 * k), f.image.data[k]);
+    assert.equal(gif.frameInfo(i).delay * 10, f.delay);
+  }
+  blank.set(0, 0, 0xff00ff00);
+  assert.throws(() => core.gif(frames), /255 opaque/);
+});
 
 test("Fast preview PNGs preserve every RGBA pixel and leave export encoding unchanged", () => {
   const image = new Raster(80, 60);

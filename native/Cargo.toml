@@ -13,6 +13,7 @@ napi-derive = "3"
 rayon = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+zlib-rs = "0.6.9"
 
 [build-dependencies]
 napi-build = "2"
