@@ -563,3 +563,53 @@ Nach der Änderung am Zurücksetzen der Dämpfung erhielt Sol denselben Auftrag 
 Zum Vergleich benötigte `guard-limbs` 95 Aufrufe, 484,7 s und 16.593 Ausgabetokens. Damals war die hintere Hand in sechs beziehungsweise drei Bildern verdeckt. `rust-bones` brauchte 44 Aufrufe, 213,1 s und 8.126 Ausgabetokens. Beim Winken sank die Zahl allgemeiner Gelenkwarnungen von fünf auf null. Die Figuren wurden neu gezeichnet. Die Unterschiede lassen sich keiner einzelnen Änderung zuschreiben.
 
 In Chromium stimmten alle 131 Bilder der zwölf HTML-Exporte mit den PNG-Dateien überein. Alle Skelettansichten ließen sich einschalten. Die Fehlersimulation erkannte 20 von 20 eingebauten Fehlern, darunter eine zu unempfindliche Knieprüfung und das Ignorieren der Bildzeiten bei der Kurvenmessung.
+
+## Pixel-Art-Kern in Rust am 25. Dezember 2026
+
+### Messung über den MCP-Server
+
+Verglichen wurde der Stand `35a7711` mit dem Rust-Kern unter Windows und Node.js 21.6.2. Pro Runde liefen über stdio jeweils `preview`, `analyze`, `review` und `export` auf denselben drei Projektkopien. Die zwölf Aufrufe umfassten neun Clips mit 240 Bildern, darunter eine Maschine mit Skelett und ein Projekt mit verknüpften Zeichnungen. Es wurde immer dasselbe Projekt nacheinander geprüft und exportiert. Darin ist der Gewinn durch den neuen Cache enthalten.
+
+Die Reihenfolge war jeweils alt, neu, neu, alt. Jeder Prozess lief eine Aufwärmrunde und drei Messrunden. Die Tabelle zeigt den Median aus sechs Runden pro Version. Die Laufzeit umfasst die Verarbeitung im Server. Die CPU-Zeit wurde pro Prozess erfasst. Der Speicherwert ist der höchste nach einem Aufruf gemessene residente Speicher je Runde.
+
+| Reihe | Laufzeit alt → neu | CPU-Zeit alt → neu | Speicher alt → neu |
+|---|---:|---:|---:|
+| Vor der sofortigen Cache-Freigabe | 7,36 → 1,60 s | 8,13 → 1,72 s | 130 → 164 MiB |
+| Mit sofortiger Freigabe, paralleler C++-Build | 9,61 → 3,30 s | 9,42 → 2,60 s | 150 → 141 MiB |
+| Endstand ohne parallelen C++-Build | 6,18 → 1,60 s | 6,86 → 1,84 s | 134 → 145 MiB |
+
+Der parallele Build beeinflusste vor allem die Laufzeit. Unter dieser Last dauerten einzelne Runden zwischen 6,00 und 25,62 s mit dem alten Server sowie zwischen 1,97 und 6,89 s mit dem neuen. Aus diesen Messungen lässt sich keine allgemeine Speicherersparnis ableiten.
+
+In der letzten Reihe brauchten die zwölf Aufrufe rund 73 % weniger CPU-Zeit. Die Serverlaufzeit sank um 74 %. Der größte relative Gewinn entfiel auf `review` nach `analyze` mit 166 statt 1.705 ms für die drei Projekte zusammen. Der Export brauchte 646 statt 2.652 ms. Diese Werte betreffen den gemessenen Ablauf. Ein Projektwechsel, eine Änderung oder eine neue Sitzung erfordert neue Berechnungen.
+
+Bei zwölf Runden im selben Prozess lagen die Medianwerte der Speicherstichproben mit dem ersten Bildcache bei 165 MiB, bei deaktiviertem Bildcache bei 151 MiB und mit sofortiger Freigabe veralteter Bilder bei 145 MiB. Die Reihen liefen unter unterschiedlicher Systemlast. Die erste Runde diente jeweils zum Aufwärmen.
+
+### Prüfung der Ausgabe
+
+Die 256 Tests von `npm test` und die 14 Rust-Tests bestanden. Bei `npm run test:mutations` bestand die unveränderte Kontrolle. Die Tests erkannten alle 20 gezielt eingebauten Fehler. Die Tests verändern dafür temporäre Kopien der kompilierten Anbindung. Der kompilierte Rust-Code bleibt dabei unverändert. Clippy mit `-D warnings`, rustfmt und Prettier bestanden.
+
+Bei 33 Projektständen mit 86 Clips, 1.253 Bildern und 663 Skelettbildern prüfte der Vergleich mit `35a7711` Rohpixel, Bildzeiten, Skelettansichten, Beschnitt und die vollständigen Analyseberichte. Es gab keine Unterschiede. Die PNG-Einzelbilder und -Bögen, GIFs, HTML-Dateien und JSON-Metadaten aus dem Leistungstest waren bytegleich. Die Vorschau-PNGs waren anders komprimiert und nach dem Dekodieren pixelgleich.
+
+Die Endstände aus den Sol-Läufen wurden über `pixelart.preview`, `analyze` und `review` erneut geprüft, bei Figuren einschließlich der Skelettansicht. Die unten beschriebenen Verdeckungen und Sprungwarnungen treten auch mit der bisherigen Engine auf.
+
+### Eigenständige Aufträge
+
+Die Codex-CLI lief mit `gpt-6.2-sol` auf `medium` und verfügbarer `AGENTS.md`. Sol erhielt keine Hilfen. Jede Reihe begann mit leerem Speicher, Folgeaufgaben derselben Reihe nutzten die bereits erstellten Figuren. Für den technischen Boxauftrag bekam Sol wie zuvor eine eigene Kopie aus `boxvergleich`. Die Aufrufe zählen alle Werkzeugereignisse der CLI. Die Eingabe enthält die Cache-Tokens. Die Serverzeit ist die Summe der protokollierten Aufrufe.
+
+| Lauf | Dauer | Server | Aufrufe | Fehler | Eingabe | Im Cache | Ausgabe |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `kern-limbs-2512` | 518,5 s | 6,04 s | 106 | 2 | 2.482.767 | 2.330.274 | 20.586 |
+| `kern-bones-2512` | 235,0 s | 2,00 s | 43 | 2 | 1.198.831 | 1.124.080 | 9.282 |
+| `kern-final-bones-2512` | 231,8 s | 2,80 s | 71 | 0 | 1.265.492 | 1.204.544 | 9.101 |
+| `kern-effects-2512`, freie Werkzeugwahl | 163,5 s | 2,68 s | 15 | 0 | 506.660 | 475.387 | 7.060 |
+| `kern-effects-auto-2512`, Automatik vorgegeben | 129,9 s | 2,22 s | 14 | 0 | 417.211 | 388.788 | 5.445 |
+| `kern-polish-2512`, Boxerin | 88,8 s | 9,60 s | 21 | 0 | 543.916 | 509.175 | 2.409 |
+| `kern-polish-repeat-2512`, Wiederholung | 87,8 s | 5,23 s | 32 | 2 | 570.304 | 531.135 | 3.030 |
+
+Der Gliedmaßentest, der erste Skeletttest und beide Effekttests liefen während der Umstellung. Nach dem Wechsel von Skelett und Gangberechnung entstand in einem neuen Durchlauf eine zweite Pilotin mit Späher. Der technische Boxauftrag lief zuletzt. Sol wählte jeweils die Korrekturen und erstellte die Exporte selbst.
+
+- Bei `knee-limbs` hatten 97 Aufrufe 444,3 s und 17.456 Ausgabetokens gebraucht, davon 12,92 s Serverzeit. Diesmal war der Server schneller, die gesamte Sitzung dauerte länger. Der hintere Arm der neuen Läuferin ist in fünf Gehbildern und drei Sprintbildern verdeckt. Sprint und Sprung haben sechs bzw. vier räumliche Sprungwarnungen. Beim Luchs gibt es diesmal keine.
+- `knee-bones` hatte 54 Aufrufe, 206,8 s und 8.007 Ausgabetokens benötigt. In beiden neuen Winkbewegungen bleibt die Brille sichtbar. Beim Gehen der zweiten Pilotin meldet die Analyse zwei abrupte Sichtbarkeitswechsel am hinteren Arm. Die unabhängig gezeichneten Figuren erlauben keinen direkten Leistungsvergleich.
+- Beide Waldsee-Szenen haben 50 Bilder in fünf Sekunden. Der Spritzer liegt bei 2,90 bzw. 2,80 s, die Spitzenpegel bei −1,3 bzw. −4,8 dBFS. `sfx.review` und WAV-Messwerte belegen das Timing und den Pegel. Eine Hörprobe fand nicht statt.
+- Der Boxauftrag **verfehlte die Grenze von weniger als 15 Aufrufen**. Der frühere Erstversuch hatte 12 Aufrufe gebraucht. Diesmal verwendete Sol `optimize_motion` fünfmal, davon drei Rust-Suchen. Sechs Bilder änderten sich. Zeichnungen, vier geschützte Posen, zwölf Bildzeiten und 860 ms Gesamtdauer blieben erhalten. Die Endfassung bestand die Prüfungen auf Kollisionen, Gelenksprünge, Bodenkontakt und Verdeckungswechsel.
+- Die unabhängige Wiederholung mit unverändertem Auftrag und frischer Ausgangskopie verfehlte die Grenze ebenfalls. Bei `analyze` und `preview` fehlte anfangs der Clipname. Sol korrigierte die Aufrufe, bearbeitete die Bewegung über `animate` und nutzte zwei Rust-Suchen. Alle Qualitätskriterien der Boxaufgabe bestanden erneut. Beide Versuche bleiben als fehlgeschlagene Effizienztests erfasst.
