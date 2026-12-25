@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import { z } from "zod";
 import { count, duration, type Project } from "./model.js";
 
@@ -18,30 +19,19 @@ type Request = { durationMs: number; frames?: number; fps?: number; advanceX?: n
 
 // Round cumulative times, so a long clip never accumulates per-frame rounding errors.
 export function planTiming(canvas: Canvas, request: Request) {
-  const ticks = Math.round(request.durationMs / 10);
-  const durationMs = ticks * 10;
-  const stride = request.gait ? 2 : 1;
-  const minFrames = Math.ceil(Math.max(request.gait ? 6 : 1, ticks / 500) / stride) * stride;
-  const maxFrames =
-    Math.floor(
-      Math.min(request.gait ? 60 : 180, 18_000_000 / (canvas.width * canvas.height), ticks / 2) / stride,
-    ) * stride;
-  if (minFrames > maxFrames)
-    throw Error("Duration outside frame or pixel budget. Change duration or canvas size.");
-  if (request.frames !== undefined && request.fps !== undefined) throw Error("Choose frames or fps");
-  const preferred = request.frames ?? (durationMs * (request.fps ?? 12)) / 1000;
-  const frames = Math.max(minFrames, Math.min(maxFrames, Math.round(preferred / stride) * stride));
-  const tick = (i: number) => Math.round((i * ticks) / frames);
-  const durations = Array.from({ length: frames }, (_, i) => (tick(i + 1) - tick(i)) * 10);
+  const plan = core.planTiming(
+    canvas.width,
+    canvas.height,
+    request.durationMs,
+    !!request.gait,
+    request.frames,
+    request.fps,
+  );
+  const { frames, durations } = plan;
   const dx = request.advanceX;
   return {
-    frames,
-    durationMs,
-    fps: (frames * 1000) / durationMs,
-    minFrames,
-    maxFrames,
+    ...plan,
     ...(durations.every((n) => n === durations[0]) ? { ms: durations[0] } : {}),
-    durations,
     ...(dx === undefined
       ? {}
       : {
@@ -53,10 +43,7 @@ export function planTiming(canvas: Canvas, request: Request) {
 }
 
 // Pixel positions are integral even at fractional speed. Repeat the same steps every cycle.
-export function travel(speed: number, from: number, to: number, n: number) {
-  const pos = (i: number) => Math.floor(i / n) * Math.round(n * speed) + Math.round((i % n) * speed);
-  return pos(to) - pos(from);
-}
+export const travel = core.travel;
 
 export function times(
   input: { durations?: number[]; frames?: number; ms?: number; durationMs?: number; fps?: number },

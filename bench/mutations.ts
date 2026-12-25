@@ -61,8 +61,8 @@ const faults = [
   ],
   [
     "timing",
-    "Math.round((i * ticks) / frames)",
-    "Math.floor((i * ticks) / frames)",
+    "...plan,",
+    "...plan, durations: [...plan.durations].sort((a,b)=>a-b)",
     "A timing plan",
     "prefix ",
   ],

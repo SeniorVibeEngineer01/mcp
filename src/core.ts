@@ -6,6 +6,31 @@ type Dot = { x: number; y: number; color: string };
 // Synchronous calls borrow typed arrays only for their duration. Never pass
 // shared buffers, getters, or overlapping source and destination views.
 interface Core {
+  planTiming(
+    width: number,
+    height: number,
+    ms: number,
+    gait: boolean,
+    wanted?: number,
+    fps?: number,
+  ): {
+    frames: number;
+    durationMs: number;
+    fps: number;
+    minFrames: number;
+    maxFrames: number;
+    durations: number[];
+  };
+  travel(speed: number, from: number, to: number, n: number): number;
+  sample(
+    durations: number[],
+    frame: number,
+    path: number[][],
+    mode: string,
+    fk: boolean,
+    depthAngle?: number,
+    curves?: string,
+  ): number[];
   simulate(input: string): string;
   FrameBank: new (limit: number) => {
     save(key: string, img: Raster, clipped: number, sources: string[]): void;

@@ -2,6 +2,7 @@ use napi_derive::napi;
 mod analysis;
 mod clip;
 mod composite;
+mod curves;
 mod encode;
 mod extremities;
 mod frames;
