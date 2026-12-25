@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import { clip, included, type Animation, type Limb, type Project } from "./model.js";
 import { Raster, rgba, type Palette } from "./pixels.js";
 import { travel } from "./timing.js";
@@ -419,57 +420,6 @@ export function jointSequence(p: Project, animation: string): Frame[] {
 // Shade the union of the two segments, keeping one continuous contour at the joint.
 export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPose, depths?: Float64Array) {
   const colors = Array.from(def.colors, (c) => rgba(palette[c]));
-  const samples = new Map<number, { x: number; y: number; d: number; light: number; radius: number }>();
-  function segment([ax, ay]: Point, [bx, by]: Point, wa: number, wb: number, part: 0 | 1) {
-    const collapsed = ax === bx && ay === by;
-    // Even widths are centered between pixels. Interpolate both the offsets
-    // and radii so the two tapered pieces share the exact same joint.
-    const sa = wa % 2 ? 0 : 0.5,
-      sb = wb % 2 ? 0 : 0.5;
-    ax += sa;
-    ay += sa;
-    bx += sb;
-    by += sb;
-    const vx = bx - ax,
-      vy = by - ay;
-    const den = vx * vx + vy * vy || 1;
-    const pad = Math.max(wa, wb) / 2;
-    const right = Math.max(ax, bx) + pad,
-      bottom = Math.max(ay, by) + pad;
-    for (let y = Math.ceil(Math.min(ay, by) - pad); y <= bottom; y++)
-      for (let x = Math.ceil(Math.min(ax, bx) - pad); x <= right; x++) {
-        const dx = x - ax,
-          dy = y - ay;
-        const t = Math.max(0, Math.min(1, (dx * vx + dy * vy) / den));
-        const radius = (wa + t * (wb - wa)) / 2;
-        const rx = dx - vx * t,
-          ry = dy - vy * t;
-        const d = Math.hypot(rx, ry);
-        if (d > radius) continue;
-        const key = y * 16384 + x;
-        const old = samples.get(key);
-        // Shading follows the continuous silhouette. If both segments cover
-        // this pixel the nearest surface must still win, even on an axial limb.
-        if (depths && pose.depth && x >= 0 && x < img.w && y >= 0 && y < img.h) {
-          const z = pose.depth.z,
-            i = y * img.w + x;
-          const value = collapsed ? Math.max(z[part], z[part + 1]) : z[part] + t * (z[part + 1] - z[part]);
-          depths[i] = old ? Math.max(depths[i], value) : value;
-        }
-        if (!old || (radius === old.radius ? d < old.d : d - radius < old.d - old.radius))
-          samples.set(key, { x, y, d, radius, light: -(rx + ry) / radius });
-      }
-  }
-  const [base, middle, tip] = def.taper ?? [def.width, def.width, def.width];
-  segment(pose.root, pose.joint, base, middle, 0);
-  segment(pose.joint, pose.end, middle, tip, 1);
-  for (const { x, y, d, light, radius } of samples.values()) {
-    // Narrow the outline between a 3 px sleeve and a 2 px wrist, preserving
-    // its inner fill even with an even-to-odd center shift.
-    const rim = Math.min(0.8, (radius - 1) * 1.6);
-    const shade = d > radius - rim ? 0 : light > 0.38 ? 3 : light < -0.15 ? 1 : 2;
-    img.set(x, y, colors[shade]);
-  }
   const hand = pose.hand ?? (def.hand ? handPose(def, pose) : undefined);
   const dots = hand
     ? handPixels(def, hand)
@@ -478,12 +428,16 @@ export function drawLimb(img: Raster, palette: Palette, def: Limb, pose: JointPo
       : def.tip
         ? tipPixels(def.tip)
         : [];
-  for (const { x, y, color } of dots) {
-    const tx = pose.end[0] + x,
-      ty = pose.end[1] + y;
-    img.set(tx, ty, rgba(palette[color]));
-    if (depths && pose.depth && tx >= 0 && tx < img.w && ty >= 0 && ty < img.h)
-      depths[ty * img.w + tx] = pose.depth.z[2];
-  }
+  const ink: number[] = [];
+  for (const d of dots) ink.push(d.x, d.y, rgba(palette[d.color]));
+  const widths = def.taper ?? [def.width, def.width, def.width];
+  img.clipped += core.drawLimb(
+    img,
+    [...pose.root, ...pose.joint, ...pose.end, ...widths],
+    colors,
+    ink,
+    depths,
+    pose.depth?.z,
+  );
   return img;
 }

@@ -1,9 +1,32 @@
 import { createRequire } from "node:module";
 import type { Raster } from "./pixels.js";
 
+type Dot = { x: number; y: number; color: string };
+
 // Synchronous calls borrow typed arrays only for their duration. Never pass
 // shared buffers, getters, or overlapping source and destination views.
 interface Core {
+  RotationPlan: new (angles: number[]) => {
+    rotate(out: Raster, src: Raster, frame: number, placement: number[], protect: number[]): number;
+  };
+  drawLimb(
+    img: Raster,
+    chain: number[],
+    colors: number[],
+    dots: number[],
+    depths?: Float64Array,
+    z?: number[],
+  ): number;
+  tipPixels(grid: string): Dot[];
+  handPixels(grid: string, ox: number, oy: number, angle: number): Dot[];
+  poseBoot(
+    tip: string,
+    colors: string,
+    pad: number,
+    right: boolean,
+    angle: number,
+  ): { foot: import("./feet.js").FootPose; pixels: Dot[] };
+  rollCycle(phase: number, n: number, stance: number, running: boolean, direction: number): number;
   analyze(frames: Raster[]): {
     colors: number;
     empty: number[];

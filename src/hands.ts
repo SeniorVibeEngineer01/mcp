@@ -1,3 +1,4 @@
+import { core } from "./core.js";
 import { rad, shortest } from "./bones.js";
 import type { JointPose } from "./limbs.js";
 import type { Animation, Limb, Project } from "./model.js";
@@ -5,7 +6,6 @@ import type { Animation, Limb, Project } from "./model.js";
 type Drawing = NonNullable<Limb["hands"]>[string];
 type Key = NonNullable<Animation["articulation"]>[string][number];
 type Control = Omit<Key, "frame">;
-type Dot = { x: number; y: number; color: string };
 
 function grid(drawing: Drawing) {
   const rows = drawing.grid.split("/");
@@ -158,33 +158,7 @@ export function handPose(def: Limb, pose: JointPose, control: Control = {}) {
 // Each source pixel is a rotated unit square. Test the nearest four
 // destination centers and keep a fallback for thin fingers at diagonals.
 export function handPixels(def: Limb, hand: NonNullable<JointPose["hand"]>) {
-  const { rows, x: ox, y: oy } = grid(def.hands![hand.name]);
-  const a = hand.angle * rad,
-    c = Math.cos(a),
-    s = Math.sin(a);
-  const ink = new Map<number, Dot>(),
-    extras: Dot[] = [];
-  const index = (x: number, y: number) => y * 128 + x;
-  for (const [v, row] of rows.entries())
-    for (let u = 0; u < row.length; u++) {
-      const color = row[u];
-      if (color === ".") continue;
-      const px = (u - ox) * c - (v - oy) * s,
-        py = (u - ox) * s + (v - oy) * c;
-      let hits = 0;
-      for (let y = Math.floor(py); y <= Math.ceil(py); y++)
-        for (let x = Math.floor(px); x <= Math.ceil(px); x++) {
-          const dx = x - px,
-            dy = y - py;
-          if (Math.round(dx * c + dy * s) || Math.round(dy * c - dx * s)) continue;
-          ink.set(index(x, y), { x, y, color });
-          hits++;
-        }
-      if (!hits) extras.push({ x: Math.round(px), y: Math.round(py), color });
-    }
-  for (const dot of extras) {
-    const i = index(dot.x, dot.y);
-    if (!ink.has(i)) ink.set(i, dot);
-  }
-  return [...ink.values()];
+  const drawing = def.hands![hand.name];
+  const { x, y } = grid(drawing);
+  return core.handPixels(drawing.grid, x, y, hand.angle);
 }
